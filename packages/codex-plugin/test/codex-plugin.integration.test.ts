@@ -232,6 +232,38 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
       );
       assert.ok(visualToml.includes('(skills/secondnature/references/rubrics/visual-ux-rubric.md)'));
       assert.equal(visualToml.includes('(../rubrics/'), false);
+      assert.ok(visualToml.includes('## Codex Host Visual Inspection Notes'));
+      assert.ok(visualToml.includes('Codex desktop browser'));
+      assert.ok(visualToml.includes('UNVERIFIED_VISUAL'));
+      assert.ok(visualToml.includes('workspace-write'));
+
+      const stagedMainSkill = fs.readFileSync(
+        path.join(result.pluginDir, 'skills', 'secondnature', 'SKILL.md'),
+        'utf8'
+      );
+      assert.ok(stagedMainSkill.includes('## Codex Host Notes'));
+      assert.ok(stagedMainSkill.includes('workspace-write'));
+      assert.ok(stagedMainSkill.includes('collaboration.list_agents'));
+      assert.ok(stagedMainSkill.includes('NEVER call `list_agents` or `send_message`'));
+      assert.ok(stagedMainSkill.includes('UNVERIFIED_VISUAL'));
+
+      for (const planner of [
+        { file: 'secondnature-planner-a.toml', slot: 'A' },
+        { file: 'secondnature-planner-b.toml', slot: 'B' }
+      ]) {
+        const plannerToml = fs.readFileSync(path.join(result.pluginDir, 'agent-templates', planner.file), 'utf8');
+        assert.ok(plannerToml.includes('## Codex Host Isolation Notes'), `${planner.file} missing Codex isolation note`);
+        assert.ok(plannerToml.includes('collaboration.list_agents'), `${planner.file} missing list_agents caveat`);
+        assert.ok(
+          plannerToml.includes('NEVER call `list_agents` or `send_message`'),
+          `${planner.file} missing list_agents/send_message restriction`
+        );
+        assert.ok(plannerToml.includes('workspace-write'), `${planner.file} missing workspace-write caveat`);
+        assert.ok(
+          plannerToml.includes(`slot\\": \\"${planner.slot}\\"`) || plannerToml.includes(`"slot": "${planner.slot}"`),
+          `${planner.file} missing sealed metadata JSON`
+        );
+      }
 
       const doctor = runDoctor({ pluginDir: result.pluginDir });
       assert.equal(doctor.status, 'available');
@@ -397,6 +429,7 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
         cwd: resolvedMcp.cwd,
         env: buildSanitizedEnv({
           HOME: personalHome,
+          PLUGIN_ROOT: installed.pluginDir,
           SECONDNATURE_DATA_DIR: privateDataRoot
         }),
         stderr: 'pipe'
@@ -408,6 +441,15 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
         const listed = await client.listTools();
         const names = listed.tools.map((tool) => tool.name).sort();
         assert.deepEqual(names, EXPECTED_TOOLS);
+        const listedResources = await client.listResources();
+        assert.deepEqual(
+          listedResources.resources.map((res) => res.uri).sort(),
+          [
+            'secondnature://references/preview-shell',
+            'secondnature://references/secondnature-config',
+            'secondnature://references/visual-ux-rubric'
+          ]
+        );
         const idempotentTools = new Set(['sn_project_init', 'sn_ticket_upsert']);
         for (const tool of listed.tools) {
           assert.ok(tool.annotations, `Expected MCP annotations on tool ${tool.name}`);

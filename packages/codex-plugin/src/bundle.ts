@@ -96,6 +96,17 @@ function rewriteAgentTemplateLinks(roleMarkdown: string): string {
   return roleMarkdown.replace(/\(\.\.\/(roles|rubrics|templates)\//g, '(skills/secondnature/references/$1/');
 }
 
+const SKILL_CODEX_NOTES: Record<string, string> = {
+  secondnature: [
+    '## Codex Host Notes',
+    '',
+    '- **Optional `.codex/agents/secondnature-*.toml` & `workspace-write` inheritance caveat:** Under a `workspace-write` parent session (`codex-cli 0.177.4 / 0.178.0`), custom `.codex/agents/*.toml` files declaring `sandbox_mode = "read-only"` inherit `workspace-write` rather than receiving OS-level read-only enforcement. Enforce read-only discipline on discovery, planning, QA, and review roles through role instructions and workspace diff checks.',
+    '- **Blind Planner A/B isolation (`collaboration.list_agents`):** Because `collaboration.list_agents` exposes a finished subagent\'s final reply verbatim in `agent_status.completed`, `secondnature-planner-a` and `secondnature-planner-b` must submit all architectural content strictly via `sn_plan_submit`, NEVER call `list_agents` or `send_message`, and return ONLY `{ "slot": "A"|"B", "briefHash": "...", "sealed": true }` as their final reply.',
+    '- **MCP annotations & non-interactive flags:** All 12 `sn_*` tools declare `destructiveHint: false` and `openWorldHint: false`, so they execute directly under `codex exec -s workspace-write -c \'approval_policy="never"\'` without `--approve-for-me` (do not combine `--approve-for-me` with `-s workspace-write`, as Codex rejects that combination).',
+    '- **Visual previews & live Visual QA:** Inspect isolated previews and live running deliverables in the Codex desktop browser (or local system browser fallback under Codex CLI). In headless terminal runs without a graphical surface, record `surface: "UNVERIFIED_VISUAL"` honestly rather than fabricating passing visual booleans.'
+  ].join('\n')
+};
+
 function renderRoleAgentToml(role: MethodologyRoleEntry, roleMarkdown: string): string {
   const agentName = `${PLUGIN_NAME}-${role.id}`;
   const lines: string[] = [
@@ -106,7 +117,29 @@ function renderRoleAgentToml(role: MethodologyRoleEntry, roleMarkdown: string): 
     lines.push('sandbox_mode = "read-only"');
   }
   const normalizedBody = rewriteAgentTemplateLinks(roleMarkdown.trim());
-  const instructionsBody = `${AGENT_MANAGED_MARKER}\n\n${normalizedBody}`;
+  const sections = [AGENT_MANAGED_MARKER, normalizedBody];
+  if (role.id === 'planner-a' || role.id === 'planner-b') {
+    const slot = role.id === 'planner-a' ? 'A' : 'B';
+    sections.push(
+      [
+        '## Codex Host Isolation Notes',
+        '',
+        '- Verified `codex-cli 0.177.4 / 0.178.0` boundary: under a `workspace-write` parent session, `sandbox_mode = "read-only"` inherits `workspace-write`, so enforce strict zero-write discipline manually.',
+        `- Because \`collaboration.list_agents\` exposes a finished subagent's final reply verbatim in \`agent_status.completed\`, NEVER call \`list_agents\` or \`send_message\`, submit all architectural details strictly via \`sn_plan_submit\`, and return ONLY \`{ "slot": "${slot}", "briefHash": "<exact-briefHash>", "sealed": true }\`.`
+      ].join('\n')
+    );
+  } else if (role.id === 'visual-ux-inspector') {
+    sections.push(
+      [
+        '## Codex Host Visual Inspection Notes',
+        '',
+        '- Inspect the actual running deliverable in the Codex desktop browser (or local system browser fallback under Codex CLI).',
+        '- In headless CLI runs without a graphical surface, record `applicable: true`, `surface: "UNVERIFIED_VISUAL"`, and `false` for uninspected rubric dimensions — never fabricate visual passes.',
+        '- Verified `codex-cli 0.177.4 / 0.178.0` boundary: under a `workspace-write` parent session, `sandbox_mode = "read-only"` inherits `workspace-write`; keep inspection strictly read-only and never leave ad-hoc `checks/` folders or screenshots inside the delivered repository root.'
+      ].join('\n')
+    );
+  }
+  const instructionsBody = sections.join('\n\n');
   lines.push(`developer_instructions = """\n${escapeTomlMultilineString(instructionsBody)}\n"""`);
   return `${lines.join('\n')}\n`;
 }
@@ -424,6 +457,12 @@ export function buildCodexBundle(options: BuildOptions = {}): BuildResult {
       const skillSrcDir = path.dirname(skillFileSrc);
       const skillDstDir = path.join(skillsTargetDir, skill.name);
       copyDirectoryTree(skillSrcDir, skillDstDir);
+      const codexNote = SKILL_CODEX_NOTES[skill.name];
+      if (codexNote) {
+        const stagedSkillPath = path.join(skillDstDir, 'SKILL.md');
+        const original = fs.readFileSync(stagedSkillPath, 'utf8').trimEnd();
+        fs.writeFileSync(stagedSkillPath, `${original}\n\n${codexNote}\n`, 'utf8');
+      }
       stagedSkills.push(skill.name);
     }
 

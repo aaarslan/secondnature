@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -17,6 +18,7 @@ import {
   projectStatus,
   proposalApprove,
   proposalCreate,
+  recordResearch,
   runHygieneScan,
   saveProjectState,
   scanFileForComments,
@@ -112,6 +114,12 @@ describe('secondnature-core integration & behavioral verification', () => {
       const transitionTool = listed.tools.find((t) => t.name === 'sn_ticket_transition');
       const transitionProps = (transitionTool?.inputSchema as { properties?: Record<string, unknown> })?.properties;
       assert.ok(transitionProps && 'issueId' in transitionProps);
+      const initTool = listed.tools.find((t) => t.name === 'sn_project_init');
+      const initProps = (initTool?.inputSchema as { properties?: Record<string, unknown> })?.properties;
+      assert.ok(initProps && 'startNewRun' in initProps);
+      const statusTool = listed.tools.find((t) => t.name === 'sn_project_status');
+      const statusProps = (statusTool?.inputSchema as { properties?: Record<string, unknown> })?.properties;
+      assert.ok(statusProps && 'unblockTicketId' in statusProps && 'humanApprovalNote' in statusProps);
 
       const call = async (name: string, args: Record<string, unknown>) =>
         parseToolResponse(await client.callTool({ name, arguments: args }));
@@ -127,11 +135,17 @@ describe('secondnature-core integration & behavioral verification', () => {
       assert.equal(initRes.data.existing, false);
       const initStatus = initRes.data.status as {
         config: { structuralLimits: { maxProjectReopens: number } };
-        tickets: { totalProjectReopens: number; maxProjectReopens: number };
+        tickets: { totalProjectReopens: number; totalQaRejections: number; maxProjectReopens: number };
+        recordPaths: { brief: string; decisions: string; plan: string; tasks: string; previewsDir: string };
+        deliveryManifestChangedFiles: string[];
       };
       assert.equal(initStatus.config.structuralLimits.maxProjectReopens, 6);
       assert.equal(initStatus.tickets.totalProjectReopens, 0);
+      assert.equal(initStatus.tickets.totalQaRejections, 0);
       assert.equal(initStatus.tickets.maxProjectReopens, 6);
+      assert.ok(initStatus.recordPaths.previewsDir.endsWith(`${path.sep}previews`));
+      assert.ok(fs.existsSync(initStatus.recordPaths.previewsDir));
+      assert.deepEqual(initStatus.deliveryManifestChangedFiles, []);
 
       const resFinding = await call('sn_record_research', {
         workspacePath: workspace,
@@ -214,6 +228,7 @@ describe('secondnature-core integration & behavioral verification', () => {
       });
       assert.equal(planB.isError, false);
       assert.equal(planB.data.bothSubmitted, true);
+      assert.equal(planB.data.sealed, true);
 
       const unlockRes = await call('sn_plan_finalize', {
         workspacePath: workspace,
@@ -310,6 +325,23 @@ describe('secondnature-core integration & behavioral verification', () => {
       });
       assert.equal(preApprovalClaim.isError, true);
       assert.equal((preApprovalClaim.data.error as { code: string }).code, 'APPROVAL_REQUIRED');
+
+      const unisolatedProposal = await call('sn_proposal_create', {
+        workspacePath: workspace,
+        scopeSummary: 'Should reject workspace preview',
+        exclusions: [],
+        risks: [],
+        preview: {
+          kind: 'interactive_ui',
+          location: path.join(workspace, 'src', 'preview.html'),
+          summary: 'Inside workspace tree',
+          journeys: ['Add bookmark'],
+          simulationsLabeled: true,
+          isolatedFromProduction: true
+        }
+      });
+      assert.equal(unisolatedProposal.isError, true);
+      assert.equal((unisolatedProposal.data.error as { code: string }).code, 'PREVIEW_NOT_ISOLATED');
 
       const proposalRes = await call('sn_proposal_create', {
         workspacePath: workspace,
@@ -464,6 +496,18 @@ describe('secondnature-core integration & behavioral verification', () => {
           environment: 'macOS local desktop'
         }
       });
+
+      const postManifestStatus = await call('sn_project_status', {
+        workspacePath: workspace
+      });
+      assert.equal(postManifestStatus.isError, false);
+      const postStatusObj = postManifestStatus.data.status as {
+        deliveryManifestChangedFiles: string[];
+        recordPaths: { brief: string; decisions: string; plan: string; tasks: string; previewsDir: string };
+      };
+      assert.deepEqual(postStatusObj.deliveryManifestChangedFiles, ['src/store/bookmarks.ts', 'src/ui/app.ts']);
+      assert.equal(postStatusObj.recordPaths.brief, paths.briefPath);
+      assert.equal(postStatusObj.recordPaths.previewsDir, paths.previewsDir);
 
       const authorTesterAttempt = await call('sn_verify_delivery', {
         workspacePath: workspace,
@@ -944,7 +988,8 @@ describe('secondnature-core integration & behavioral verification', () => {
       assert.equal(rej1.issueKey, 'quoted_comma_split');
       assert.equal(rej1.perIssueAttempts, 1);
       assert.equal(rej1.attemptCount, 1);
-      assert.equal(rej1.totalProjectReopens, 1);
+      assert.equal(rej1.totalProjectReopens, 0);
+      assert.equal(rej1.totalQaRejections, 1);
       assert.equal(rej1.maxProjectReopens, 6);
       assert.equal(rej1.escalated, false);
       assert.equal(rej1.stopReason, null);
@@ -978,14 +1023,15 @@ describe('secondnature-core integration & behavioral verification', () => {
         leaseId: (qa2.lease as { leaseId: string }).leaseId,
         workerId: 'qa_2',
         targetStatus: 'REJECTED',
-        summary: 'Quoted comma still breaks row split',
-        evidence: 'Same input still returns 3 fields',
+        summary: 'Quoted comma breaks row split',
+        evidence: 'Input "a,b",c returned 3 fields',
         failureSignature: 'quoted_comma_split',
         dataRoot: projectA.dataRoot
       });
       assert.equal(rej2.status, 'ESCALATED');
       assert.equal(rej2.perIssueAttempts, 2);
-      assert.equal(rej2.totalProjectReopens, 2);
+      assert.equal(rej2.totalProjectReopens, 0);
+      assert.equal(rej2.totalQaRejections, 2);
       assert.equal(rej2.escalated, true);
       assert.equal(rej2.stopReason, 'repeated_identical_failure');
       assert.equal(rej2.reason, 'repeated_identical_failure');
@@ -1001,6 +1047,78 @@ describe('secondnature-core integration & behavioral verification', () => {
           }),
         'TICKET_ESCALATED'
       );
+
+      projectStatus({
+        workspacePath: projectA.workspace,
+        pausePhase: 'STOPPED_LIMIT',
+        dataRoot: projectA.dataRoot
+      });
+      assertErrorCode(
+        () =>
+          projectStatus({
+            workspacePath: projectA.workspace,
+            unblockTicketId: 'T-1',
+            humanApprovalNote: '   ',
+            dataRoot: projectA.dataRoot
+          }),
+        'HUMAN_APPROVAL_REQUIRED'
+      );
+      assertErrorCode(
+        () =>
+          projectStatus({
+            workspacePath: projectA.workspace,
+            unblockTicketId: 'T-2',
+            humanApprovalNote: 'Not escalated yet',
+            dataRoot: projectA.dataRoot
+          }),
+        'TICKET_NOT_ESCALATED'
+      );
+      const unblockedRes = projectStatus({
+        workspacePath: projectA.workspace,
+        unblockTicketId: 'T-1',
+        humanApprovalNote: 'Human verified parser approach; allow a fresh retry cycle.',
+        dataRoot: projectA.dataRoot
+      });
+      assert.equal(unblockedRes.unblockedTicketId, 'T-1');
+      assert.equal((unblockedRes.status as { phase: string }).phase, 'IMPLEMENTING');
+      const projectAPaths = getProjectPaths(projectA.workspace, projectA.dataRoot);
+      assert.ok(
+        fs
+          .readFileSync(projectAPaths.decisionsPath, 'utf8')
+          .includes('Human verified parser approach; allow a fresh retry cycle.')
+      );
+
+      const postUnblockClaim = ticketClaim({
+        workspacePath: projectA.workspace,
+        ticketId: 'T-1',
+        workerId: 'dev_3',
+        role: 'specialist',
+        dataRoot: projectA.dataRoot
+      });
+      ticketTransition({
+        workspacePath: projectA.workspace,
+        ticketId: 'T-1',
+        leaseId: (postUnblockClaim.lease as { leaseId: string }).leaseId,
+        workerId: 'dev_3',
+        targetStatus: 'IN_QA',
+        dataRoot: projectA.dataRoot
+      });
+      const postUnblockQa = ticketClaim({
+        workspacePath: projectA.workspace,
+        ticketId: 'T-1',
+        workerId: 'qa_3',
+        role: 'qa',
+        dataRoot: projectA.dataRoot
+      });
+      const postUnblockAccept = ticketTransition({
+        workspacePath: projectA.workspace,
+        ticketId: 'T-1',
+        leaseId: (postUnblockQa.lease as { leaseId: string }).leaseId,
+        workerId: 'qa_3',
+        targetStatus: 'ACCEPTED',
+        dataRoot: projectA.dataRoot
+      });
+      assert.equal(postUnblockAccept.status, 'ACCEPTED');
 
       const t2Init = ticketClaim({
         workspacePath: projectA.workspace,
@@ -1033,14 +1151,15 @@ describe('secondnature-core integration & behavioral verification', () => {
         summary: 'Missing quote escaping',
         evidence: 'Double quotes unescaped in column 2',
         issueId: 'Issue-CSV-Serializer',
-        failureSignature: 'missing_quote_escape',
+        failureSignature: 'serializer_quote_bug',
         dataRoot: projectA.dataRoot
       });
       assert.equal(t2Rej1.status, 'REJECTED');
       assert.equal(t2Rej1.issueKey, 'issue-csv-serializer');
       assert.equal(t2Rej1.perIssueAttempts, 1);
       assert.equal(t2Rej1.attemptCount, 1);
-      assert.equal(t2Rej1.totalProjectReopens, 3);
+      assert.equal(t2Rej1.totalProjectReopens, 0);
+      assert.equal(t2Rej1.totalQaRejections, 3);
       assert.equal(t2Rej1.escalated, false);
 
       const t2Fix1 = ticketClaim({
@@ -1071,17 +1190,18 @@ describe('secondnature-core integration & behavioral verification', () => {
         leaseId: (t2Qa2.lease as { leaseId: string }).leaseId,
         workerId: 'qa_t2_2',
         targetStatus: 'REJECTED',
-        summary: 'Trailing CRLF stripped',
+        summary: 'Escaped quotes work, but trailing CRLF stripped',
         evidence: 'CRLF row endings collapsed to LF',
         issueId: 'issue-csv-serializer',
-        failureSignature: 'crlf_stripped',
+        failureSignature: 'serializer_quote_bug',
         dataRoot: projectA.dataRoot
       });
       assert.equal(t2Rej2.status, 'REJECTED');
       assert.equal(t2Rej2.issueKey, 'issue-csv-serializer');
       assert.equal(t2Rej2.perIssueAttempts, 2);
       assert.equal(t2Rej2.attemptCount, 2);
-      assert.equal(t2Rej2.totalProjectReopens, 4);
+      assert.equal(t2Rej2.totalProjectReopens, 0);
+      assert.equal(t2Rej2.totalQaRejections, 4);
       assert.equal(t2Rej2.escalated, false);
 
       const t2Fix2 = ticketClaim({
@@ -1122,7 +1242,8 @@ describe('secondnature-core integration & behavioral verification', () => {
       assert.equal(t2Rej3.issueKey, 'issue-csv-serializer');
       assert.equal(t2Rej3.perIssueAttempts, 3);
       assert.equal(t2Rej3.attemptCount, 3);
-      assert.equal(t2Rej3.totalProjectReopens, 5);
+      assert.equal(t2Rej3.totalProjectReopens, 0);
+      assert.equal(t2Rej3.totalQaRejections, 5);
       assert.equal(t2Rej3.escalated, true);
       assert.equal(t2Rej3.stopReason, 'max_correction_attempts_reached');
       assert.equal(t2Rej3.reason, 'max_correction_attempts_reached');
@@ -1911,5 +2032,609 @@ describe('secondnature-core integration & behavioral verification', () => {
     assert.equal(report.passed, true, JSON.stringify(report.commentViolations));
     assert.deepEqual(report.commentViolations, []);
     assert.ok(report.scannedFiles >= 9);
+  });
+
+  it('supports seamless standalone-to-full_build upgrades and atomic startNewRun archiving', () => {
+    const { workspace, dataRoot, cleanup } = makeTempDirs();
+    try {
+      const researchInit = projectInit({
+        workspacePath: workspace,
+        originalRequest: 'Research local-first encryption libraries for desktop apps.',
+        assignmentType: 'research',
+        hasUi: false,
+        initialRequirements: [{ id: 'REQ-01', text: 'Compare audited encryption options' }],
+        dataRoot
+      });
+      assert.equal(researchInit.existing, false);
+      const researchStatus = researchInit.status as {
+        assignmentType: string;
+        hasUi: boolean;
+        recordPaths: { previewsDir: string };
+      };
+      assert.equal(researchStatus.assignmentType, 'research');
+      assert.equal(researchStatus.hasUi, false);
+      assert.ok(fs.existsSync(researchStatus.recordPaths.previewsDir));
+
+      recordResearch({
+        workspacePath: workspace,
+        topic: 'WebCrypto AES-GCM',
+        conclusion: 'WebCrypto AES-GCM is built-in and needs zero native dependencies.',
+        sources: [{ url: 'https://developer.mozilla.org/en-US/docs/Web/API/SubtleCrypto' }],
+        dataRoot
+      });
+
+      const upgraded = projectInit({
+        workspacePath: workspace,
+        originalRequest: 'Build an encrypted local vault app with search UI.',
+        assignmentType: 'full_build',
+        hasUi: true,
+        initialRequirements: [{ text: 'Encrypt entries locally with WebCrypto AES-GCM' }],
+        dataRoot
+      });
+      assert.equal(upgraded.existing, true);
+      assert.equal(upgraded.upgraded, true);
+      assert.deepEqual(upgraded.upgradedFrom, { assignmentType: 'research', hasUi: false });
+      const upgradedStatus = upgraded.status as {
+        assignmentType: string;
+        hasUi: boolean;
+        originalRequest: string;
+        researchCount: number;
+        decisionsCount: number;
+        requirementsCount: number;
+      };
+      assert.equal(upgradedStatus.assignmentType, 'full_build');
+      assert.equal(upgradedStatus.hasUi, true);
+      assert.equal(upgradedStatus.originalRequest, 'Build an encrypted local vault app with search UI.');
+      assert.equal(upgradedStatus.researchCount, 1);
+      assert.equal(upgradedStatus.decisionsCount, 1);
+      assert.equal(upgradedStatus.requirementsCount, 2);
+
+      const paths = getProjectPaths(workspace, dataRoot);
+      const decisionsDoc = fs.readFileSync(paths.decisionsPath, 'utf8');
+      assert.ok(decisionsDoc.includes('WebCrypto AES-GCM'));
+      assert.ok(decisionsDoc.includes('Research local-first encryption libraries for desktop apps.'));
+
+      const state = loadProjectState(paths);
+      assert.ok(state);
+      state.phase = 'VERIFIED';
+      saveProjectState(paths, state);
+      fs.writeFileSync(path.join(paths.previewsDir, 'vault-preview.html'), '<!doctype html><html></html>');
+
+      const completedHint = projectInit({
+        workspacePath: workspace,
+        originalRequest: 'Now build a brand-new habit tracker in this workspace.',
+        assignmentType: 'full_build',
+        hasUi: true,
+        dataRoot
+      });
+      assert.equal(completedHint.existing, true);
+      assert.equal(completedHint.completedPriorRun, true);
+      assert.ok(typeof completedHint.hint === 'string' && completedHint.hint.includes('startNewRun: true'));
+      assert.equal(
+        (completedHint.status as { originalRequest: string }).originalRequest,
+        'Build an encrypted local vault app with search UI.'
+      );
+
+      const freshRun = projectInit({
+        workspacePath: workspace,
+        originalRequest: 'Now build a brand-new habit tracker in this workspace.',
+        assignmentType: 'full_build',
+        hasUi: true,
+        startNewRun: true,
+        initialRequirements: [{ id: 'REQ-01', text: 'Track daily streaks' }],
+        dataRoot
+      });
+      assert.equal(freshRun.existing, false);
+      const archivedPath = freshRun.archivedPreviousRunPath as string;
+      assert.ok(typeof archivedPath === 'string' && archivedPath.startsWith(paths.runsDir));
+      assert.ok(fs.existsSync(path.join(archivedPath, 'brief.md')));
+      assert.ok(fs.existsSync(path.join(archivedPath, 'decisions.md')));
+      assert.ok(fs.existsSync(path.join(archivedPath, 'plan.md')));
+      assert.ok(fs.existsSync(path.join(archivedPath, 'tasks.json')));
+      assert.ok(fs.existsSync(path.join(archivedPath, 'previews', 'vault-preview.html')));
+      assert.ok(!fs.existsSync(path.join(paths.previewsDir, 'vault-preview.html')));
+
+      const freshStatus = freshRun.status as {
+        phase: string;
+        originalRequest: string;
+        researchCount: number;
+        decisionsCount: number;
+        requirementsCount: number;
+      };
+      assert.equal(freshStatus.phase, 'REQUESTED');
+      assert.equal(freshStatus.originalRequest, 'Now build a brand-new habit tracker in this workspace.');
+      assert.equal(freshStatus.researchCount, 0);
+      assert.equal(freshStatus.decisionsCount, 0);
+      assert.equal(freshStatus.requirementsCount, 1);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('releases sibling integrator leases automatically when an integrator reopens a ticket', () => {
+    const { workspace, dataRoot, cleanup } = makeTempDirs();
+    try {
+      projectInit({
+        workspacePath: workspace,
+        originalRequest: 'Build two independent modules',
+        hasUi: false,
+        initialRequirements: [{ id: 'REQ-01', text: 'Deliver modules A and B' }],
+        dataRoot
+      });
+      planSubmit({
+        workspacePath: workspace,
+        slot: 'A',
+        workerId: 'pa',
+        title: 'A',
+        summary: 'A',
+        architecture: 'A',
+        tradeOffs: [],
+        risks: [],
+        dependencies: [],
+        dataRoot
+      });
+      planSubmit({
+        workspacePath: workspace,
+        slot: 'B',
+        workerId: 'pb',
+        title: 'B',
+        summary: 'B',
+        architecture: 'B',
+        tradeOffs: [],
+        risks: [],
+        dependencies: [],
+        dataRoot
+      });
+      planFinalize({
+        workspacePath: workspace,
+        action: 'record_review',
+        reviewerWorkerId: 'critic',
+        decision: 'select_A',
+        selectedTitle: 'A',
+        selectedArchitecture: 'A',
+        rationale: 'Clean',
+        criteriaAssessment: { intent: 'ok' },
+        dataRoot
+      });
+      ticketUpsert({
+        workspacePath: workspace,
+        tickets: [
+          {
+            id: 'T-1',
+            title: 'Module A',
+            description: 'First module',
+            discipline: 'backend',
+            requirementIds: ['REQ-01'],
+            ownedPaths: ['src/a.ts'],
+            acceptanceCriteria: ['Works']
+          },
+          {
+            id: 'T-2',
+            title: 'Module B',
+            description: 'Second module',
+            discipline: 'backend',
+            requirementIds: ['REQ-01'],
+            ownedPaths: ['src/b.ts'],
+            acceptanceCriteria: ['Works']
+          }
+        ],
+        dataRoot
+      });
+      const prop = proposalCreate({
+        workspacePath: workspace,
+        scopeSummary: 'Two modules',
+        exclusions: [],
+        risks: [],
+        preview: {
+          kind: 'nonvisual_demo',
+          location: 'inline',
+          summary: 'CLI fixture',
+          journeys: ['run'],
+          simulationsLabeled: true,
+          isolatedFromProduction: true
+        },
+        dataRoot
+      });
+      proposalApprove({
+        workspacePath: workspace,
+        proposalHash: prop.proposalHash as string,
+        approved: true,
+        dataRoot
+      });
+
+      for (const tid of ['T-1', 'T-2']) {
+        const sc = ticketClaim({
+          workspacePath: workspace,
+          ticketId: tid,
+          workerId: `dev_${tid}`,
+          role: 'specialist',
+          dataRoot
+        });
+        ticketTransition({
+          workspacePath: workspace,
+          ticketId: tid,
+          leaseId: (sc.lease as { leaseId: string }).leaseId,
+          workerId: `dev_${tid}`,
+          targetStatus: 'IN_QA',
+          dataRoot
+        });
+        const qc = ticketClaim({
+          workspacePath: workspace,
+          ticketId: tid,
+          workerId: `qa_${tid}`,
+          role: 'qa',
+          dataRoot
+        });
+        ticketTransition({
+          workspacePath: workspace,
+          ticketId: tid,
+          leaseId: (qc.lease as { leaseId: string }).leaseId,
+          workerId: `qa_${tid}`,
+          targetStatus: 'ACCEPTED',
+          dataRoot
+        });
+      }
+
+      const ic1 = ticketClaim({
+        workspacePath: workspace,
+        ticketId: 'T-1',
+        workerId: 'integrator_batch',
+        role: 'integrator',
+        dataRoot
+      });
+      const ic2 = ticketClaim({
+        workspacePath: workspace,
+        ticketId: 'T-2',
+        workerId: 'integrator_batch',
+        role: 'integrator',
+        dataRoot
+      });
+      const lease1 = (ic1.lease as { leaseId: string }).leaseId;
+      const lease2 = (ic2.lease as { leaseId: string }).leaseId;
+
+      const reopenRes = ticketTransition({
+        workspacePath: workspace,
+        ticketId: 'T-1',
+        leaseId: lease1,
+        workerId: 'integrator_batch',
+        targetStatus: 'REOPENED',
+        summary: 'Module A export mismatches Module B import',
+        evidence: 'TypeScript build failed on missing export',
+        issueId: 'integration-export',
+        failureSignature: 'missing_export_a',
+        dataRoot
+      });
+      assert.equal(reopenRes.status, 'REOPENED');
+      assert.deepEqual(reopenRes.releasedSiblingLeases, [{ ticketId: 'T-2', leaseId: lease2 }]);
+
+      const reClaimT2 = ticketClaim({
+        workspacePath: workspace,
+        ticketId: 'T-2',
+        workerId: 'integrator_next',
+        role: 'integrator',
+        dataRoot
+      });
+      assert.ok((reClaimT2.lease as { leaseId: string }).leaseId);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('registers read-only MCP reference resources when PLUGIN_ROOT is set', async () => {
+    const { dataRoot, cleanup } = makeTempDirs();
+    const pluginRoot = path.join(dataRoot, 'plugin-root');
+    const refsDir = path.join(pluginRoot, 'skills', 'secondnature', 'references');
+    fs.mkdirSync(path.join(refsDir, 'rubrics'), { recursive: true });
+    fs.mkdirSync(path.join(refsDir, 'templates'), { recursive: true });
+    const rubricText = '# Visual Rubric\n7 dimensions.\n';
+    const previewHtml = '<!doctype html><html><body>preview-shell</body></html>\n';
+    const configMd = '# SECONDNATURE.md\n- Independent plans: always require\n';
+    fs.writeFileSync(path.join(refsDir, 'rubrics', 'visual-ux-rubric.md'), rubricText);
+    fs.writeFileSync(path.join(refsDir, 'templates', 'preview-shell.html'), previewHtml);
+    fs.writeFileSync(path.join(refsDir, 'templates', 'SECONDNATURE.md'), configMd);
+
+    const cliPath = path.resolve(import.meta.dirname, '../../dist/cli.js');
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [cliPath, '--data-dir', dataRoot],
+      env: { ...process.env, PLUGIN_ROOT: pluginRoot },
+      stderr: 'pipe'
+    });
+    const client = new Client({ name: 'sn-resource-client', version: '0.1.0' });
+
+    try {
+      await client.connect(transport);
+      const listed = await client.listResources();
+      const uris = listed.resources.map((r) => r.uri).sort();
+      assert.deepEqual(uris, [
+        'secondnature://references/preview-shell',
+        'secondnature://references/secondnature-config',
+        'secondnature://references/visual-ux-rubric'
+      ]);
+
+      const readRubric = await client.readResource({ uri: 'secondnature://references/visual-ux-rubric' });
+      const firstRubric = readRubric.contents[0] as { text?: string; mimeType?: string } | undefined;
+      assert.equal(firstRubric?.mimeType, 'text/markdown');
+      assert.equal(firstRubric?.text, rubricText);
+
+      const readPreview = await client.readResource({ uri: 'secondnature://references/preview-shell' });
+      const firstPreview = readPreview.contents[0] as { text?: string; mimeType?: string } | undefined;
+      assert.equal(firstPreview?.mimeType, 'text/html');
+      assert.equal(firstPreview?.text, previewHtml);
+
+      const readConfig = await client.readResource({ uri: 'secondnature://references/secondnature-config' });
+      const firstConfig = readConfig.contents[0] as { text?: string; mimeType?: string } | undefined;
+      assert.equal(firstConfig?.mimeType, 'text/markdown');
+      assert.equal(firstConfig?.text, configMd);
+    } finally {
+      await client.close();
+      cleanup();
+    }
+  });
+
+  it('uses diff-only scanning on pre-existing tracked files, respects 0-commit baselines, and avoids syntax false positives', () => {
+    const { workspace, cleanup } = makeTempDirs();
+    try {
+      const cssFile = path.join(workspace, 'styles.css');
+      fs.writeFileSync(
+        cssFile,
+        [
+          '.hero { background-image: url(https://cdn.example.com/bg.png); }',
+          '.card { background-image: url(//cdn.example.com/card.png); }',
+          '/* stray css comment */'
+        ].join('\n')
+      );
+      const cssViolations = scanFileForComments(cssFile, 'styles.css');
+      assert.equal(cssViolations.length, 1);
+      assert.equal(cssViolations[0]?.line, 3);
+
+      const tsxFile = path.join(workspace, 'Page.tsx');
+      fs.writeFileSync(
+        tsxFile,
+        [
+          'export function Page() {',
+          '  return (',
+          '    <section>',
+          '      <p>https://example.com/docs</p>',
+          '      <p>http://example.org</p>',
+          '      <div>ok</div> // stray jsx comment',
+          '    </section>',
+          '  );',
+          '}'
+        ].join('\n')
+      );
+      const tsxViolations = scanFileForComments(tsxFile, 'Page.tsx');
+      assert.equal(tsxViolations.length, 1);
+      assert.equal(tsxViolations[0]?.line, 6);
+
+      const shFile = path.join(workspace, 'deploy.sh');
+      fs.writeFileSync(
+        shFile,
+        [
+          '#!/usr/bin/env bash',
+          'arr=(one two)',
+          'echo $#',
+          'echo ${#arr[@]}',
+          'echo https://example.com#anchor',
+          '# stray shell comment',
+          'echo done # trailing shell comment'
+        ].join('\n')
+      );
+      const shViolations = scanFileForComments(shFile, 'deploy.sh');
+      assert.deepEqual(
+        shViolations.map((v) => v.line),
+        [6, 7]
+      );
+
+      const ymlFile = path.join(workspace, 'config.yaml');
+      fs.writeFileSync(
+        ymlFile,
+        [
+          'docs: https://example.com#section',
+          'title: "color #fff"',
+          '  # stray yaml comment'
+        ].join('\n')
+      );
+      const ymlViolations = scanFileForComments(ymlFile, 'config.yaml');
+      assert.deepEqual(
+        ymlViolations.map((v) => v.line),
+        [3]
+      );
+
+      const htmlFile = path.join(workspace, 'app.html');
+      fs.writeFileSync(
+        htmlFile,
+        [
+          '<!doctype html>',
+          '<html>',
+          '<head>',
+          '  <!-- stray html comment -->',
+          '  <style>',
+          '    body { background: url(https://example.com/bg.png); }',
+          '    /* stray inline css comment */',
+          '  </style>',
+          '</head>',
+          '<body>',
+          '  <script type="application/json">{"url":"https://example.com"}</script>',
+          '  <script>',
+          '    const endpoint = "https://example.com/api";',
+          '    // stray inline js comment',
+          '  </script>',
+          '</body>',
+          '</html>'
+        ].join('\n')
+      );
+      const htmlViolations = scanFileForComments(htmlFile, 'app.html');
+      assert.deepEqual(
+        htmlViolations.map((v) => v.line),
+        [4, 7, 14]
+      );
+
+      const gitRepo = makeTempDirs();
+      try {
+        const runGit = (args: string[]): void => {
+          execFileSync('git', args, {
+            cwd: gitRepo.workspace,
+            stdio: 'ignore',
+            env: {
+              ...process.env,
+              GIT_AUTHOR_NAME: 'Test',
+              GIT_AUTHOR_EMAIL: 'test@example.com',
+              GIT_COMMITTER_NAME: 'Test',
+              GIT_COMMITTER_EMAIL: 'test@example.com'
+            }
+          });
+        };
+
+        runGit(['init']);
+        fs.mkdirSync(path.join(gitRepo.workspace, 'src'), { recursive: true });
+        fs.writeFileSync(
+          path.join(gitRepo.workspace, 'src', 'legacy.ts'),
+          ['// legacy comment 1', '// legacy comment 2', 'export const a = 1;'].join('\n') + '\n'
+        );
+
+        const zeroCommitBaseline = captureGitBaseline(gitRepo.workspace);
+        assert.equal(zeroCommitBaseline.isGitRepo, true);
+        assert.equal(zeroCommitBaseline.headCommit, undefined);
+
+        fs.writeFileSync(path.join(gitRepo.workspace, 'src', 'clean-new.ts'), 'export const b = 2;\n');
+        const zeroCommitClean = runHygieneScan(
+          gitRepo.workspace,
+          zeroCommitBaseline,
+          'none',
+          512,
+          ['src'],
+          true
+        );
+        assert.equal(zeroCommitClean.passed, true);
+        assert.deepEqual(zeroCommitClean.commentViolations, []);
+
+        runGit(['add', 'src/legacy.ts']);
+        runGit(['commit', '-m', 'Initial commit']);
+        fs.unlinkSync(path.join(gitRepo.workspace, 'src', 'clean-new.ts'));
+
+        const committedBaseline = captureGitBaseline(gitRepo.workspace);
+        assert.ok(committedBaseline.headCommit);
+
+        fs.writeFileSync(
+          path.join(gitRepo.workspace, 'src', 'legacy.ts'),
+          ['// legacy comment 1', '// legacy comment 2', 'export const a = 1;', 'export const c = 3;'].join('\n') +
+            '\n'
+        );
+        const cleanEditReport = runHygieneScan(
+          gitRepo.workspace,
+          committedBaseline,
+          'none',
+          512,
+          ['src/legacy.ts'],
+          true
+        );
+        assert.equal(cleanEditReport.passed, true);
+        assert.deepEqual(cleanEditReport.commentViolations, []);
+
+        fs.writeFileSync(
+          path.join(gitRepo.workspace, 'src', 'legacy.ts'),
+          [
+            '// legacy comment 1',
+            '// legacy comment 2',
+            'export const a = 1;',
+            'export const c = 3;',
+            '// newly added comment'
+          ].join('\n') + '\n'
+        );
+        const dirtyUnstaged = runHygieneScan(
+          gitRepo.workspace,
+          committedBaseline,
+          'none',
+          512,
+          ['src/legacy.ts'],
+          true
+        );
+        assert.equal(dirtyUnstaged.passed, false);
+        assert.deepEqual(
+          dirtyUnstaged.commentViolations.map((v) => v.line),
+          [5]
+        );
+
+        runGit(['add', 'src/legacy.ts']);
+        const dirtyStaged = runHygieneScan(
+          gitRepo.workspace,
+          committedBaseline,
+          'none',
+          512,
+          ['src/legacy.ts'],
+          true
+        );
+        assert.equal(dirtyStaged.passed, false);
+        assert.deepEqual(
+          dirtyStaged.commentViolations.map((v) => v.line),
+          [5]
+        );
+
+        fs.writeFileSync(
+          path.join(gitRepo.workspace, 'src', 'brand-new.ts'),
+          ['// brand new comment', 'export const d = 4;'].join('\n') + '\n'
+        );
+        const brandNewReport = runHygieneScan(
+          gitRepo.workspace,
+          committedBaseline,
+          'none',
+          512,
+          ['src/brand-new.ts'],
+          true
+        );
+        assert.equal(brandNewReport.passed, false);
+        assert.deepEqual(
+          brandNewReport.commentViolations.map((v) => v.line),
+          [1]
+        );
+      } finally {
+        gitRepo.cleanup();
+      }
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('parses SECONDNATURE.md boolean policy negations accurately', () => {
+    const negated = parseSecondnatureMarkdown(
+      [
+        '# SECONDNATURE.md',
+        '- Do not skip independent plans',
+        '- Never skip interactive preview'
+      ].join('\n')
+    );
+    assert.equal(negated.requireIndependentPlans, true);
+    assert.equal(negated.requireVisualPreview, true);
+
+    const keyNegated = parseSecondnatureMarkdown(
+      [
+        '# SECONDNATURE.md',
+        '- Skip independent plans: false',
+        '- Disable visual preview: no'
+      ].join('\n')
+    );
+    assert.equal(keyNegated.requireIndependentPlans, true);
+    assert.equal(keyNegated.requireVisualPreview, true);
+
+    const skipped = parseSecondnatureMarkdown(
+      [
+        '# SECONDNATURE.md',
+        '- Skip independent plans',
+        '- Interactive preview: not required'
+      ].join('\n')
+    );
+    assert.equal(skipped.requireIndependentPlans, false);
+    assert.equal(skipped.requireVisualPreview, false);
+
+    const doNotRequire = parseSecondnatureMarkdown(
+      [
+        '# SECONDNATURE.md',
+        '- Do not require independent plans',
+        '- Disable visual preview: true'
+      ].join('\n')
+    );
+    assert.equal(doNotRequire.requireIndependentPlans, false);
+    assert.equal(doNotRequire.requireVisualPreview, false);
   });
 });

@@ -1,0 +1,29 @@
+{
+  "name": "@secondnature/antigravity-plugin",
+  "version": "0.1.0",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "secondnature-antigravity": "./dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node -e \"import('node:fs').then(f=>f.chmodSync('dist/cli.js',0o755))\"",
+    "package": "npm run build && node dist/cli.js build",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run package && tsc -p tsconfig.test.json && node --test dist-test/test/*.test.js"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.25.0",
+    "@secondnature/core": "0.1.0",
+    "@types/node": "^22.10.0",
+    "typescript": "^5.8.0"
+  }
+}

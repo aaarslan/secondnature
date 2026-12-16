@@ -44,6 +44,20 @@ const HASH_STYLE_EXTENSIONS = new Set([
   '.r'
 ]);
 
+const WHITESPACE_HASH_EXTENSIONS = new Set([
+  '.sh',
+  '.bash',
+  '.zsh',
+  '.yaml',
+  '.yml'
+]);
+
+const TRIPLE_QUOTE_HASH_EXTENSIONS = new Set(['.py', '.toml']);
+
+const SHELL_EXTENSIONS = new Set(['.sh', '.bash', '.zsh']);
+
+const YAML_EXTENSIONS = new Set(['.yaml', '.yml']);
+
 const HTML_STYLE_EXTENSIONS = new Set([
   '.html',
   '.htm',
@@ -52,6 +66,10 @@ const HTML_STYLE_EXTENSIONS = new Set([
   '.vue',
   '.svelte'
 ]);
+
+interface InternalCommentViolation extends CommentViolation {
+  endLine: number;
+}
 
 const DASH_STYLE_EXTENSIONS = new Set(['.sql', '.lua']);
 
@@ -141,11 +159,30 @@ function isJsFamilyExt(ext: string): boolean {
   );
 }
 
-function scanCStyleComments(content: string, relativePath: string, ext: string): CommentViolation[] {
-  const violations: CommentViolation[] = [];
+function isProtocolSlash(content: string, slashIdx: number, ext: string): boolean {
+  const lookback = content.slice(Math.max(0, slashIdx - 7), slashIdx);
+  if (/(?:^|[^A-Za-z0-9_$])https?:$/i.test(lookback)) {
+    return true;
+  }
+  if ((ext === '.scss' || ext === '.less') && /(?:^|[^A-Za-z0-9_$-])url\($/i.test(lookback)) {
+    return true;
+  }
+  return false;
+}
+
+function scanCStyleComments(
+  content: string,
+  relativePath: string,
+  ext: string,
+  startLineOffset = 1
+): InternalCommentViolation[] {
+  const violations: InternalCommentViolation[] = [];
   const length = content.length;
+  const allowLineComments = ext !== '.css';
   const allowRegex = isJsFamilyExt(ext);
-  let line = 1;
+  const isJsx = ext === '.tsx' || ext === '.jsx';
+  const allowProtocolSlashes = allowRegex || ext === '.scss' || ext === '.less';
+  let line = startLineOffset;
   let i = 0;
   let prevNonSpace = '';
   let prevWord = '';
@@ -197,6 +234,12 @@ function scanCStyleComments(content: string, relativePath: string, ext: string):
     }
 
     if (ch === '/' && next === '/') {
+      if (!allowLineComments || (allowProtocolSlashes && isProtocolSlash(content, i, ext))) {
+        i += 2;
+        prevNonSpace = '/';
+        prevWord = '';
+        continue;
+      }
       const startLine = line;
       const startIdx = i;
       i += 2;
@@ -208,6 +251,7 @@ function scanCStyleComments(content: string, relativePath: string, ext: string):
         violations.push({
           file: relativePath,
           line: startLine,
+          endLine: startLine,
           snippet: snippet.slice(0, 120)
         });
       }
@@ -233,13 +277,19 @@ function scanCStyleComments(content: string, relativePath: string, ext: string):
         violations.push({
           file: relativePath,
           line: startLine,
+          endLine: line,
           snippet: snippet.slice(0, 120)
         });
       }
       continue;
     }
 
-    if (allowRegex && ch === '/' && canPrecedingCharStartRegex(prevNonSpace, prevWord)) {
+    if (
+      allowRegex &&
+      ch === '/' &&
+      !(isJsx && i > 0 && content[i - 1] === '<') &&
+      canPrecedingCharStartRegex(prevNonSpace, prevWord)
+    ) {
       let j = i + 1;
       let inClass = false;
       let closed = false;
@@ -296,9 +346,17 @@ function scanCStyleComments(content: string, relativePath: string, ext: string):
   return violations;
 }
 
-function scanHashStyleComments(content: string, relativePath: string): CommentViolation[] {
-  const violations: CommentViolation[] = [];
+function scanHashStyleComments(
+  content: string,
+  relativePath: string,
+  ext: string
+): InternalCommentViolation[] {
+  const violations: InternalCommentViolation[] = [];
   const length = content.length;
+  const requireWhitespaceBeforeHash = WHITESPACE_HASH_EXTENSIONS.has(ext);
+  const allowTripleQuotes = TRIPLE_QUOTE_HASH_EXTENSIONS.has(ext);
+  const isShell = SHELL_EXTENSIONS.has(ext);
+  const isYaml = YAML_EXTENSIONS.has(ext);
   let line = 1;
   let i = 0;
 
@@ -311,15 +369,28 @@ function scanHashStyleComments(content: string, relativePath: string): CommentVi
       continue;
     }
 
+    if (isShell && ch === '\\') {
+      if (i + 1 < length && content[i + 1] === '\n') {
+        line += 1;
+      }
+      i += 2;
+      continue;
+    }
+
     if (ch === '"' || ch === "'") {
       const quote = ch;
-      const isTriple = content.slice(i, i + 3) === quote.repeat(3);
+      const isTriple = allowTripleQuotes && content.slice(i, i + 3) === quote.repeat(3);
+      const allowBackslashEscape = !(quote === "'" && (isShell || isYaml));
       i += isTriple ? 3 : 1;
       while (i < length) {
-        if (content[i] === '\\') {
+        if (allowBackslashEscape && content[i] === '\\') {
           if (i + 1 < length && content[i + 1] === '\n') {
             line += 1;
           }
+          i += 2;
+          continue;
+        }
+        if (isYaml && quote === "'" && content[i] === "'" && content[i + 1] === "'") {
           i += 2;
           continue;
         }
@@ -345,6 +416,13 @@ function scanHashStyleComments(content: string, relativePath: string): CommentVi
     }
 
     if (ch === '#') {
+      if (requireWhitespaceBeforeHash) {
+        const prevCh = i > 0 ? content[i - 1] : '\n';
+        if (prevCh !== '\n' && prevCh !== '\r' && prevCh !== ' ' && prevCh !== '\t') {
+          i += 1;
+          continue;
+        }
+      }
       const startLine = line;
       const startIdx = i;
       i += 1;
@@ -356,6 +434,7 @@ function scanHashStyleComments(content: string, relativePath: string): CommentVi
         violations.push({
           file: relativePath,
           line: startLine,
+          endLine: startLine,
           snippet: snippet.slice(0, 120)
         });
       }
@@ -368,8 +447,24 @@ function scanHashStyleComments(content: string, relativePath: string): CommentVi
   return violations;
 }
 
-function scanHtmlStyleComments(content: string, relativePath: string): CommentViolation[] {
-  const violations: CommentViolation[] = [];
+function countNewlines(text: string): number {
+  let count = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    if (text[i] === '\n') {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+function extractHtmlAttr(openTag: string, attrName: string): string {
+  const regex = new RegExp(`\\b${attrName}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i');
+  const match = openTag.match(regex);
+  return (match?.[1] ?? match?.[2] ?? match?.[3] ?? '').trim().toLowerCase();
+}
+
+function scanHtmlStyleComments(content: string, relativePath: string): InternalCommentViolation[] {
+  const violations: InternalCommentViolation[] = [];
   const length = content.length;
   let line = 1;
   let i = 0;
@@ -398,10 +493,95 @@ function scanHtmlStyleComments(content: string, relativePath: string): CommentVi
         violations.push({
           file: relativePath,
           line: startLine,
+          endLine: line,
           snippet: snippet.slice(0, 120)
         });
       }
       continue;
+    }
+    if (content[i] === '<') {
+      const tagMatch = content.slice(i, i + 10).match(/^<(script|style)(?=[\s>/]|$)/i);
+      if (tagMatch && tagMatch[1]) {
+        const tagName = tagMatch[1].toLowerCase();
+        const openStart = i;
+        let j = i + tagMatch[0].length;
+        let quote = '';
+        let openTagLines = 0;
+        while (j < length) {
+          const ch = content[j] ?? '';
+          if (ch === '\n') {
+            openTagLines += 1;
+          }
+          if (quote) {
+            if (ch === quote) {
+              quote = '';
+            }
+            j += 1;
+            continue;
+          }
+          if (ch === '"' || ch === "'") {
+            quote = ch;
+            j += 1;
+            continue;
+          }
+          if (ch === '>') {
+            break;
+          }
+          j += 1;
+        }
+        if (j >= length) {
+          line += openTagLines;
+          i = length;
+          break;
+        }
+        const openTag = content.slice(openStart, j + 1);
+        line += openTagLines;
+        const innerStart = j + 1;
+        if (openTag.trimEnd().endsWith('/>')) {
+          i = innerStart;
+          continue;
+        }
+        const closeRegex = new RegExp(`</${tagName}\\s*>`, 'i');
+        const tail = content.slice(innerStart);
+        const closeMatch = closeRegex.exec(tail);
+        const innerEnd = closeMatch ? innerStart + closeMatch.index : length;
+        const afterClose = closeMatch ? innerEnd + closeMatch[0].length : length;
+        const innerContent = content.slice(innerStart, innerEnd);
+
+        if (tagName === 'script') {
+          const scriptType = extractHtmlAttr(openTag, 'type');
+          const scriptLang = extractHtmlAttr(openTag, 'lang');
+          const isJsScript =
+            !scriptType ||
+            scriptType === 'module' ||
+            scriptType.includes('javascript') ||
+            scriptType.includes('typescript') ||
+            scriptType === 'text/jsx' ||
+            scriptType === 'text/tsx' ||
+            scriptType === 'ts' ||
+            scriptType === 'js';
+          if (isJsScript) {
+            const scriptExt =
+              scriptLang === 'tsx'
+                ? '.tsx'
+                : scriptLang === 'jsx'
+                  ? '.jsx'
+                  : scriptLang === 'ts'
+                    ? '.ts'
+                    : '.js';
+            violations.push(...scanCStyleComments(innerContent, relativePath, scriptExt, line));
+          }
+        } else {
+          const styleLang = extractHtmlAttr(openTag, 'lang');
+          const styleExt =
+            styleLang === 'scss' ? '.scss' : styleLang === 'less' ? '.less' : '.css';
+          violations.push(...scanCStyleComments(innerContent, relativePath, styleExt, line));
+        }
+
+        line += countNewlines(content.slice(innerStart, afterClose));
+        i = afterClose;
+        continue;
+      }
     }
     i += 1;
   }
@@ -409,8 +589,8 @@ function scanHtmlStyleComments(content: string, relativePath: string): CommentVi
   return violations;
 }
 
-function scanDashStyleComments(content: string, relativePath: string): CommentViolation[] {
-  const violations: CommentViolation[] = [];
+function scanDashStyleComments(content: string, relativePath: string): InternalCommentViolation[] {
+  const violations: InternalCommentViolation[] = [];
   const length = content.length;
   let line = 1;
   let i = 0;
@@ -456,6 +636,7 @@ function scanDashStyleComments(content: string, relativePath: string): CommentVi
         violations.push({
           file: relativePath,
           line: startLine,
+          endLine: startLine,
           snippet: snippet.slice(0, 120)
         });
       }
@@ -468,6 +649,30 @@ function scanDashStyleComments(content: string, relativePath: string): CommentVi
   return violations;
 }
 
+function filterViolationsByAddedLines(
+  violations: InternalCommentViolation[],
+  addedLines?: ReadonlySet<number>
+): CommentViolation[] {
+  const result: CommentViolation[] = [];
+  for (const v of violations) {
+    if (!addedLines) {
+      result.push({ file: v.file, line: v.line, snippet: v.snippet });
+      continue;
+    }
+    let matched = false;
+    for (let l = v.line; l <= v.endLine; l += 1) {
+      if (addedLines.has(l)) {
+        matched = true;
+        break;
+      }
+    }
+    if (matched) {
+      result.push({ file: v.file, line: v.line, snippet: v.snippet });
+    }
+  }
+  return result;
+}
+
 function isScannableExtension(ext: string): boolean {
   return (
     C_STYLE_EXTENSIONS.has(ext) ||
@@ -477,7 +682,11 @@ function isScannableExtension(ext: string): boolean {
   );
 }
 
-export function scanFileForComments(filePath: string, relativePath: string): CommentViolation[] {
+export function scanFileForComments(
+  filePath: string,
+  relativePath: string,
+  addedLines?: ReadonlySet<number>
+): CommentViolation[] {
   const ext = path.extname(filePath).toLowerCase();
   if (!isScannableExtension(ext)) {
     return [];
@@ -494,16 +703,17 @@ export function scanFileForComments(filePath: string, relativePath: string): Com
   }
 
   const content = fs.readFileSync(filePath, 'utf8');
+  let found: InternalCommentViolation[];
   if (C_STYLE_EXTENSIONS.has(ext)) {
-    return scanCStyleComments(content, relativePath, ext);
+    found = scanCStyleComments(content, relativePath, ext);
+  } else if (HASH_STYLE_EXTENSIONS.has(ext)) {
+    found = scanHashStyleComments(content, relativePath, ext);
+  } else if (HTML_STYLE_EXTENSIONS.has(ext)) {
+    found = scanHtmlStyleComments(content, relativePath);
+  } else {
+    found = scanDashStyleComments(content, relativePath);
   }
-  if (HASH_STYLE_EXTENSIONS.has(ext)) {
-    return scanHashStyleComments(content, relativePath);
-  }
-  if (HTML_STYLE_EXTENSIONS.has(ext)) {
-    return scanHtmlStyleComments(content, relativePath);
-  }
-  return scanDashStyleComments(content, relativePath);
+  return filterViolationsByAddedLines(found, addedLines);
 }
 
 export function sha256Hex(input: string | Buffer): string {
@@ -567,16 +777,38 @@ export function measureWorkspaceFootprint(workspacePath: string): {
   return { diskUsageMb, duplicateRepoDirs, sourceFiles };
 }
 
-function runGitReadOnly(workspacePath: string, args: string[]): string | undefined {
+function runGitRaw(workspacePath: string, args: string[]): string | undefined {
   try {
     return execFileSync('git', args, {
       cwd: workspacePath,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore']
-    }).trim();
+    });
   } catch {
     return undefined;
   }
+}
+
+function runGitReadOnly(workspacePath: string, args: string[]): string | undefined {
+  const raw = runGitRaw(workspacePath, args);
+  return raw === undefined ? undefined : raw.trim();
+}
+
+function parsePorcelainPath(line: string): string | undefined {
+  if (line.length < 4) {
+    return undefined;
+  }
+  let raw = line.slice(3).trim();
+  if (!raw) {
+    return undefined;
+  }
+  if (raw.includes(' -> ')) {
+    raw = raw.split(' -> ').pop() ?? raw;
+  }
+  if (raw.startsWith('"') && raw.endsWith('"') && raw.length >= 2) {
+    raw = raw.slice(1, -1);
+  }
+  return raw.replace(/\\/g, '/');
 }
 
 export function captureGitBaseline(workspacePath: string): GitBaseline {
@@ -591,16 +823,16 @@ export function captureGitBaseline(workspacePath: string): GitBaseline {
     };
   }
 
-  const headCommit = runGitReadOnly(workspacePath, ['rev-parse', 'HEAD']);
-  const statusOutput = runGitReadOnly(workspacePath, ['status', '--porcelain']) ?? '';
+  const headCommit = runGitReadOnly(workspacePath, ['rev-parse', '--verify', '--quiet', 'HEAD']);
+  const statusOutput =
+    runGitRaw(workspacePath, ['-c', 'core.quotepath=false', 'status', '--porcelain', '-uall']) ?? '';
   const dirtyFiles: Record<string, string> = {};
 
   for (const line of statusOutput.split(/\r?\n/)) {
-    if (!line.trim()) {
+    const rel = parsePorcelainPath(line);
+    if (!rel) {
       continue;
     }
-    const rawRel = line.slice(3).trim();
-    const rel = rawRel.includes(' -> ') ? rawRel.split(' -> ').pop() ?? rawRel : rawRel;
     const full = path.join(workspacePath, rel);
     if (fs.existsSync(full) && fs.statSync(full).isFile()) {
       dirtyFiles[rel] = sha256Hex(fs.readFileSync(full));
@@ -619,17 +851,17 @@ export function captureGitBaseline(workspacePath: string): GitBaseline {
 }
 
 function getModifiedWorkspaceFiles(workspacePath: string, baseline: GitBaseline): Set<string> | undefined {
-  if (!baseline.isGitRepo || !baseline.headCommit) {
+  if (!baseline.isGitRepo) {
     return undefined;
   }
   const changed = new Set<string>();
-  const statusOutput = runGitReadOnly(workspacePath, ['status', '--porcelain', '-uall']) ?? '';
+  const statusOutput =
+    runGitRaw(workspacePath, ['-c', 'core.quotepath=false', 'status', '--porcelain', '-uall']) ?? '';
   for (const line of statusOutput.split(/\r?\n/)) {
-    if (!line.trim()) {
+    const rel = parsePorcelainPath(line);
+    if (!rel) {
       continue;
     }
-    const rawRel = line.slice(3).trim();
-    const rel = (rawRel.includes(' -> ') ? rawRel.split(' -> ').pop() ?? rawRel : rawRel).replace(/\\/g, '/');
     const full = path.join(workspacePath, rel);
     if (!fs.existsSync(full) || !fs.statSync(full).isFile()) {
       continue;
@@ -639,14 +871,93 @@ function getModifiedWorkspaceFiles(workspacePath: string, baseline: GitBaseline)
       changed.add(rel);
     }
   }
-  const diffFromBaselineHead = runGitReadOnly(workspacePath, ['diff', '--name-only', baseline.headCommit, 'HEAD']) ?? '';
-  for (const line of diffFromBaselineHead.split(/\r?\n/)) {
-    const rel = line.trim().replace(/\\/g, '/');
-    if (rel) {
-      changed.add(rel);
+  if (baseline.headCommit) {
+    const diffFromBaselineHead =
+      runGitRaw(workspacePath, ['-c', 'core.quotepath=false', 'diff', '--name-only', baseline.headCommit, 'HEAD']) ??
+      '';
+    for (const line of diffFromBaselineHead.split(/\r?\n/)) {
+      const rel = line.trim().replace(/\\/g, '/');
+      if (rel) {
+        changed.add(rel);
+      }
+    }
+  } else if (runGitReadOnly(workspacePath, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']) !== undefined) {
+    const trackedFiles = runGitRaw(workspacePath, ['-c', 'core.quotepath=false', 'ls-files']) ?? '';
+    for (const line of trackedFiles.split(/\r?\n/)) {
+      const rel = line.trim().replace(/\\/g, '/');
+      if (!rel) {
+        continue;
+      }
+      const full = path.join(workspacePath, rel);
+      if (!fs.existsSync(full) || !fs.statSync(full).isFile()) {
+        continue;
+      }
+      const currentHash = sha256Hex(fs.readFileSync(full));
+      if (baseline.dirtyFiles[rel] !== currentHash) {
+        changed.add(rel);
+      }
     }
   }
   return changed;
+}
+
+function resolveDiffBaseRef(workspacePath: string, baseline: GitBaseline): string | undefined {
+  if (
+    baseline.headCommit &&
+    runGitReadOnly(workspacePath, ['rev-parse', '--verify', '--quiet', `${baseline.headCommit}^{commit}`]) !==
+      undefined
+  ) {
+    return baseline.headCommit;
+  }
+  if (runGitReadOnly(workspacePath, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']) !== undefined) {
+    return 'HEAD';
+  }
+  return undefined;
+}
+
+function parseUnifiedZeroAddedLines(diffOutput: string): Set<number> {
+  const added = new Set<number>();
+  for (const line of diffOutput.split(/\r?\n/)) {
+    const match = line.match(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/);
+    if (!match || !match[1]) {
+      continue;
+    }
+    const start = Number.parseInt(match[1], 10);
+    const count = match[2] !== undefined ? Number.parseInt(match[2], 10) : 1;
+    if (count > 0) {
+      for (let n = start; n < start + count; n += 1) {
+        added.add(n);
+      }
+    }
+  }
+  return added;
+}
+
+function getAddedLineNumbersForFile(
+  workspacePath: string,
+  baseline: GitBaseline,
+  relPath: string
+): Set<number> | undefined {
+  if (!baseline.isGitRepo) {
+    return undefined;
+  }
+  const baseRef = resolveDiffBaseRef(workspacePath, baseline);
+  if (!baseRef) {
+    return undefined;
+  }
+  const inBaseCommit = runGitReadOnly(workspacePath, ['cat-file', '-e', `${baseRef}:${relPath}`]) !== undefined;
+  const isTracked = runGitReadOnly(workspacePath, ['ls-files', '--error-unmatch', '--', relPath]) !== undefined;
+  if (!inBaseCommit || !isTracked) {
+    return undefined;
+  }
+  const diffOutput = runGitRaw(workspacePath, ['diff', '--unified=0', baseRef, '--', relPath]);
+  if (diffOutput === undefined) {
+    return undefined;
+  }
+  if (!baseline.headCommit && !(relPath in baseline.dirtyFiles) && diffOutput.trim().length === 0) {
+    return undefined;
+  }
+  return parseUnifiedZeroAddedLines(diffOutput);
 }
 
 export function runHygieneScan(
@@ -701,7 +1012,10 @@ export function runHygieneScan(
       if (relFromWorkspace.startsWith('..')) {
         continue;
       }
-      const found = scanFileForComments(fullPath, relFromWorkspace);
+      const addedLines = respectBaselineUntouched
+        ? getAddedLineNumbersForFile(workspacePath, baseline, relFromWorkspace.replace(/\\/g, '/'))
+        : undefined;
+      const found = scanFileForComments(fullPath, relFromWorkspace, addedLines);
       commentViolations.push(...found);
     }
   }

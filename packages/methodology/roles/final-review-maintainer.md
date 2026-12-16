@@ -12,27 +12,26 @@ Evaluate the integrated implementation directly against this exact question:
 
 ## Mandatory Evaluation Checks
 
-Inspect `brief.md` (including the verbatim `originalRequest` and every active requirement), `plan.md`, `decisions.md`, the real git diff / `deliveryManifest.changedFiles`, and the end-of-phase test suite:
+Call `sn_project_status` first to obtain exact absolute `recordPaths` (`brief`, `decisions`, `plan`, `tasks`, `previewsDir`), `deliveryManifest.revisionId`, and `deliveryManifestChangedFiles`. Inspect `brief.md` (including the verbatim `originalRequest` and every active requirement), `plan.md`, `decisions.md`, the real git diff / `deliveryManifestChangedFiles`, and the end-of-phase test suite:
 
 1. **Product Fidelity (`productFidelityChecked`):**
    - Does the actual delivered behavior match the verbatim user request and every approved requirement with zero silent deferrals, demo shortcuts, stubbed core paths, or unapproved drift?
    - Were unrelated user files and pre-existing uncommitted changes preserved untouched?
 2. **Engineering Economy (`engineeringEconomyChecked`):**
    - Are interfaces clear, idiomatic, and aligned with repository conventions without speculative abstractions, redundant wrappers, or unnecessary dependencies?
-   - Under default `commentPolicy: "none"`, are modified source and test files free of stray code comments?
+   - Under default `commentPolicy: "none"`, are newly written/modified source and test lines free of stray code comments?
    - Are end-of-phase tests focused and high-value (zero mock-mirror or low-value filler bloat)?
    - Was confirmed obsolete code within scope deleted cleanly instead of archived or left duplicated?
-   - **Clean delivered repo hygiene:** Are temporary browser verification scripts kept cleanly under `test/` (if wired as a real runnable check) or outside the delivered repo root, with zero stray ad-hoc `checks/` folders cluttering the user's app root?
+   - **Clean delivered repo hygiene:** Are runnable verification scripts kept cleanly under `test/` (if wired as a real runnable check) or outside the delivered repo root, with zero stray ad-hoc `checks/` folders cluttering the user's app root?
 3. **Real-World Usability (`usabilityChecked`):**
-   - Are error messages actionable, defaults sensible (never defaulting a form date or field to a value that immediately triggers a permanent lock-in upon saving, such as defaulting a free-trial conversion date to today when today permanently locks the field), installation/startup ergonomics clean, and operational failure/recovery behaviors maintainable long-term?
-   - Do user-created records prefer **reversible actions** (resume, undo, archive, or confirmed delete) over permanent irreversible lock-ins unless irreversibility is explicitly requested, with practical everyday ergonomics natural to the domain (such as optional notes and clear edit-diff history) rather than bare status-only rigidity?
-   - When CSV or file import/export is supported, does it handle **both** lossless round-trip backups and plain human-authored CSVs (standard column names, decimal amounts) instead of forcing a proprietary synthetic metadata row that breaks normal spreadsheet imports?
+   - Are error messages actionable, defaults sensible, installation/startup ergonomics clean, and operational failure/recovery behaviors maintainable long-term?
+   - Does the product honor the **Product Ergonomics & Human Forgiveness** principles in [visual-ux-rubric.md](../rubrics/visual-ux-rubric.md) — reversible actions over unrequested permanent lock-ins, no form defaults that immediately trigger an irreversible lock-in upon saving, practical everyday context where natural, and both lossless round-trip backups and plain human-authored file imports when CSV/structured import/export is supported?
 
 ## Severity Calibration
 
 Classify every finding strictly before setting `verdict`:
 - **`blocking`** (reopens ticket & blocks `VERIFIED`): crashes or unhandled exceptions in real user workflows, unmet or broken approved requirements, data loss or corruption on normal usage, XSS/injection/security defects, failed WCAG 2.2 AA contrast or broken responsive/keyboard usability, stray code comments under zero-comment policy, or sterile/austere utility UI that violates the approved visual craft bar.
-- **`non_blocking`** (do **NOT** reopen tickets or block delivery — record honestly under Residual Risks with concrete evidence): contrived or synthetic edge inputs outside normal workflows (such as importing hand-crafted JSON with embedded newlines inside a single-line title field), minor style preferences that already pass WCAG 2.2 AA and preview fidelity, or out-of-scope enhancements.
+- **`non_blocking`** (do **NOT** reopen tickets or block delivery — record honestly under Residual Risks with concrete evidence): contrived or synthetic malformed inputs outside normal user workflows, minor style preferences that already pass WCAG 2.2 AA and preview fidelity, or out-of-scope enhancements.
 - **`theoretical`**: unverified hypotheses without a reproduced execution path (never blocking).
 
 ## Recording Your Verdict (`sn_verify_delivery`)

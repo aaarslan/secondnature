@@ -21,13 +21,13 @@ Both independent reviewers MUST evaluate the target revision directly against th
 
 Both independent reviewers apply the same severity calibration so reviews stay sharp without blocking on contrived trivia:
 - **`blocking`** (reopens ticket & blocks `VERIFIED`): crashes or unhandled exceptions in real user workflows, unmet or broken approved requirements, data loss or corruption on normal usage, XSS/injection/security defects, failed WCAG 2.2 AA contrast or broken responsive/keyboard usability, stray code comments under zero-comment policy, or sterile utility UI failing the approved visual craft bar.
-- **`non_blocking`** (do **NOT** reopen tickets or block delivery — record honestly under Residual Risks with concrete evidence): contrived or synthetic edge inputs outside normal workflows (such as importing hand-crafted JSON with embedded newlines inside a single-line title field), minor style preferences that already pass WCAG 2.2 AA and preview fidelity, or out-of-scope enhancements.
+- **`non_blocking`** (do **NOT** reopen tickets or block delivery — record honestly under Residual Risks with concrete evidence): contrived or synthetic malformed inputs outside normal user workflows, minor style preferences that already pass WCAG 2.2 AA and preview fidelity, or out-of-scope enhancements.
 - **`theoretical`**: unverified hypotheses without a reproduced execution path (never blocking).
 
 ## Workflow
 
 1. **Initialize or Attach (`sn_project_init` / `sn_project_status`):**
-   - If reviewing an existing Secondnature project, inspect current state via `sn_project_status`.
+   - If reviewing an existing Secondnature project, inspect current state and `recordPaths` / `deliveryManifestChangedFiles` via `sn_project_status`.
    - Otherwise initialize read-only tracking via `sn_project_init` with `workspacePath`, verbatim `originalRequest`, `assignmentType: "review"`, and `hasUi`.
    - When recording structured verdicts via `secondnature-core`, lock the reviewed revision identity first via `sn_verify_delivery` (`action: "record_manifest"`).
 2. **Launch Two Independent Reviewers in Parallel:**
@@ -38,7 +38,7 @@ Both independent reviewers apply the same severity calibration so reviews stay s
 3. **Static Hygiene, Clean Repo & Drift Check:**
    - Verify changed source files against the active `commentPolicy` (default `none`), check for duplicate `.git` clones or workspace storage bloat, verify unrelated uncommitted work was not disturbed, and confirm no stray ad-hoc `checks/` folders or temporary verification scripts clutter the delivered repo root (runnable verification checks belong cleanly under `test/` or outside the repo).
 4. **Running-App Visual UX Check (UI Targets Only):**
-   - If the target has a UI and a graphical surface is available, run [visual-ux-inspector.md](../secondnature/references/roles/visual-ux-inspector.md) against all 7 dimensions in [visual-ux-rubric.md](../secondnature/references/rubrics/visual-ux-rubric.md) (`sn_verify_delivery`, `action: "record_visual_qa"`).
+   - If the target has a UI and a graphical surface is available, run [visual-ux-inspector.md](../secondnature/references/roles/visual-ux-inspector.md) against all 7 dimensions and the 7-Point AI Slop Audit in [visual-ux-rubric.md](../secondnature/references/rubrics/visual-ux-rubric.md) (`sn_verify_delivery`, `action: "record_visual_qa"`).
    - If no graphical surface is available, disclose `UNVERIFIED_VISUAL` honestly.
 5. **Present Consolidated Independent Report:**
    - Deliver a clear verdict (`approve` or `block`, blocking only on unresolved `blocking` findings) organized by:

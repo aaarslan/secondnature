@@ -10,7 +10,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-15803D?style=flat-square" alt="MIT License"></a>
   <img src="https://img.shields.io/badge/Node.js-%3E%3D22-0F172A?style=flat-square" alt="Node.js >= 22">
   <img src="https://img.shields.io/badge/Codex_Plugin-Ready-15803D?style=flat-square" alt="Codex Plugin Ready">
-  <img src="https://img.shields.io/badge/Antigravity_App-Next-0F172A?style=flat-square" alt="Antigravity App Next">
+  <img src="https://img.shields.io/badge/Antigravity_App-Packaged-0F172A?style=flat-square" alt="Antigravity App Packaged">
 </p>
 
 **Secondnature** turns the AI coding assistant you already use into a disciplined software team — inside **one conversation, in one host, with zero context rot**. Bring an idea and Secondnature runs primary-source research, blind competing architecture plans, an isolated interactive preview with exact-hash approval, clean zero-comment implementation, independent QA, end-of-phase high-value testing, two independent final reviews, and live running-app visual inspection. Free, MIT-licensed, and forkable, with no Secondnature cloud service, no extra subscription, and no separate API key.
@@ -25,10 +25,10 @@ Most AI coding sessions jump straight into code, drift from the original request
 | --- | --- |
 | Starts editing files on the first vague prompt | **Interactive preview + exact-hash approval before coding** — UI work ships an isolated, clickable preview (non-UI ships a concrete I/O + failure demo) locked to a SHA-256 `proposalHash`. Implementation tickets cannot be claimed until you explicitly approve that exact revision. |
 | Single tunnel-vision plan | **Blind dual planning + independent Critic** — Planner A (simplicity & maintainability) and Planner B (product experience & extensibility) submit to sealed storage without seeing each other; a third-party Critic compares both across 8 criteria before anything is selected. |
-| Cluttered code full of narrating comments | **Zero code comments by default** — deterministic diff scanning fails delivery on stray comments (preserving only mandatory legal/compiler directives unless overridden in `SECONDNATURE.md`). |
+| Cluttered code full of narrating comments | **Zero code comments by default** — deterministic diff-only scanning on pre-existing tracked files (full scan on new files, accurate across JSX, CSS, shell, and HTML) fails delivery on newly introduced stray comments while preserving legacy repo comments and mandatory legal/compiler directives unless overridden in `SECONDNATURE.md`. |
 | Premature per-ticket unit tests that rot and stall builds | **Deferred end-of-phase high-value tests** — specialists build clean, settled interfaces first; once integrated, an independent tester authors real E2E journeys, boundary integration tests, failure/recovery checks, and focused regressions. |
 | Model rubber-stamps its own diff | **Independent QA + two verbatim final reviews** — `author != reviewer` is enforced on every ticket, followed by two isolated final reviewers running verbatim **Maintainer PR Review** and **Evidence-Based Edge-Case Discovery** prompts. |
-| Generic AI templates, broken states, or sterile boxes | **Live Visual UX/UI Inspection + AI Slop Audit** — inspects the actual running build against a 7-dimension rubric, the Shipped Product Test, and a 6-point AI Slop Audit across viewports, keyboard navigation, and light/dark themes. |
+| Generic AI templates, broken states, or sterile boxes | **Live Visual UX/UI Inspection + AI Slop Audit** — inspects the actual running build against a 7-dimension rubric, the Shipped Product Test, and a 7-point AI Slop Audit across viewports, keyboard navigation, and light/dark themes. |
 | Context rot and markdown sprawl inside your repo | **Private 4-record anti-drift memory outside git** — `brief.md`, `decisions.md`, `plan.md`, and `tasks.json` live outside your repository so your git tree stays clean and every requirement traces to the delivered revision. |
 
 ---
@@ -136,6 +136,41 @@ Pass `--with-agents` (or `--remove-agents`) to also delete Secondnature-owned `.
 
 ---
 
+## Quick Start (Google Antigravity App)
+
+> **Status:** Native Antigravity plugin packaging, strict `agy 1.5.31` schema validation (`0` errors, `0` warnings), and bundled stdio MCP runtime are verified locally; live Antigravity App / Gemini runtime qualification follows next.
+
+### 1. Build and Package the Native Bundle
+
+```bash
+npm install && npm run build && npm run package:antigravity
+```
+
+This assembles the self-contained Antigravity plugin at `packages/antigravity-plugin/dist/bundle/secondnature/` (`plugin.json`, `assets/logo.svg`, `mcp_config.json` launching bundled `secondnature-core` under server key `secondnature` with 12 `sn_*` tools + 3 `secondnature://references/*` MCP resources, all 5 skills + staged references, all 14 `agents/secondnature-*.md` subagents with unified `send_message` + `call_mcp_tool` allowlists, read-only shell under `sandbox` for discovery/review roles, and shell-free blind planners, plus session-scoped `rules/AGENTS.md`) and validates it locally (including `agy plugin validate --strict --json` when `agy` is available).
+
+### 2. Install, Verify, Upgrade, and Uninstall
+
+```bash
+# Global install (~/.gemini/config/plugins/secondnature)
+node packages/antigravity-plugin/dist/cli.js install --mode global
+
+# Workspace install (<repo>/.agents/plugins/secondnature)
+node packages/antigravity-plugin/dist/cli.js install --mode workspace --target-dir /path/to/your-repo
+
+# Health check & strict Antigravity CLI validation
+node packages/antigravity-plugin/dist/cli.js doctor --plugin-dir packages/antigravity-plugin/dist/bundle/secondnature
+agy plugin validate --strict --json packages/antigravity-plugin/dist/bundle/secondnature
+
+# Upgrade (atomic swap) or clean uninstall
+node packages/antigravity-plugin/dist/cli.js upgrade --mode global
+node packages/antigravity-plugin/dist/cli.js uninstall --mode global
+```
+
+- Manage or toggle the installed plugin from Antigravity's **Customizations** UI via `[Secondnature](customization://secondnature)` (keyed on the install directory name). Secondnature never reads or modifies `~/.gemini/config/config.json`.
+- `install`, `upgrade`, and `uninstall` strictly preserve unrelated plugins, `SECONDNATURE.md`, and private 4-record project state outside git.
+
+---
+
 ## Skills
 
 Secondnature ships five progressive-disclosure skills so only the current phase's instructions load into context:
@@ -186,7 +221,7 @@ Secondnature works out of the box with high-craft defaults. To tailor convention
 Secondnature splits into **three lean layers** (detailed in [ARCHITECTURE.md](ARCHITECTURE.md)):
 
 1. **Layer 1 — Host Native Capabilities (Codex / Antigravity):** Conversation UI, subagent execution, OS file/command sandboxing, permission prompts, interactive preview/browser surfaces, and account billing/quotas.
-2. **Layer 2 — `secondnature-core` (TypeScript / Node.js >= 22 stdio MCP):** 12 focused `sn_*` tools managing deterministic state transitions, revision-bound approvals, sealed plan slots, file ownership locks, bounded retries, crash recovery, and static comment/bloat hygiene.
+2. **Layer 2 — `secondnature-core` (TypeScript / Node.js >= 22 stdio MCP):** 12 focused `sn_*` tools plus 3 MCP reference resources (`secondnature://references/{visual-ux-rubric,preview-shell,secondnature-config}`) managing deterministic state transitions, exact `recordPaths` / `deliveryManifestChangedFiles`, multi-run archiving (`startNewRun: true`) and in-place standalone-to-`full_build` upgrades, revision-bound approvals, sealed plan slots, file ownership locks, batched integrator sibling lease release, bounded retries with human `unblockTicketId` recovery for `ESCALATED` tickets, crash recovery, and diff-only static comment/bloat hygiene (JSX/CSS/shell/HTML accurate).
 3. **Layer 3 — Engineering Methodology & Craft:** Five progressive-disclosure skills, 14 specialist role prompts, the 7-dimension Visual UX/UI Rubric + AI Slop Audit, neutral interactive preview shell, and `SECONDNATURE.md` configuration.
 
 ### Private 4-Record State (Outside Your Git Tree)
@@ -198,13 +233,13 @@ Project memory is stored atomically outside your repository (`$SECONDNATURE_DATA
 | `brief.md` | Verbatim original request, approved requirements, amendments, and acceptance criteria. |
 | `decisions.md` | Dated primary-source research conclusions, clarified user choices, and engineering decisions. |
 | `plan.md` | Critic comparison, chosen architecture, scope/exclusions, and isolated preview reference. |
-| `tasks.json` | Current phase, `proposalHash`, dependency ticket graph, worker leases, ownership locks, per-issue retries, reviews, delivery manifest, and verification evidence. |
+| `tasks.json` | Current phase, `proposalHash`, dependency ticket graph, worker leases, ownership locks, per-issue retries, reviews, delivery manifest, and verification evidence (with isolated `previews/` and archived prior `runs/` alongside). |
 
 ### Enforcement Split
 
 | Boundary | Enforced By | What It Covers |
 | --- | --- | --- |
-| **Workflow & craft guardrails** | `secondnature-core` (deterministic) | Verbatim intent capture, `proposalHash` approval lock before claiming implementation tickets, sealed Planner A/B slots, disjoint `ownedPaths` locks, `author != reviewer`, concurrency/depth/per-issue retry/reopen/disk caps, crash-recovery lease reconciliation, and automated comment/bloat hygiene scanning. |
+| **Workflow & craft guardrails** | `secondnature-core` (deterministic) | Verbatim intent capture, multi-run archiving (`startNewRun: true`) & standalone-to-`full_build` upgrade, `proposalHash` approval lock before claiming implementation tickets, sealed Planner A/B slots, disjoint `ownedPaths` locks, batched integrator sibling lease release, `author != reviewer`, concurrency/depth/per-issue retry/reopen/disk caps with human `unblockTicketId` recovery, crash-recovery lease reconciliation, and diff-only comment/bloat hygiene scanning. |
 | **OS safety, execution & spend** | Host (Codex / Antigravity) & OS | OS sandboxing, filesystem/network/command approval prompts, subagent isolation, graphical browser surfaces, and account quotas/billing. Secondnature never enables overages, provisions paid services, or alters billing. |
 
 ### Verified Local Codex Findings (`codex-cli 0.177.4 / 0.178.0`)
@@ -220,7 +255,7 @@ Phases 1–4 are implemented and verified live on local Codex (`codex-cli 0.177.
 ### Host Decisions
 
 1. **Local Codex first (primary — implemented & verified on CLI):** Full workflow built for local Codex using an independently installable, MIT-licensed local/repository marketplace first so safeguards are never stripped for public directory eligibility. ChatGPT desktop visual surface qualification and Codex CLI browser-fallback polish follow in the roadmap.
-2. **Google Antigravity App second (next — Phase 5):** Independent native Antigravity plugin bundle (`mcp_config.json`, `skills/`, `agents/` with explicit tool allowlists for blind planners, native `ask_question`, Generative UI / browser previews, and Gemini models) sharing the exact same `secondnature-core` engine and methodology. Users stay cleanly in one host. Gemini Apps and deprecated Gemini CLI stay off the target list.
+2. **Google Antigravity App second (Phase 5 — packaged & locally validated):** Independent native Antigravity plugin bundle (`packages/antigravity-plugin`: `plugin.json`, `mcp_config.json`, `skills/`, 14 bundled `agents/secondnature-*.md` subagents with unified `send_message` + `call_mcp_tool` allowlists, no-write read-only shell under `sandbox` for discovery/review/QA roles, shell-free blind planners using parent-only `send_message` — noting honestly that `$PLUGIN_DATA/.../tasks.json` remains technically readable via `read_file` — MCP `secondnature://references/*` resources, and session-scoped `rules/AGENTS.md` that never affects ordinary non-Secondnature chats) sharing the exact same `secondnature-core` engine and methodology. Packaging, `agy 1.5.31 --strict` validation, and bundled MCP runtime are verified locally; live Antigravity App / Gemini qualification remains pending. Users stay cleanly in one host. Gemini Apps and deprecated Gemini CLI stay off the target list.
 
 See [PRODUCT.md](PRODUCT.md) for full product requirements, [ARCHITECTURE.md](ARCHITECTURE.md) for the complete technical reference, and [AGENTS.md](AGENTS.md) for repository working agreements.
 
@@ -231,7 +266,7 @@ See [PRODUCT.md](PRODUCT.md) for full product requirements, [ARCHITECTURE.md](AR
 Secondnature requires zero original-publisher infrastructure. To fork, customize, and install your own build:
 
 ```bash
-npm run typecheck && npm run build && npm run package:codex && npm test
+npm run typecheck && npm run build && npm run package:codex && npm run package:antigravity && npm test
 ```
 
 Edit methodology skills, roles, rubrics, or templates under `packages/methodology/`, or adjust engine rules under `packages/core/`, then install or upgrade directly into your personal or team repository marketplace.

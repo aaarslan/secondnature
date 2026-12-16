@@ -11,9 +11,10 @@
     "node": ">=22.0.0"
   },
   "scripts": {
-    "build": "npm --workspace=@secondnature/core run build && npm --workspace=@secondnature/codex-plugin run build",
+    "build": "npm --workspace=@secondnature/core run build && npm --workspace=@secondnature/codex-plugin run build && npm --workspace=@secondnature/antigravity-plugin run build",
     "package:codex": "npm --workspace=@secondnature/core run build && npm --workspace=@secondnature/codex-plugin run package",
-    "typecheck": "npm --workspace=@secondnature/core run typecheck && npm --workspace=@secondnature/codex-plugin run typecheck",
-    "test": "npm --workspace=@secondnature/core run test && npm --workspace=@secondnature/codex-plugin run test"
+    "package:antigravity": "npm --workspace=@secondnature/core run build && npm --workspace=@secondnature/antigravity-plugin run package",
+    "typecheck": "npm --workspace=@secondnature/core run typecheck && npm --workspace=@secondnature/codex-plugin run typecheck && npm --workspace=@secondnature/antigravity-plugin run typecheck",
+    "test": "npm --workspace=@secondnature/core run test && npm --workspace=@secondnature/codex-plugin run test && npm --workspace=@secondnature/antigravity-plugin run test"
   }
 }

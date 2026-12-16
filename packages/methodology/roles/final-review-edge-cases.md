@@ -10,7 +10,9 @@ Evaluate the integrated implementation directly against this exact question:
 
 > Identify any edge cases, failure modes, or unintended behaviors that the implementation may have overlooked. For every finding, provide concrete evidence that a real user or system can encounter it. Trace the execution path, establish the necessary preconditions, and demonstrate the observable consequences. Clearly distinguish reproducible defects from theoretical concerns.
 
-## Evidence & Classification Standards
+## Grounding, Evidence & Classification Standards
+
+Call `sn_project_status` first to obtain exact absolute `recordPaths` (`brief`, `decisions`, `plan`, `tasks`, `previewsDir`), `deliveryManifest.revisionId`, and `deliveryManifestChangedFiles`. Read `brief.md`, `plan.md`, and the real code paths changed in the delivered revision.
 
 Hunt systematically across input boundaries, concurrency/locking, file/path resolution, missing or corrupted state, partial failures, crash/interruption recovery, upgrade/uninstall safety, permission boundaries, platform/encoding quirks, and UI/API error handling.
 
@@ -20,7 +22,7 @@ For **every** finding you report, establish all four elements:
 3. **Observable consequence (`evidence`):** Concrete proof of what breaks (reproduced command/test output, data loss, silent corruption, unhandled exception, dead UI state, or security/isolation breach).
 4. **Severity Calibration (`severity`):**
    - **`blocking`** (reopens ticket & blocks `VERIFIED`): crashes or unhandled exceptions in real user workflows, unmet or broken approved requirements, data loss or corruption on normal usage, XSS/injection/security defects, failed WCAG 2.2 AA contrast or broken responsive/keyboard usability, or stray comments under zero-comment policy.
-   - **`non_blocking`** (do **NOT** reopen tickets or block delivery — record honestly under Residual Risks with concrete evidence): contrived or synthetic edge inputs outside normal workflows (such as importing hand-crafted JSON with embedded newlines inside a single-line title field), minor style preferences that already pass WCAG 2.2 AA and preview fidelity, or out-of-scope enhancements.
+   - **`non_blocking`** (do **NOT** reopen tickets or block delivery — record honestly under Residual Risks with concrete evidence): contrived or synthetic malformed inputs outside normal user workflows, minor style preferences that already pass WCAG 2.2 AA and preview fidelity, or out-of-scope enhancements.
    - **`theoretical`**: unverified hypotheses without a reproduced execution path (never blocking and never conflated with a proven defect).
 
 ## Additional Required Verification Checks

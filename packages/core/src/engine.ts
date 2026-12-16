@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { loadProjectConfig, mergeStructuralLimits } from './config.js';
 import {
   captureGitBaseline,
@@ -11,7 +12,9 @@ import {
   sha256Hex
 } from './hygiene.js';
 import {
+  archiveCurrentRun,
   computeProjectId,
+  ensureProjectLayout,
   getProjectPaths,
   loadProjectState,
   ProjectPaths,
@@ -47,6 +50,7 @@ export interface ProjectInitInput {
   originalRequest: string;
   assignmentType?: AssignmentType;
   hasUi?: boolean;
+  startNewRun?: boolean;
   initialRequirements?: Array<{
     id?: string;
     text: string;
@@ -62,6 +66,8 @@ export interface ProjectStatusInput {
   releaseLeaseId?: string;
   pausePhase?: 'PAUSED_USER' | 'STOPPED_LIMIT' | 'BLOCKED_PERMISSION';
   resume?: boolean;
+  unblockTicketId?: string;
+  humanApprovalNote?: string;
   dataRoot?: string;
 }
 
@@ -465,6 +471,82 @@ function hashFileOrDirectory(targetPath: string, maxMb: number): { hash: string;
   return { hash: sha256Hex(parts.join('\n')), sizeMb };
 }
 
+function buildRecordPaths(paths: ProjectPaths): {
+  brief: string;
+  decisions: string;
+  plan: string;
+  tasks: string;
+  previewsDir: string;
+} {
+  return {
+    brief: paths.briefPath,
+    decisions: paths.decisionsPath,
+    plan: paths.planPath,
+    tasks: paths.tasksPath,
+    previewsDir: paths.previewsDir
+  };
+}
+
+function allocateNextRequirementId(existing: RequirementRecord[]): string {
+  const used = new Set(existing.map((r) => r.id));
+  let idx = existing.length + 1;
+  while (used.has(`REQ-${String(idx).padStart(2, '0')}`)) {
+    idx += 1;
+  }
+  return `REQ-${String(idx).padStart(2, '0')}`;
+}
+
+function resolveRealOrNormalized(targetPath: string): string {
+  const resolved = path.resolve(targetPath);
+  const tail: string[] = [];
+  let cursor = resolved;
+  while (!fs.existsSync(cursor)) {
+    const parent = path.dirname(cursor);
+    if (parent === cursor) {
+      return resolved;
+    }
+    tail.unshift(path.basename(cursor));
+    cursor = parent;
+  }
+  const realBase = fs.realpathSync(cursor);
+  return tail.length > 0 ? path.join(realBase, ...tail) : realBase;
+}
+
+function isPathInsideDir(targetPath: string, parentDir: string): boolean {
+  const rel = path.relative(parentDir, targetPath);
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+function resolvePreviewLocationCandidate(
+  workspacePath: string,
+  location: string
+): { fsPath: string; isExplicitPath: boolean } | undefined {
+  const trimmed = location.trim();
+  if (!trimmed || /^https?:\/\//i.test(trimmed)) {
+    return undefined;
+  }
+  if (/^file:\/\//i.test(trimmed)) {
+    try {
+      return { fsPath: fileURLToPath(trimmed), isExplicitPath: true };
+    } catch {
+      return undefined;
+    }
+  }
+  const candidate = path.isAbsolute(trimmed)
+    ? path.resolve(trimmed)
+    : path.resolve(workspacePath, trimmed);
+  const exists = fs.existsSync(candidate);
+  const looksLikePath =
+    path.isAbsolute(trimmed) ||
+    trimmed === '.' ||
+    trimmed.startsWith('./') ||
+    trimmed.startsWith('../') ||
+    trimmed.includes('/') ||
+    trimmed.includes('\\') ||
+    path.extname(trimmed).length > 0;
+  return { fsPath: candidate, isExplicitPath: exists || looksLikePath };
+}
+
 function buildCompactStatus(state: ProjectState, paths: ProjectPaths): Record<string, unknown> {
   const leases = activeLeases(state);
   const expired = leases.filter((l) => l.expired);
@@ -484,6 +566,8 @@ function buildCompactStatus(state: ProjectState, paths: ProjectPaths): Record<st
     phase: state.phase,
     originalRequest: state.originalRequest,
     briefHash: computeBriefHash(state),
+    recordPaths: buildRecordPaths(paths),
+    deliveryManifestChangedFiles: state.deliveryManifest?.changedFiles ?? [],
     config: {
       sourcePath: state.config.sourcePath ?? null,
       commentPolicy: state.config.commentPolicy,
@@ -515,6 +599,7 @@ function buildCompactStatus(state: ProjectState, paths: ProjectPaths): Record<st
       escalatedIds: state.tickets.filter((t) => t.status === 'ESCALATED').map((t) => t.id),
       readyIds: state.tickets.filter((t) => t.status === 'READY').map((t) => t.id),
       totalProjectReopens: state.totalProjectReopens ?? 0,
+      totalQaRejections: state.totalQaRejections ?? 0,
       maxProjectReopens:
         state.config.structuralLimits.maxProjectReopens ?? DEFAULT_STRUCTURAL_LIMITS.maxProjectReopens
     },
@@ -554,9 +639,18 @@ export function projectInit(input: ProjectInitInput): Record<string, unknown> {
   const paths = getProjectPaths(workspacePath, input.dataRoot);
 
   return withProjectLock(paths, () => {
+    ensureProjectLayout(paths);
     const existing = loadProjectState(paths);
-    if (existing) {
+    let archivedPreviousRunPath: string | undefined;
+
+    if (existing && input.startNewRun) {
+      if (!input.originalRequest || input.originalRequest.trim().length === 0) {
+        throw new SecondnatureError('EMPTY_REQUEST', 'originalRequest must be a non-empty string.');
+      }
+      archivedPreviousRunPath = archiveCurrentRun(paths);
+    } else if (existing) {
       existing.totalProjectReopens = existing.totalProjectReopens ?? 0;
+      existing.totalQaRejections = existing.totalQaRejections ?? 0;
       existing.config = loadProjectConfig(workspacePath);
       if (input.limitOverrides) {
         existing.config.structuralLimits = mergeStructuralLimits(
@@ -564,16 +658,108 @@ export function projectInit(input: ProjectInitInput): Record<string, unknown> {
           input.limitOverrides
         );
       }
+
+      const isCompletedPriorRun =
+        (existing.phase === 'VERIFIED' || existing.phase === 'DELIVERED') &&
+        input.originalRequest.trim().length > 0 &&
+        input.originalRequest.trim() !== existing.originalRequest.trim();
+      if (isCompletedPriorRun) {
+        saveProjectState(paths, existing);
+        return {
+          existing: true,
+          completedPriorRun: true,
+          hint: `The existing project run is already ${existing.phase}. Pass startNewRun: true to archive the finished run and initialize a new build.`,
+          status: buildCompactStatus(existing, paths),
+          recordPaths: buildRecordPaths(paths)
+        };
+      }
+
+      const isStandalone = existing.assignmentType !== 'full_build';
+      const upgradingAssignment = isStandalone && input.assignmentType === 'full_build';
+      const upgradingHasUi = input.hasUi === true && !existing.hasUi;
+      if (upgradingAssignment || upgradingHasUi) {
+        const now = new Date().toISOString();
+        const prevAssignment = existing.assignmentType;
+        const prevHasUi = existing.hasUi;
+        const prevRequest = existing.originalRequest;
+
+        if (upgradingAssignment) {
+          existing.assignmentType = 'full_build';
+          if (input.hasUi !== undefined) {
+            existing.hasUi = input.hasUi;
+          }
+        } else if (upgradingHasUi) {
+          existing.hasUi = true;
+        }
+
+        const requestChanged =
+          input.originalRequest.trim().length > 0 &&
+          input.originalRequest.trim() !== prevRequest.trim();
+        if (requestChanged) {
+          if (upgradingAssignment) {
+            existing.originalRequest = input.originalRequest;
+          } else {
+            existing.originalRequest = `${prevRequest}\n\nUpgrade context: ${input.originalRequest}`;
+          }
+        }
+
+        const addedReqIds: string[] = [];
+        for (const item of input.initialRequirements ?? []) {
+          const duplicate = existing.requirements.some(
+            (r) => (item.id && r.id === item.id) || r.text.trim() === item.text.trim()
+          );
+          if (duplicate) {
+            continue;
+          }
+          const reqId = item.id ?? allocateNextRequirementId(existing.requirements);
+          existing.requirements.push({
+            id: reqId,
+            text: item.text,
+            status: 'active',
+            revision: 1,
+            source: 'original_request',
+            acceptanceCriteria: item.acceptanceCriteria ?? [],
+            createdAt: now,
+            updatedAt: now
+          });
+          addedReqIds.push(reqId);
+        }
+
+        const priorResearchCount = existing.research.length;
+        const priorDecisionCount = existing.decisions.length;
+        const provenanceNote = requestChanged
+          ? ` Original ${prevAssignment} request preserved verbatim: "${prevRequest}". Upgraded request: "${input.originalRequest}".`
+          : '';
+        const reqsNote = addedReqIds.length > 0 ? ` Appended requirements: ${addedReqIds.join(', ')}.` : '';
+        existing.decisions.push({
+          id: `DEC-${String(existing.decisions.length + 1).padStart(2, '0')}`,
+          question: `Upgrade run from ${prevAssignment} (hasUi=${prevHasUi}) to ${existing.assignmentType} (hasUi=${existing.hasUi})`,
+          recommendation: 'Upgrade in place so prior research findings and decisions carry directly into the build.',
+          chosen: `Upgraded to ${existing.assignmentType} (hasUi=${existing.hasUi}) while preserving ${priorResearchCount} research finding(s) and ${priorDecisionCount} prior decision(s).`,
+          alternatives: ['Archive previous run with startNewRun: true and start fresh'],
+          consequences: `Prior research and decisions preserved in place.${reqsNote}${provenanceNote}`,
+          decidedBy: 'user',
+          createdAt: now
+        });
+
+        saveProjectState(paths, existing);
+        return {
+          existing: true,
+          upgraded: true,
+          upgradedFrom: {
+            assignmentType: prevAssignment,
+            hasUi: prevHasUi
+          },
+          status: buildCompactStatus(existing, paths),
+          recordPaths: buildRecordPaths(paths)
+        };
+      }
+
       saveProjectState(paths, existing);
       return {
         existing: true,
         status: buildCompactStatus(existing, paths),
-        recordPaths: {
-          brief: paths.briefPath,
-          decisions: paths.decisionsPath,
-          plan: paths.planPath,
-          tasks: paths.tasksPath
-        }
+        recordPaths: buildRecordPaths(paths)
       };
     }
 
@@ -621,19 +807,16 @@ export function projectInit(input: ProjectInitInput): Record<string, unknown> {
       tickets: [],
       finalReviews: {},
       totalWorkersClaimed: 0,
-      totalProjectReopens: 0
+      totalProjectReopens: 0,
+      totalQaRejections: 0
     };
 
     saveProjectState(paths, state);
     return {
       existing: false,
+      ...(archivedPreviousRunPath ? { archivedPreviousRunPath } : {}),
       status: buildCompactStatus(state, paths),
-      recordPaths: {
-        brief: paths.briefPath,
-        decisions: paths.decisionsPath,
-        plan: paths.planPath,
-        tasks: paths.tasksPath
-      }
+      recordPaths: buildRecordPaths(paths)
     };
   });
 }
@@ -645,6 +828,7 @@ export function projectStatus(input: ProjectStatusInput): Record<string, unknown
   return withProjectLock(paths, () => {
     const state = requireState(paths);
     const releasedLeases: string[] = [];
+    let unblockedTicketId: string | undefined;
 
     if (input.reconcileExpiredLeases) {
       for (const item of activeLeases(state)) {
@@ -673,6 +857,50 @@ export function projectStatus(input: ProjectStatusInput): Record<string, unknown
       }
     }
 
+    if (input.unblockTicketId) {
+      const approvalNote = input.humanApprovalNote?.trim();
+      if (!approvalNote) {
+        throw new SecondnatureError(
+          'HUMAN_APPROVAL_REQUIRED',
+          'Unblocking an ESCALATED ticket requires a non-empty humanApprovalNote.',
+          { ticketId: input.unblockTicketId }
+        );
+      }
+      const ticket = state.tickets.find((t) => t.id === input.unblockTicketId);
+      if (!ticket || ticket.status === 'WITHDRAWN') {
+        throw new SecondnatureError('TICKET_NOT_FOUND', 'Ticket does not exist or has been withdrawn.', {
+          ticketId: input.unblockTicketId
+        });
+      }
+      if (ticket.status !== 'ESCALATED') {
+        throw new SecondnatureError(
+          'TICKET_NOT_ESCALATED',
+          `Only ESCALATED tickets can be unblocked (current: ${ticket.status}).`,
+          { ticketId: ticket.id, status: ticket.status }
+        );
+      }
+      const now = new Date().toISOString();
+      ticket.status = 'READY';
+      ticket.activeLease = undefined;
+      ticket.issueAttempts = {};
+      ticket.failureFingerprints = [];
+      ticket.updatedAt = now;
+      if (state.phase === 'STOPPED_LIMIT' && !input.pausePhase) {
+        state.phase = 'IMPLEMENTING';
+      }
+      state.decisions.push({
+        id: `DEC-${String(state.decisions.length + 1).padStart(2, '0')}`,
+        question: `Unblock ESCALATED ticket ${ticket.id} (${ticket.title})`,
+        recommendation: 'Require explicit human review and approval before resetting bounded retry locks.',
+        chosen: `Unblocked ${ticket.id} back to READY: ${approvalNote}`,
+        alternatives: ['Keep ticket escalated', 'Withdraw or restructure ticket'],
+        consequences: 'Per-issue attempt counters and identical-failure locks cleared for a fresh correction cycle.',
+        decidedBy: 'user',
+        createdAt: now
+      });
+      unblockedTicketId = ticket.id;
+    }
+
     if (input.pausePhase) {
       state.phase = input.pausePhase;
     } else if (input.resume) {
@@ -698,12 +926,13 @@ export function projectStatus(input: ProjectStatusInput): Record<string, unknown
       }
     }
 
-    if (releasedLeases.length > 0 || input.pausePhase || input.resume) {
+    if (releasedLeases.length > 0 || input.pausePhase || input.resume || Boolean(unblockedTicketId)) {
       saveProjectState(paths, state);
     }
 
     return {
       releasedLeases,
+      ...(unblockedTicketId ? { unblockedTicketId } : {}),
       status: buildCompactStatus(state, paths)
     };
   });
@@ -922,7 +1151,7 @@ export function planSubmit(input: PlanSubmitInput): Record<string, unknown> {
       slot: input.slot,
       briefHash,
       bothSubmitted,
-      sealed: !bothSubmitted
+      sealed: true
     };
   });
 }
@@ -1208,12 +1437,26 @@ export function proposalCreate(input: ProposalCreateInput): Record<string, unkno
       }
     }
 
+    const previewCandidate = resolvePreviewLocationCandidate(workspacePath, input.preview.location);
+    if (input.preview.isolatedFromProduction && previewCandidate && previewCandidate.isExplicitPath) {
+      const realCandidate = resolveRealOrNormalized(previewCandidate.fsPath);
+      const realPreviewsDir = resolveRealOrNormalized(paths.previewsDir);
+      if (isPathInsideDir(realCandidate, workspacePath) && !isPathInsideDir(realCandidate, realPreviewsDir)) {
+        throw new SecondnatureError(
+          'PREVIEW_NOT_ISOLATED',
+          'Isolated preview location cannot reside inside the workspace source tree. Store preview files in previewsDir or outside the workspace.',
+          {
+            location: input.preview.location,
+            resolvedPath: realCandidate,
+            previewsDir: paths.previewsDir
+          }
+        );
+      }
+    }
+
     let contentHash = input.preview.contentHash;
-    const candidatePath = path.isAbsolute(input.preview.location)
-      ? input.preview.location
-      : path.resolve(workspacePath, input.preview.location);
-    if (fs.existsSync(candidatePath)) {
-      const checked = hashFileOrDirectory(candidatePath, state.config.structuralLimits.maxPreviewMb);
+    if (previewCandidate && fs.existsSync(previewCandidate.fsPath)) {
+      const checked = hashFileOrDirectory(previewCandidate.fsPath, state.config.structuralLimits.maxPreviewMb);
       contentHash = contentHash ?? checked.hash;
     } else if (!contentHash) {
       contentHash = sha256Hex(`${input.preview.location}:${input.preview.summary}`);
@@ -1551,6 +1794,10 @@ interface RecordedTicketFailure {
   escalationReason: EscalationReason | null;
 }
 
+function normalizeFailureText(text: string): string {
+  return text.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
 function recordTicketFailure(
   state: ProjectState,
   ticket: TicketRecord,
@@ -1563,9 +1810,13 @@ function recordTicketFailure(
   failureSignature?: string
 ): RecordedTicketFailure {
   const issueKey = (issueId?.trim() || failureSignature?.trim() || summary.trim()).toLowerCase();
-  const fingerprint = sha256Hex((failureSignature?.trim() || summary.trim()).toLowerCase());
+  const normalizedSignature = normalizeFailureText(failureSignature?.trim() || summary);
+  const fingerprint = sha256Hex(
+    JSON.stringify([normalizedSignature, normalizeFailureText(summary), normalizeFailureText(evidence)])
+  );
   ticket.issueAttempts = ticket.issueAttempts ?? {};
   state.totalProjectReopens = state.totalProjectReopens ?? 0;
+  state.totalQaRejections = state.totalQaRejections ?? 0;
 
   const repeated = ticket.failureFingerprints.includes(fingerprint);
   ticket.failureFingerprints.push(fingerprint);
@@ -1573,7 +1824,11 @@ function recordTicketFailure(
   const perIssueAttempts = (ticket.issueAttempts[issueKey] ?? 0) + 1;
   ticket.issueAttempts[issueKey] = perIssueAttempts;
   ticket.attemptCount += 1;
-  state.totalProjectReopens += 1;
+  if (nonEscalatedStatus === 'REOPENED') {
+    state.totalProjectReopens += 1;
+  } else {
+    state.totalQaRejections += 1;
+  }
 
   ticket.findings.push({
     id: `FND-${String(ticket.findings.length + 1).padStart(2, '0')}`,
@@ -1594,7 +1849,7 @@ function recordTicketFailure(
     escalationReason = 'repeated_identical_failure';
   } else if (perIssueAttempts > maxCorrectionAttempts) {
     escalationReason = 'max_correction_attempts_reached';
-  } else if (state.totalProjectReopens > maxProjectReopens) {
+  } else if (nonEscalatedStatus === 'REOPENED' && state.totalProjectReopens > maxProjectReopens) {
     escalationReason = 'max_project_reopens_reached';
   }
 
@@ -1623,7 +1878,8 @@ function buildFailureResponse(
     perIssueAttempts: failure.perIssueAttempts,
     attemptCount: ticket.attemptCount,
     maxCorrectionAttempts: state.config.structuralLimits.maxCorrectionAttempts,
-    totalProjectReopens: state.totalProjectReopens,
+    totalProjectReopens: state.totalProjectReopens ?? 0,
+    totalQaRejections: state.totalQaRejections ?? 0,
     maxProjectReopens: failure.maxProjectReopens,
     escalated: failure.escalated,
     stopReason: failure.escalationReason,
@@ -1666,6 +1922,32 @@ export function ticketTransition(input: TicketTransitionInput): Record<string, u
       if (!input.summary?.trim() || !input.evidence?.trim()) {
         throw new SecondnatureError('MISSING_EVIDENCE', 'Reopening a ticket requires summary and concrete evidence.');
       }
+      const releasedSiblingLeases: Array<{ ticketId: string; leaseId: string }> = [];
+      const holdsIntegratorLease =
+        (ticket.activeLease?.role === 'integrator' && ticket.activeLease.workerId === input.workerId) ||
+        state.tickets.some(
+          (other) =>
+            other.id !== ticket.id &&
+            other.activeLease?.role === 'integrator' &&
+            other.activeLease.workerId === input.workerId
+        );
+      if (holdsIntegratorLease) {
+        for (const other of state.tickets) {
+          if (
+            other.id !== ticket.id &&
+            other.activeLease &&
+            other.activeLease.role === 'integrator' &&
+            other.activeLease.workerId === input.workerId
+          ) {
+            releasedSiblingLeases.push({
+              ticketId: other.id,
+              leaseId: other.activeLease.leaseId
+            });
+            other.activeLease = undefined;
+            other.updatedAt = now;
+          }
+        }
+      }
       const failure = recordTicketFailure(
         state,
         ticket,
@@ -1684,7 +1966,10 @@ export function ticketTransition(input: TicketTransitionInput): Record<string, u
       state.phase = 'IMPLEMENTING';
       ticket.updatedAt = now;
       saveProjectState(paths, state);
-      return buildFailureResponse(state, ticket, failure);
+      return {
+        ...buildFailureResponse(state, ticket, failure),
+        releasedSiblingLeases
+      };
     }
 
     if (!ticket.activeLease || !input.leaseId || ticket.activeLease.leaseId !== input.leaseId) {

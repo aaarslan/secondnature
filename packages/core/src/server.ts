@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { CallToolResult, ToolAnnotations } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
@@ -88,11 +90,81 @@ const structuralLimitsOverrideSchema = z
   })
   .optional();
 
-export function createSecondnatureServer(defaultDataRoot?: string): McpServer {
+const REFERENCE_RESOURCES = [
+  {
+    name: 'visual-ux-rubric',
+    uri: 'secondnature://references/visual-ux-rubric',
+    relPath: path.join('rubrics', 'visual-ux-rubric.md'),
+    mimeType: 'text/markdown',
+    title: 'Secondnature Visual UX/UI Rubric',
+    description: 'Authoritative 7-dimension Visual UX/UI rubric, Shipped Product Test, and AI Slop Audit.'
+  },
+  {
+    name: 'preview-shell',
+    uri: 'secondnature://references/preview-shell',
+    relPath: path.join('templates', 'preview-shell.html'),
+    mimeType: 'text/html',
+    title: 'Secondnature Preview Shell Template',
+    description: 'Standalone interactive preview HTML shell template with pixel-nature favicon.'
+  },
+  {
+    name: 'secondnature-config',
+    uri: 'secondnature://references/secondnature-config',
+    relPath: path.join('templates', 'SECONDNATURE.md'),
+    mimeType: 'text/markdown',
+    title: 'SECONDNATURE.md Configuration Template',
+    description: 'Human-readable workspace preference and structural limit template.'
+  }
+] as const;
+
+function resolvePluginRoot(overrideRoot?: string): string | undefined {
+  const candidates = [
+    overrideRoot,
+    process.env.PLUGIN_ROOT,
+    process.env.SECONDNATURE_PLUGIN_ROOT,
+    process.env.CLAUDE_PLUGIN_ROOT
+  ];
+  for (const candidate of candidates) {
+    if (candidate && candidate.trim().length > 0) {
+      return path.resolve(candidate.trim());
+    }
+  }
+  return undefined;
+}
+
+export function createSecondnatureServer(defaultDataRoot?: string, defaultPluginRoot?: string): McpServer {
   const server = new McpServer({
     name: SERVER_NAME,
     version: SERVER_VERSION
   });
+
+  const pluginRoot = resolvePluginRoot(defaultPluginRoot);
+  if (pluginRoot) {
+    const referencesRoot = path.join(pluginRoot, 'skills', 'secondnature', 'references');
+    for (const spec of REFERENCE_RESOURCES) {
+      const filePath = path.join(referencesRoot, spec.relPath);
+      if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+        server.registerResource(
+          spec.name,
+          spec.uri,
+          {
+            title: spec.title,
+            description: spec.description,
+            mimeType: spec.mimeType
+          },
+          async (uri) => ({
+            contents: [
+              {
+                uri: uri.href,
+                mimeType: spec.mimeType,
+                text: fs.readFileSync(filePath, 'utf8')
+              }
+            ]
+          })
+        );
+      }
+    }
+  }
 
   const withDefaultRoot = <T extends { dataRoot?: string }>(args: T): T => ({
     ...args,
@@ -111,6 +183,7 @@ export function createSecondnatureServer(defaultDataRoot?: string): McpServer {
         originalRequest: z.string().min(1),
         assignmentType: z.enum(['full_build', 'research', 'design', 'review', 'optimize']).optional(),
         hasUi: z.boolean().optional(),
+        startNewRun: z.boolean().optional(),
         initialRequirements: z
           .array(
             z.object({
@@ -140,6 +213,8 @@ export function createSecondnatureServer(defaultDataRoot?: string): McpServer {
         releaseLeaseId: z.string().min(1).optional(),
         pausePhase: z.enum(['PAUSED_USER', 'STOPPED_LIMIT', 'BLOCKED_PERMISSION']).optional(),
         resume: z.boolean().optional(),
+        unblockTicketId: z.string().min(1).optional(),
+        humanApprovalNote: z.string().optional(),
         dataRoot: z.string().optional()
       }
     },

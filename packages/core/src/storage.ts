@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -16,6 +17,7 @@ export interface ProjectPaths {
   tasksPath: string;
   lockPath: string;
   previewsDir: string;
+  runsDir: string;
 }
 
 export function resolveDataRoot(overrideRoot?: string): string {
@@ -49,8 +51,59 @@ export function getProjectPaths(workspacePath: string, dataRoot?: string): Proje
     planPath: path.join(projectDir, 'plan.md'),
     tasksPath: path.join(projectDir, 'tasks.json'),
     lockPath: path.join(projectDir, '.lock'),
-    previewsDir: path.join(projectDir, 'previews')
+    previewsDir: path.join(projectDir, 'previews'),
+    runsDir: path.join(projectDir, 'runs')
   };
+}
+
+export function ensureProjectLayout(paths: ProjectPaths): void {
+  fs.mkdirSync(paths.projectDir, { recursive: true });
+  fs.mkdirSync(paths.previewsDir, { recursive: true });
+}
+
+export function archiveCurrentRun(paths: ProjectPaths): string {
+  const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const shortId = crypto.randomBytes(4).toString('hex');
+  const runName = `${timestamp}-${shortId}`;
+  const archiveDir = path.join(paths.runsDir, runName);
+  const stagingDir = path.join(paths.runsDir, `.${runName}.${process.pid}.tmp`);
+
+  fs.mkdirSync(stagingDir, { recursive: true });
+  try {
+    const recordFiles: Array<[string, string]> = [
+      [paths.briefPath, 'brief.md'],
+      [paths.decisionsPath, 'decisions.md'],
+      [paths.planPath, 'plan.md'],
+      [paths.tasksPath, 'tasks.json']
+    ];
+    for (const [src, name] of recordFiles) {
+      if (fs.existsSync(src) && fs.statSync(src).isFile()) {
+        fs.copyFileSync(src, path.join(stagingDir, name));
+      }
+    }
+    if (fs.existsSync(paths.previewsDir) && fs.statSync(paths.previewsDir).isDirectory()) {
+      fs.cpSync(paths.previewsDir, path.join(stagingDir, 'previews'), { recursive: true });
+    }
+    fs.renameSync(stagingDir, archiveDir);
+  } catch (error) {
+    try {
+      fs.rmSync(stagingDir, { recursive: true, force: true });
+    } catch {}
+    throw error;
+  }
+
+  for (const filePath of [paths.briefPath, paths.decisionsPath, paths.planPath, paths.tasksPath]) {
+    try {
+      if (fs.existsSync(filePath)) {
+        fs.unlinkSync(filePath);
+      }
+    } catch {}
+  }
+  if (fs.existsSync(paths.previewsDir)) {
+    fs.rmSync(paths.previewsDir, { recursive: true, force: true });
+  }
+  ensureProjectLayout(paths);
+  return archiveDir;
 }
 
 export function atomicWriteFile(filePath: string, content: string): void {
@@ -296,6 +349,8 @@ export function renderPlanMarkdown(state: ProjectState): string {
 
   if (!bothSealed && (state.sealedPlans.A || state.sealedPlans.B)) {
     lines.push('_Independent plan contents remain sealed until both Planner A and Planner B submit._', '');
+  } else if (bothSealed && !state.planReview) {
+    lines.push('_Both independent plans are submitted and remain sealed until Critic review is recorded._', '');
   }
 
   if (state.planReview) {
@@ -365,6 +420,7 @@ export function loadProjectState(paths: ProjectPaths): ProjectState | undefined 
   try {
     const parsed = JSON.parse(raw) as ProjectState;
     parsed.totalProjectReopens = parsed.totalProjectReopens ?? 0;
+    parsed.totalQaRejections = parsed.totalQaRejections ?? 0;
     if (parsed.config?.structuralLimits && parsed.config.structuralLimits.maxProjectReopens === undefined) {
       parsed.config.structuralLimits.maxProjectReopens = DEFAULT_STRUCTURAL_LIMITS.maxProjectReopens;
     }
@@ -384,6 +440,7 @@ export function loadProjectState(paths: ProjectPaths): ProjectState | undefined 
 }
 
 export function saveProjectState(paths: ProjectPaths, state: ProjectState): void {
+  ensureProjectLayout(paths);
   state.updatedAt = new Date().toISOString();
   atomicWriteFile(paths.tasksPath, `${JSON.stringify(state, null, 2)}\n`);
   atomicWriteFile(paths.briefPath, renderBriefMarkdown(state));

@@ -1,0 +1,819 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  AgentRoleProfile,
+  AntigravityMcpConfigFile,
+  AntigravityPluginManifest,
+  BuildOptions,
+  BuildResult,
+  MCP_SERVER_NAME,
+  MethodologyManifest,
+  MethodologyRoleEntry,
+  PLUGIN_AUTHOR,
+  PLUGIN_DESCRIPTION,
+  PLUGIN_DISPLAY_NAME,
+  PLUGIN_HOMEPAGE,
+  PLUGIN_KEYWORDS,
+  PLUGIN_LICENSE,
+  PLUGIN_LOGO,
+  PLUGIN_NAME,
+  PLUGIN_REPOSITORY,
+  PLUGIN_SCHEMA_URL,
+  PLUGIN_SUGGESTED_PROMPTS,
+  SubagentRoleId
+} from './types.js';
+import { readJsonFile, validateAntigravityBundle } from './validation.js';
+
+const STDIO_RUNTIME_ROOT_PACKAGES = [
+  '@modelcontextprotocol/sdk',
+  'zod',
+  'zod-to-json-schema',
+  'ajv',
+  'ajv-formats'
+];
+
+const SKIPPED_DEP_DIRS = new Set(['test', 'tests', '__tests__', 'docs', '.github']);
+
+interface PackageJsonLite {
+  name?: string;
+  version?: string;
+  dependencies?: Record<string, string>;
+}
+
+const READ_ONLY_SHELL_ROLE_SET = new Set<string>([
+  'researcher',
+  'plan-critic',
+  'ticket-planner',
+  'final-review-maintainer',
+  'final-review-edge-cases',
+  'ticket-qa'
+]);
+
+const AGENT_ROLE_PROFILES: Record<SubagentRoleId, AgentRoleProfile> = {
+  'planner-a': {
+    roleId: 'planner-a',
+    model: 'inherit',
+    mainAgent: false,
+    subagent: true,
+    commandExecutionPolicy: 'off',
+    inheritMcp: true,
+    tools: ['read_file', 'send_message', 'call_mcp_tool', 'list_resources', 'read_resource']
+  },
+  'planner-b': {
+    roleId: 'planner-b',
+    model: 'inherit',
+    mainAgent: false,
+    subagent: true,
+    commandExecutionPolicy: 'off',
+    inheritMcp: true,
+    tools: ['read_file', 'send_message', 'call_mcp_tool', 'list_resources', 'read_resource']
+  },
+  'plan-critic': {
+    roleId: 'plan-critic',
+    model: 'inherit',
+    mainAgent: false,
+    subagent: true,
+    commandExecutionPolicy: 'sandbox',
+    inheritMcp: true,
+    tools: ['read_file', 'run_command', 'manage_task', 'send_message', 'call_mcp_tool', 'list_resources', 'read_resource']
+  },
+  researcher: {
+    roleId: 'researcher',
+    model: 'inherit',
+    mainAgent: false,
+    subagent: true,
+    commandExecutionPolicy: 'sandbox',
+    inheritMcp: true,
+    tools: [
+      'read_file',
+      'run_command',
+      'manage_task',
+      'search_web',
+      'send_message',
+      'call_mcp_tool',
+      'list_resources',
+      'read_resource'
+    ]
+  },
+  'final-review-maintainer': {
+    roleId: 'final-review-maintainer',
+    model: 'inherit',
+    mainAgent: false,
+    subagent: true,
+    commandExecutionPolicy: 'sandbox',
+    inheritMcp: true,
+    tools: ['read_file', 'run_command', 'manage_task', 'send_message', 'call_mcp_tool', 'list_resources', 'read_resource']
+  },
+  'final-review-edge-cases': {
+    roleId: 'final-review-edge-cases',
+    model: 'inherit',
+    mainAgent: false,
+    subagent: true,
+    commandExecutionPolicy: 'sandbox',
+    inheritMcp: true,
+    tools: ['read_file', 'run_command', 'manage_task', 'send_message', 'call_mcp_tool', 'list_resources', 'read_resource']
+  },
+  'ticket-planner': {
+    roleId: 'ticket-planner',
+    model: 'inherit',
+    mainAgent: false,
+    subagent: true,
+    commandExecutionPolicy: 'sandbox',
+    inheritMcp: true,
+    tools: ['read_file', 'run_command', 'manage_task', 'send_message', 'call_mcp_tool', 'list_resources', 'read_resource']
+  },
+  'preview-designer': {
+    roleId: 'preview-designer',
+    model: 'inherit',
+    mainAgent: false,
+    subagent: true,
+    commandExecutionPolicy: 'sandbox',
+    inheritMcp: true,
+    tools: [
+      'read_file',
+      'write_file',
+      'edit_file',
+      'run_command',
+      'manage_task',
+      'invoke_subagent',
+      'manage_subagents',
+      'send_message',
+      'call_mcp_tool',
+      'list_resources',
+      'read_resource'
+    ]
+  },
+  'discipline-lead': {
+    roleId: 'discipline-lead',
+    model: 'inherit',
+    mainAgent: false,
+    subagent: true,
+    commandExecutionPolicy: 'off',
+    inheritMcp: true,
+    tools: [
+      'read_file',
+      'invoke_subagent',
+      'manage_subagents',
+      'send_message',
+      'call_mcp_tool',
+      'list_resources',
+      'read_resource'
+    ]
+  },
+  specialist: {
+    roleId: 'specialist',
+    model: 'inherit',
+    mainAgent: false,
+    subagent: true,
+    commandExecutionPolicy: 'sandbox',
+    inheritMcp: true,
+    tools: [
+      'read_file',
+      'write_file',
+      'edit_file',
+      'run_command',
+      'manage_task',
+      'send_message',
+      'call_mcp_tool',
+      'list_resources',
+      'read_resource'
+    ]
+  },
+  'ticket-qa': {
+    roleId: 'ticket-qa',
+    model: 'inherit',
+    mainAgent: false,
+    subagent: true,
+    commandExecutionPolicy: 'sandbox',
+    inheritMcp: true,
+    tools: ['read_file', 'run_command', 'manage_task', 'send_message', 'call_mcp_tool', 'list_resources', 'read_resource']
+  },
+  integrator: {
+    roleId: 'integrator',
+    model: 'inherit',
+    mainAgent: false,
+    subagent: true,
+    commandExecutionPolicy: 'sandbox',
+    inheritMcp: true,
+    tools: [
+      'read_file',
+      'write_file',
+      'edit_file',
+      'run_command',
+      'manage_task',
+      'send_message',
+      'call_mcp_tool',
+      'list_resources',
+      'read_resource'
+    ]
+  },
+  'e2e-tester': {
+    roleId: 'e2e-tester',
+    model: 'inherit',
+    mainAgent: false,
+    subagent: true,
+    commandExecutionPolicy: 'sandbox',
+    inheritMcp: true,
+    tools: [
+      'read_file',
+      'write_file',
+      'edit_file',
+      'run_command',
+      'manage_task',
+      'send_message',
+      'call_mcp_tool',
+      'list_resources',
+      'read_resource'
+    ]
+  },
+  'visual-ux-inspector': {
+    roleId: 'visual-ux-inspector',
+    model: 'inherit',
+    mainAgent: false,
+    subagent: true,
+    commandExecutionPolicy: 'sandbox',
+    inheritMcp: true,
+    tools: [
+      'read_file',
+      'run_command',
+      'manage_task',
+      'invoke_subagent',
+      'manage_subagents',
+      'send_message',
+      'call_mcp_tool',
+      'list_resources',
+      'read_resource'
+    ]
+  }
+};
+
+const SKILL_ANTIGRAVITY_NOTES: Record<string, string> = {
+  secondnature: [
+    '## Antigravity Host Notes',
+    '',
+    '- **Bundled subagents (`invoke_subagent`):** Delegate each role to its bundled `secondnature-<role>` agent (`secondnature-researcher`, `secondnature-planner-a`, `secondnature-planner-b`, `secondnature-plan-critic`, `secondnature-ticket-planner`, `secondnature-preview-designer`, `secondnature-discipline-lead`, `secondnature-specialist`, `secondnature-ticket-qa`, `secondnature-integrator`, `secondnature-e2e-tester`, `secondnature-final-review-maintainer`, `secondnature-final-review-edge-cases`, `secondnature-visual-ux-inspector`) in fresh, isolated contexts. Every subagent includes `send_message` for parent-reply delivery and `call_mcp_tool` / `list_resources` / `read_resource` for `secondnature_secondnature`.',
+    '- **Blind planner enforcement:** `secondnature-planner-a` and `secondnature-planner-b` run shell-free (`commandExecutionPolicy: "off"`) with allowlist `read_file`, `send_message`, `call_mcp_tool`, `list_resources`, `read_resource` (excluding file-write, edit, shell, and subagent tools). They submit plans strictly via `sn_plan_submit`, use `send_message` only to return sealed metadata JSON to the parent caller ID, and never inspect sibling transcripts or `$PLUGIN_DATA/.../tasks.json` sealed plans.',
+    '- **Read-only inspection roles & MCP references:** Discovery, review, and QA roles (`secondnature-researcher`, `secondnature-plan-critic`, `secondnature-ticket-planner`, `secondnature-final-review-maintainer`, `secondnature-final-review-edge-cases`, `secondnature-ticket-qa`) exclude `write_file`/`edit_file` and use `commandExecutionPolicy: "sandbox"` strictly for read-only inspection (`ls`, `rg`, `git diff`, non-mutating checks). Subagents load shared rubrics/templates via MCP resources (`secondnature://references/visual-ux-rubric`, `secondnature://references/preview-shell`, `secondnature://references/secondnature-config`) using `read_resource(ServerName="secondnature_secondnature", ...)`.',
+    '- **Native interaction & visual surfaces:** Use `ask_question` for consequential product or UX choices, Generative UI or Antigravity\'s built-in `browser` subagent (`invoke_subagent`, `TypeName: "browser"`, `Model: "flash"`) for isolated interactive previews and live running-app Visual QA, and reviewable artifacts for approval proposals and verified delivery summaries.',
+    '- **Bundled MCP engine:** Ground every workflow state transition, approval lock, lease, review, and hygiene gate in the bundled `secondnature-core` MCP tools (`sn_*`), exposed in Antigravity under the runtime-namespaced server `secondnature_secondnature` via `call_mcp_tool` when lazy-loaded.'
+  ].join('\n'),
+  'secondnature-research': [
+    '## Antigravity Host Notes',
+    '',
+    '- Delegate discovery to the bundled `secondnature-researcher` agent via `invoke_subagent` (no-write allowlist with `read_file`, `run_command`, `manage_task`, `search_web`, `send_message`, `call_mcp_tool`, `list_resources`, `read_resource`, `commandExecutionPolicy: "sandbox"`, and `secondnature_secondnature` MCP access strictly for read-only inspection).',
+    '- Use native `ask_question` only for consequential user preference trade-offs that primary-source research cannot resolve.'
+  ].join('\n'),
+  'secondnature-design': [
+    '## Antigravity Host Notes',
+    '',
+    '- Delegate blind competing architectures to `secondnature-planner-a` and `secondnature-planner-b` in parallel via `invoke_subagent`, critique to `secondnature-plan-critic`, and isolated interactive previews to `secondnature-preview-designer` (invoking `sn_*` tools and `secondnature://references/*` resources on `secondnature_secondnature`).',
+    '- Surface interactive previews via Generative UI or Antigravity\'s built-in `browser` subagent (`invoke_subagent`, `TypeName: "browser"`, `Model: "flash"`), and collect consequential UX trade-offs with `ask_question`.'
+  ].join('\n'),
+  'secondnature-review': [
+    '## Antigravity Host Notes',
+    '',
+    '- Launch `secondnature-final-review-maintainer` and `secondnature-final-review-edge-cases` in parallel via `invoke_subagent` (both exclude `write_file`/`edit_file` and run with `commandExecutionPolicy: "sandbox"` strictly for read-only diff/code/check inspection alongside `secondnature_secondnature` MCP access).',
+    '- For UI deliverables, delegate live running-app inspection to `secondnature-visual-ux-inspector`, which serves the built deliverable and invokes Antigravity\'s built-in `browser` subagent.'
+  ].join('\n'),
+  'secondnature-optimize': [
+    '## Antigravity Host Notes',
+    '',
+    '- Delegate read-only profiling to `secondnature-researcher`, single-hypothesis edits to `secondnature-specialist`, and independent verification to `secondnature-ticket-qa` (plus `secondnature-final-review-maintainer` / `secondnature-final-review-edge-cases` for substantive refactors) via `invoke_subagent`, recording contract state through `secondnature_secondnature` MCP (`call_mcp_tool`).'
+  ].join('\n')
+};
+
+export function findAntigravityPluginPackageRoot(): string {
+  let current = path.dirname(fileURLToPath(import.meta.url));
+  for (let depth = 0; depth < 10; depth += 1) {
+    const pkgPath = path.join(current, 'package.json');
+    if (fs.existsSync(pkgPath)) {
+      const pkg = readJsonFile<PackageJsonLite>(pkgPath);
+      if (pkg.name === '@secondnature/antigravity-plugin') {
+        return current;
+      }
+    }
+    const parent = path.dirname(current);
+    if (parent === current) {
+      break;
+    }
+    current = parent;
+  }
+  throw new Error('Unable to locate @secondnature/antigravity-plugin package root');
+}
+
+export function getDefaultBundleOutputDir(): string {
+  return path.join(findAntigravityPluginPackageRoot(), 'dist', 'bundle');
+}
+
+export function getDefaultBundlePluginDir(): string {
+  return path.join(getDefaultBundleOutputDir(), PLUGIN_NAME);
+}
+
+function rewriteAgentLinks(roleMarkdown: string): string {
+  return roleMarkdown
+    .replace(
+      /either from the bundled reference paths \(\[visual-ux-rubric\.md\]\(\.\.\/rubrics\/visual-ux-rubric\.md\), \[preview-shell\.html\]\(\.\.\/templates\/preview-shell\.html\)\) \*\*or\*\* via MCP resources \(`secondnature:\/\/references\/visual-ux-rubric`, `secondnature:\/\/references\/preview-shell`\)/g,
+      'via MCP resources (`secondnature://references/visual-ux-rubric`, `secondnature://references/preview-shell` via `read_resource` on `secondnature_secondnature`) or the absolute paths passed by the orchestrator'
+    )
+    .replace(
+      /\[preview-shell\.html\]\(\.\.\/templates\/preview-shell\.html\) \(or `secondnature:\/\/references\/preview-shell`\)/g,
+      '`secondnature://references/preview-shell` (via `read_resource` on `secondnature_secondnature`, or the absolute path passed by the orchestrator)'
+    )
+    .replace(
+      /\[[^\]]+\]\(\.\.\/rubrics\/visual-ux-rubric\.md\)/g,
+      '`secondnature://references/visual-ux-rubric` (via `read_resource` on `secondnature_secondnature`, or the absolute path passed by the orchestrator)'
+    )
+    .replace(
+      /\[[^\]]+\]\(\.\.\/templates\/preview-shell\.html\)/g,
+      '`secondnature://references/preview-shell` (via `read_resource` on `secondnature_secondnature`, or the absolute path passed by the orchestrator)'
+    )
+    .replace(
+      /\[[^\]]+\]\(\.\.\/templates\/SECONDNATURE\.md\)/g,
+      '`secondnature://references/secondnature-config` (via `read_resource` on `secondnature_secondnature`, or the absolute path passed by the orchestrator)'
+    )
+    .replace(/\[[^\]]+\]\(\.\.\/roles\/([a-z0-9-]+)\.md\)/g, `\`${PLUGIN_NAME}-$1\``);
+}
+
+function renderAntigravityAgentMarkdown(role: MethodologyRoleEntry, roleMarkdown: string): string {
+  const roleId = role.id as SubagentRoleId;
+  const profile = AGENT_ROLE_PROFILES[roleId];
+  if (!profile) {
+    throw new Error(`No Antigravity agent profile configured for methodology role "${role.id}"`);
+  }
+  const agentName = `${PLUGIN_NAME}-${role.id}`;
+  const frontmatterLines = [
+    '---',
+    `name: ${agentName}`,
+    `description: ${JSON.stringify(role.description)}`,
+    `model: ${profile.model}`,
+    `mainAgent: ${profile.mainAgent}`,
+    `subagent: ${profile.subagent}`,
+    `commandExecutionPolicy: ${JSON.stringify(profile.commandExecutionPolicy)}`,
+    `inheritMcp: ${profile.inheritMcp}`,
+    'tools:',
+    ...profile.tools.map((tool) => `  - ${tool}`),
+    '---'
+  ];
+
+  const normalizedBody = rewriteAgentLinks(roleMarkdown.trim());
+  const sections = [frontmatterLines.join('\n'), '', normalizedBody];
+
+  if (role.id === 'planner-a' || role.id === 'planner-b') {
+    const slot = role.id === 'planner-a' ? 'A' : 'B';
+    sections.push(
+      '',
+      '## Antigravity Host Isolation Enforcement',
+      '',
+      '- This subagent runs shell-free (`commandExecutionPolicy: "off"`) with allowlist `read_file`, `send_message`, `call_mcp_tool`, `list_resources`, `read_resource`, and `inheritMcp: true` to invoke `sn_plan_submit` and `sn_project_status` on the runtime-namespaced `secondnature_secondnature` MCP server.',
+      '- File-writing, editing, shell execution, and subagent management tools (`write_file`, `edit_file`, `run_command`, `manage_task`, `invoke_subagent`, `manage_subagents`) are explicitly excluded.',
+      `- Use \`send_message\` ONLY to reply to your parent caller ID with \`{ "slot": "${slot}", "briefHash": "<exact-briefHash>", "sealed": true }\`; NEVER message any sibling or peer agent, and NEVER read sibling transcripts or \`tasks.json\` sealed plans.`
+    );
+  } else if (READ_ONLY_SHELL_ROLE_SET.has(role.id)) {
+    sections.push(
+      '',
+      '## Antigravity Read-Only Command Discipline',
+      '',
+      '- `run_command` (with `manage_task`) is granted under `commandExecutionPolicy: "sandbox"` strictly for read-only inspection (`ls`, `rg`/`grep`, `git status`, `git diff`, toolchain checks, non-mutating test/benchmark runs) because `write_file` and `edit_file` are excluded from this allowlist.',
+      '- Never modify repository files, never install packages, and never alter git state via shell commands; report concise structured results to your parent caller ID via `send_message`.'
+    );
+  } else if (role.id === 'preview-designer') {
+    sections.push(
+      '',
+      '## Antigravity Preview Execution',
+      '',
+      '- Load `secondnature://references/preview-shell` and `secondnature://references/visual-ux-rubric` via `read_resource(ServerName="secondnature_secondnature", ...)` (or absolute paths provided by the orchestrator).',
+      '- Call `sn_project_status` via `call_mcp_tool` on `secondnature_secondnature` to obtain exact `recordPaths.previewsDir`, and write the isolated zero-comment interactive HTML preview exclusively inside `recordPaths.previewsDir` (never inside the production repository).',
+      '- Optionally self-verify by serving `recordPaths.previewsDir` locally via `run_command(IsDaemon: true)`, inspecting with `invoke_subagent(TypeName="browser", Model="flash")`, and stopping the temporary local server via `manage_task(Action="kill")` before finishing.',
+      '- Reply to your parent caller ID via `send_message` with the exact preview file path and how to open or serve it.'
+    );
+  } else if (role.id === 'visual-ux-inspector') {
+    sections.push(
+      '',
+      '## Antigravity Live Browser QA',
+      '',
+      '- Load `secondnature://references/visual-ux-rubric` via `read_resource(ServerName="secondnature_secondnature", ...)` (and `secondnature://references/preview-shell` if needed).',
+      '- Call `sn_project_status` via `call_mcp_tool` on `secondnature_secondnature` to obtain exact `recordPaths`, `deliveryManifest.revisionId`, and `deliveryManifestChangedFiles`.',
+      '- Start the actual running deliverable via `run_command(IsDaemon: true)`, invoke Antigravity\'s built-in `browser` subagent (`invoke_subagent`, `TypeName: "browser"`, `Model: "flash"`) to inspect desktop (`>=1280px`), tablet, mobile (`~390px`), Light and Dark themes, and both closed and open dropdown/select/popover states.',
+      '- Stop the running deliverable daemon via `manage_task(Action="kill")` before finishing, record results with `sn_verify_delivery(action="record_visual_qa")`, and report concise findings to your parent caller ID via `send_message`.'
+    );
+  }
+
+  return `${sections.join('\n')}\n`;
+}
+
+function renderPluginRulesMarkdown(): string {
+  return [
+    '# Secondnature Engineering Rules',
+    '',
+    '## 1. When to Activate Secondnature Skills',
+    '',
+    '- Use `secondnature` for end-to-end feature or application builds, or when resuming an active Secondnature project.',
+    '- Use `secondnature-research` for read-only discovery, feasibility analysis, or stack comparison without writing code.',
+    '- Use `secondnature-design` for independent architecture comparison and isolated interactive previews without production edits.',
+    '- Use `secondnature-review` for independent pre-merge maintainer, edge-case, hygiene, and visual UX audits without editing files.',
+    '- Use `secondnature-optimize` for bounded performance or simplification improvements under a recorded 6-part pre-edit contract (max 2 attempts).',
+    '',
+    '## 2. Deterministic Core Gates (`secondnature-core` MCP)',
+    '',
+    '> Apply Sections 2 and 3 **ONLY when a Secondnature skill is active or when resuming an initialized Secondnature project**. Never impose Secondnature workflow gates, `sn_project_init`, or zero-comment defaults on ordinary non-Secondnature conversations.',
+    '',
+    '- Ground workflow state in the bundled `secondnature-core` MCP server (`sn_*` tools and `secondnature://references/*` resources, exposed in Antigravity under the runtime-namespaced server `secondnature_secondnature` via `call_mcp_tool` / `read_resource` when lazy-loaded) rather than ad-hoc workspace markdown.',
+    '- Capture the verbatim user request via `sn_project_init` and freeze requirements before planning.',
+    '- Run blind Planner A and Planner B in parallel using bundled `secondnature-planner-a` and `secondnature-planner-b` subagents (`invoke_subagent`); planners write architectural content exclusively via `sn_plan_submit` and reply via `send_message` only to the parent caller ID with sealed metadata JSON.',
+    '- Stop after `sn_proposal_create` and wait for explicit user approval of the exact `proposalHash` before calling `sn_proposal_approve` or claiming any implementation ticket.',
+    '- Enforce `author != reviewer` on Ticket QA, bounded per-issue retries, project-wide reopen caps, and authoritative `sn_verify_delivery` evaluation before declaring work `VERIFIED`.',
+    '',
+    '## 3. Craft & Native Antigravity Surfaces',
+    '',
+    '> Apply Sections 2 and 3 **ONLY when a Secondnature skill is active or when resuming an initialized Secondnature project**. Never impose Secondnature workflow gates, `sn_project_init`, or zero-comment defaults on ordinary non-Secondnature conversations.',
+    '',
+    '- Default code craft: leave **zero comments** in generated source, test, and preview files (preserve only mandatory legal headers, shebangs, or compiler directives unless `SECONDNATURE.md` overrides `commentPolicy`), defer high-value E2E/integration/regression tests to the end of the initial implementation phase, and delete confirmed obsolete code directly.',
+    '- UI builds must pass the 7-dimension Visual UX/UI Rubric, Shipped Product Test, and AI Slop Audit.',
+    '- Use `ask_question` for consequential product/UX trade-offs, and use Generative UI or Antigravity\'s built-in `browser` subagent for isolated previews and live running-app Visual QA.',
+    '',
+    '## 4. Antigravity Safety & Lifecycle',
+    '',
+    '- Never read, modify, or overwrite `~/.gemini/config/config.json`, and never call restricted Language Server mutation RPCs from terminal commands.',
+    '- Direct users to manage this plugin via `[Secondnature](customization://secondnature)` (always keyed on the install directory name, never `plugin://`).',
+    '- Strictly preserve unrelated installed plugins, workspace `SECONDNATURE.md`, and private 4-record project state outside git.'
+  ].join('\n') + '\n';
+}
+
+function renderPluginReadme(version: string): string {
+  return [
+    '# Secondnature for Google Antigravity',
+    '',
+    `Version ${version} — disciplined software engineering workflow in one conversation with deterministic local state guardrails (\`secondnature-core\`).`,
+    '',
+    '## Included Components',
+    '',
+    '- **5 Skills:** `secondnature`, `secondnature-research`, `secondnature-design`, `secondnature-review`, and `secondnature-optimize`.',
+    '- **14 Bundled Subagents:** Shell-free blind planners (`secondnature-planner-a`, `secondnature-planner-b`) and `secondnature-discipline-lead`, no-write read-only shell roles (`secondnature-researcher`, `secondnature-plan-critic`, `secondnature-ticket-planner`, `secondnature-final-review-maintainer`, `secondnature-final-review-edge-cases`, `secondnature-ticket-qa`), live visual QA (`secondnature-visual-ux-inspector`), and sandboxed builders (`secondnature-preview-designer`, `secondnature-specialist`, `secondnature-integrator`, `secondnature-e2e-tester`).',
+    '- **MCP Server (`secondnature` -> runtime `secondnature_secondnature`):** Local Node.js >= 22 stdio `secondnature-core` server providing 12 deterministic `sn_*` workflow, approval, lease, review, and hygiene tools plus 3 MCP reference resources (`secondnature://references/{visual-ux-rubric,preview-shell,secondnature-config}`) with private 4-record state outside git.',
+    '- **Scoped Always-On Rules (`rules/AGENTS.md`):** Skill routing, active-session-only deterministic gates & craft defaults, and Antigravity lifecycle safety.',
+    '',
+    '## Requirements',
+    '',
+    '- Node.js >= 22.0.0 on `PATH`.',
+    '- Zero external API keys or cloud services required.',
+    '',
+    '## Documentation',
+    '',
+    '- Homepage: https://secondnature.dev',
+    '- License: MIT'
+  ].join('\n') + '\n';
+}
+
+function resolveNodePackageDir(startDir: string, packageName: string): string {
+  let current = path.resolve(startDir);
+  for (let depth = 0; depth < 12; depth += 1) {
+    const candidate = path.join(current, 'node_modules', packageName);
+    if (fs.existsSync(path.join(candidate, 'package.json'))) {
+      return fs.realpathSync(candidate);
+    }
+    const parent = path.dirname(current);
+    if (parent === current) {
+      break;
+    }
+    current = parent;
+  }
+  throw new Error(`Unable to resolve runtime dependency "${packageName}" from ${startDir}`);
+}
+
+function copyFilteredPackage(sourceDir: string, targetDir: string, isMcpSdk: boolean): void {
+  const walk = (src: string, dst: string, relBase: string): void => {
+    fs.mkdirSync(dst, { recursive: true });
+    const entries = fs.readdirSync(src, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      const srcPath = path.join(src, entry.name);
+      const dstPath = path.join(dst, entry.name);
+      const rel = relBase ? `${relBase}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        if (SKIPPED_DEP_DIRS.has(entry.name)) {
+          continue;
+        }
+        if (isMcpSdk && (rel === 'dist/cjs' || rel === 'src')) {
+          continue;
+        }
+        walk(srcPath, dstPath, rel);
+      } else if (entry.isFile()) {
+        if (
+          entry.name.endsWith('.ts') ||
+          entry.name.endsWith('.d.mts') ||
+          entry.name.endsWith('.d.cts') ||
+          entry.name.endsWith('.map')
+        ) {
+          continue;
+        }
+        fs.copyFileSync(srcPath, dstPath);
+      }
+    }
+  };
+  walk(sourceDir, targetDir, '');
+}
+
+function stageCoreServer(coreDir: string, serverDir: string, version: string): string[] {
+  const coreDistDir = path.join(coreDir, 'dist');
+  const coreCliPath = path.join(coreDistDir, 'cli.js');
+  if (!fs.existsSync(coreCliPath)) {
+    throw new Error(
+      `Missing compiled secondnature-core entrypoint at ${coreCliPath}. Run "npm --workspace=@secondnature/core run build" first.`
+    );
+  }
+
+  const targetDistDir = path.join(serverDir, 'dist');
+  fs.mkdirSync(targetDistDir, { recursive: true });
+  for (const entry of fs.readdirSync(coreDistDir, { withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.endsWith('.js')) {
+      continue;
+    }
+    const src = path.join(coreDistDir, entry.name);
+    const dst = path.join(targetDistDir, entry.name);
+    fs.copyFileSync(src, dst);
+    if (entry.name === 'cli.js') {
+      fs.chmodSync(dst, 0o755);
+    }
+  }
+
+  const serverPackageJson = {
+    name: 'secondnature-core-runtime',
+    version,
+    private: true,
+    type: 'module'
+  };
+  fs.writeFileSync(
+    path.join(serverDir, 'package.json'),
+    `${JSON.stringify(serverPackageJson, null, 2)}\n`,
+    'utf8'
+  );
+
+  const queue: string[] = [...STDIO_RUNTIME_ROOT_PACKAGES];
+  const bundled = new Set<string>();
+  const targetNodeModules = path.join(serverDir, 'node_modules');
+  fs.mkdirSync(targetNodeModules, { recursive: true });
+
+  while (queue.length > 0) {
+    const pkgName = queue.shift();
+    if (!pkgName || bundled.has(pkgName)) {
+      continue;
+    }
+    const resolvedDir = resolveNodePackageDir(coreDir, pkgName);
+    bundled.add(pkgName);
+    const destDir = path.join(targetNodeModules, pkgName);
+    copyFilteredPackage(resolvedDir, destDir, pkgName === '@modelcontextprotocol/sdk');
+
+    if (pkgName !== '@modelcontextprotocol/sdk') {
+      const pkgMeta = readJsonFile<PackageJsonLite>(path.join(resolvedDir, 'package.json'));
+      for (const depName of Object.keys(pkgMeta.dependencies ?? {})) {
+        if (!bundled.has(depName)) {
+          queue.push(depName);
+        }
+      }
+    }
+  }
+
+  return [...bundled].sort();
+}
+
+function copyDirectoryTree(srcDir: string, dstDir: string): void {
+  fs.mkdirSync(dstDir, { recursive: true });
+  const entries = fs.readdirSync(srcDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+  for (const entry of entries) {
+    const srcPath = path.join(srcDir, entry.name);
+    const dstPath = path.join(dstDir, entry.name);
+    if (entry.isDirectory()) {
+      copyDirectoryTree(srcPath, dstPath);
+    } else if (entry.isFile()) {
+      fs.copyFileSync(srcPath, dstPath);
+    }
+  }
+}
+
+function measureDirectoryBytes(rootDir: string): number {
+  let total = 0;
+  const walk = (dir: string): void => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(fullPath);
+      } else if (entry.isFile()) {
+        total += fs.statSync(fullPath).size;
+      }
+    }
+  };
+  walk(rootDir);
+  return total;
+}
+
+function stagePluginLogo(assetsDir: string, stagedPluginDir: string): void {
+  const srcPath = path.join(assetsDir, 'secondnature-icon.svg');
+  if (!fs.existsSync(srcPath) || !fs.statSync(srcPath).isFile()) {
+    throw new Error(`Missing required plugin icon asset at ${srcPath}`);
+  }
+  if (fs.statSync(srcPath).size === 0) {
+    throw new Error(`Required plugin icon asset is empty at ${srcPath}`);
+  }
+  const dstPath = path.resolve(stagedPluginDir, PLUGIN_LOGO);
+  fs.mkdirSync(path.dirname(dstPath), { recursive: true });
+  fs.copyFileSync(srcPath, dstPath);
+}
+
+function createAntigravityManifest(version: string): AntigravityPluginManifest {
+  return {
+    $schema: PLUGIN_SCHEMA_URL,
+    name: PLUGIN_NAME,
+    displayName: PLUGIN_DISPLAY_NAME,
+    version,
+    description: PLUGIN_DESCRIPTION,
+    logo: PLUGIN_LOGO,
+    suggestedPrompts: [...PLUGIN_SUGGESTED_PROMPTS],
+    author: { ...PLUGIN_AUTHOR },
+    homepage: PLUGIN_HOMEPAGE,
+    repository: PLUGIN_REPOSITORY,
+    license: PLUGIN_LICENSE,
+    keywords: [...PLUGIN_KEYWORDS]
+  };
+}
+
+function createAntigravityMcpConfig(): AntigravityMcpConfigFile {
+  return {
+    mcpServers: {
+      [MCP_SERVER_NAME]: {
+        command: 'node',
+        args: ['${PLUGIN_ROOT}/server/dist/cli.js'],
+        cwd: '${PLUGIN_ROOT}'
+      }
+    }
+  };
+}
+
+export function buildAntigravityBundle(options: BuildOptions = {}): BuildResult {
+  const packageRoot = findAntigravityPluginPackageRoot();
+  const repoRoot = path.resolve(packageRoot, '..', '..');
+  const pkgMeta = readJsonFile<PackageJsonLite>(path.join(packageRoot, 'package.json'));
+
+  const coreDir = path.resolve(options.coreDir ?? path.join(repoRoot, 'packages', 'core'));
+  const methodologyDir = path.resolve(options.methodologyDir ?? path.join(repoRoot, 'packages', 'methodology'));
+  const assetsDir = path.resolve(options.assetsDir ?? path.join(repoRoot, 'assets'));
+  const outputDir = path.resolve(options.outputDir ?? getDefaultBundleOutputDir());
+  const version = options.version ?? pkgMeta.version ?? '0.1.0';
+
+  const manifestPath = path.join(methodologyDir, 'manifest.json');
+  if (!fs.existsSync(manifestPath)) {
+    throw new Error(`Missing methodology manifest at ${manifestPath}`);
+  }
+  const methodologyManifest = readJsonFile<MethodologyManifest>(manifestPath);
+
+  fs.mkdirSync(outputDir, { recursive: true });
+  const stagingRoot = path.join(
+    outputDir,
+    `.staging-${process.pid}-${crypto.randomBytes(6).toString('hex')}`
+  );
+  const stagedPluginDir = path.join(stagingRoot, PLUGIN_NAME);
+  const finalPluginDir = path.join(outputDir, PLUGIN_NAME);
+
+  try {
+    fs.mkdirSync(stagedPluginDir, { recursive: true });
+
+    fs.writeFileSync(
+      path.join(stagedPluginDir, 'plugin.json'),
+      `${JSON.stringify(createAntigravityManifest(version), null, 2)}\n`,
+      'utf8'
+    );
+
+    fs.writeFileSync(
+      path.join(stagedPluginDir, 'mcp_config.json'),
+      `${JSON.stringify(createAntigravityMcpConfig(), null, 2)}\n`,
+      'utf8'
+    );
+
+    fs.writeFileSync(path.join(stagedPluginDir, 'README.md'), renderPluginReadme(version), 'utf8');
+
+    const licenseSrc = path.join(repoRoot, 'LICENSE');
+    if (fs.existsSync(licenseSrc)) {
+      fs.copyFileSync(licenseSrc, path.join(stagedPluginDir, 'LICENSE'));
+    }
+
+    stagePluginLogo(assetsDir, stagedPluginDir);
+
+    const rulesDir = path.join(stagedPluginDir, 'rules');
+    fs.mkdirSync(rulesDir, { recursive: true });
+    const rulesContent = renderPluginRulesMarkdown();
+    fs.writeFileSync(path.join(rulesDir, 'AGENTS.md'), rulesContent, 'utf8');
+    const rulesBytes = Buffer.byteLength(rulesContent, 'utf8');
+
+    const skillsTargetDir = path.join(stagedPluginDir, 'skills');
+    fs.mkdirSync(skillsTargetDir, { recursive: true });
+    const stagedSkills: string[] = [];
+    for (const skill of methodologyManifest.skills) {
+      const skillFileSrc = path.resolve(methodologyDir, skill.path);
+      if (!fs.existsSync(skillFileSrc)) {
+        throw new Error(`Methodology manifest skill file missing: ${skillFileSrc}`);
+      }
+      const skillSrcDir = path.dirname(skillFileSrc);
+      const skillDstDir = path.join(skillsTargetDir, skill.name);
+      copyDirectoryTree(skillSrcDir, skillDstDir);
+
+      const hostNote = SKILL_ANTIGRAVITY_NOTES[skill.name];
+      if (hostNote) {
+        const stagedSkillPath = path.join(skillDstDir, 'SKILL.md');
+        const original = fs.readFileSync(stagedSkillPath, 'utf8').trimEnd();
+        fs.writeFileSync(stagedSkillPath, `${original}\n\n${hostNote}\n`, 'utf8');
+      }
+
+      stagedSkills.push(skill.name);
+    }
+
+    const referencesRoot = path.join(skillsTargetDir, PLUGIN_NAME, 'references');
+    const rolesRefDir = path.join(referencesRoot, 'roles');
+    const rubricsRefDir = path.join(referencesRoot, 'rubrics');
+    const templatesRefDir = path.join(referencesRoot, 'templates');
+    fs.mkdirSync(rolesRefDir, { recursive: true });
+    fs.mkdirSync(rubricsRefDir, { recursive: true });
+    fs.mkdirSync(templatesRefDir, { recursive: true });
+
+    const stagedRoles: string[] = [];
+    const stagedRubrics: string[] = [];
+    const stagedTemplates: string[] = [];
+
+    const agentsTargetDir = path.join(stagedPluginDir, 'agents');
+    fs.mkdirSync(agentsTargetDir, { recursive: true });
+    const generatedAgents: string[] = [];
+
+    for (const role of methodologyManifest.roles) {
+      const roleSrc = path.resolve(methodologyDir, role.path);
+      if (!fs.existsSync(roleSrc)) {
+        throw new Error(`Methodology manifest role file missing: ${roleSrc}`);
+      }
+      const basename = path.basename(roleSrc);
+      fs.copyFileSync(roleSrc, path.join(rolesRefDir, basename));
+      stagedRoles.push(basename);
+
+      if (role.id !== 'orchestrator') {
+        const roleContent = fs.readFileSync(roleSrc, 'utf8');
+        const agentName = `${PLUGIN_NAME}-${role.id}`;
+        fs.writeFileSync(
+          path.join(agentsTargetDir, `${agentName}.md`),
+          renderAntigravityAgentMarkdown(role, roleContent),
+          'utf8'
+        );
+        generatedAgents.push(agentName);
+      }
+    }
+
+    for (const rubric of methodologyManifest.rubrics) {
+      const rubricSrc = path.resolve(methodologyDir, rubric.path);
+      if (!fs.existsSync(rubricSrc)) {
+        throw new Error(`Methodology manifest rubric file missing: ${rubricSrc}`);
+      }
+      const basename = path.basename(rubricSrc);
+      fs.copyFileSync(rubricSrc, path.join(rubricsRefDir, basename));
+      stagedRubrics.push(basename);
+    }
+
+    for (const template of methodologyManifest.templates) {
+      const templateSrc = path.resolve(methodologyDir, template.path);
+      if (!fs.existsSync(templateSrc)) {
+        throw new Error(`Methodology manifest template file missing: ${templateSrc}`);
+      }
+      const basename = path.basename(templateSrc);
+      fs.copyFileSync(templateSrc, path.join(templatesRefDir, basename));
+      stagedTemplates.push(basename);
+    }
+
+    const bundledPackages = stageCoreServer(coreDir, path.join(stagedPluginDir, 'server'), version);
+
+    const validation = validateAntigravityBundle(stagedPluginDir, {
+      runAgyValidate: options.runAgyValidate,
+      agyBinary: options.agyBinary
+    });
+    if (!validation.valid) {
+      throw new Error(`Assembled Antigravity bundle failed validation:\n- ${validation.issues.join('\n- ')}`);
+    }
+
+    fs.rmSync(finalPluginDir, { recursive: true, force: true });
+    fs.renameSync(stagedPluginDir, finalPluginDir);
+
+    const bundleSizeBytes = measureDirectoryBytes(finalPluginDir);
+
+    return {
+      version,
+      outputDir,
+      pluginDir: finalPluginDir,
+      skills: stagedSkills.sort(),
+      agents: generatedAgents.sort(),
+      stagedReferences: {
+        roles: stagedRoles.sort(),
+        rubrics: stagedRubrics.sort(),
+        templates: stagedTemplates.sort()
+      },
+      rulesBytes,
+      bundledPackages,
+      bundleSizeBytes
+    };
+  } finally {
+    fs.rmSync(stagingRoot, { recursive: true, force: true });
+  }
+}

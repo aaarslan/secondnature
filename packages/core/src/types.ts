@@ -337,6 +337,7 @@ export interface ProjectState {
   lastHygieneReport?: HygieneReport;
   totalWorkersClaimed: number;
   totalProjectReopens: number;
+  totalQaRejections: number;
 }
 
 export class SecondnatureError extends Error {

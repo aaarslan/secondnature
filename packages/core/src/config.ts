@@ -51,6 +51,58 @@ function parseTestingTiming(value: string): TestingTiming | undefined {
   return undefined;
 }
 
+function parseBooleanPolicy(key: string, value: string, fullLine: string): boolean | undefined {
+  const lowerFull = fullLine.toLowerCase();
+  const lowerKey = key.toLowerCase();
+  const lowerVal = value.toLowerCase();
+  const target = lowerKey ? lowerVal : lowerFull;
+
+  if (
+    /\b(?:do\s+not|don't|never|cannot|can't|must\s+not|mustn't|not|no)\s+(?:skip|disable|omit|bypass|skipping|disabling|omitting|bypassing)\b/.test(
+      lowerFull
+    )
+  ) {
+    return true;
+  }
+
+  if (
+    /\b(?:do\s+not|don't|never|no\s+need\s+to|not)\s+(?:require|use|enable|run|enforce)\b/.test(
+      lowerFull
+    )
+  ) {
+    return false;
+  }
+
+  if (/\b(?:not\s+required|optional|unnecessary)\b/.test(target)) {
+    return false;
+  }
+
+  if (lowerKey && /\b(?:skip|disable|omit|bypass)\b/.test(lowerKey)) {
+    if (/^(?:false|no|never|off)\b/.test(lowerVal)) {
+      return true;
+    }
+    if (/^(?:true|yes|always|on)\b/.test(lowerVal)) {
+      return false;
+    }
+  }
+
+  if (
+    /\b(?:skip|disable|disabled|omit|bypass|false|off|none)\b/.test(target) ||
+    /^no\b/.test(target)
+  ) {
+    return false;
+  }
+
+  if (
+    /\b(?:require|required|always|enable|enabled|true|on|mandatory)\b/.test(target) ||
+    /^yes\b/.test(target)
+  ) {
+    return true;
+  }
+
+  return undefined;
+}
+
 export function defaultProjectConfig(): ProjectConfig {
   return {
     commentPolicy: 'none',
@@ -191,23 +243,17 @@ export function parseSecondnatureMarkdown(content: string, sourcePath?: string):
 
     const lowerClean = cleaned.toLowerCase();
     if (lowerClean.includes('independent plan')) {
-      if (lowerClean.includes('skip') || lowerClean.includes('disable') || lowerClean.includes('false')) {
-        config.requireIndependentPlans = false;
-        continue;
-      }
-      if (lowerClean.includes('require') || lowerClean.includes('always') || lowerClean.includes('true')) {
-        config.requireIndependentPlans = true;
+      const parsed = parseBooleanPolicy(key, value, cleaned);
+      if (parsed !== undefined) {
+        config.requireIndependentPlans = parsed;
         continue;
       }
     }
 
     if (lowerClean.includes('visual preview') || lowerClean.includes('interactive preview')) {
-      if (lowerClean.includes('skip') || lowerClean.includes('disable') || lowerClean.includes('false')) {
-        config.requireVisualPreview = false;
-        continue;
-      }
-      if (lowerClean.includes('require') || lowerClean.includes('always') || lowerClean.includes('true')) {
-        config.requireVisualPreview = true;
+      const parsed = parseBooleanPolicy(key, value, cleaned);
+      if (parsed !== undefined) {
+        config.requireVisualPreview = parsed;
         continue;
       }
     }
