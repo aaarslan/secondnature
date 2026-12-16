@@ -30,15 +30,16 @@ Each dimension below maps 1-to-1 to the `visualQa.rubric` object recorded via `s
 - Fail if core elements from the approved preview were silently dropped, downgraded to raw unstyled controls, or replaced with stubbed placeholders.
 
 ### 2. Visual Hierarchy & Layout (`visualHierarchyLayout`)
-- Confirm the primary action and primary content are immediately distinguishable without visual clutter.
+- Reject bare, spartan minimalism that looks like unstyled wireframe chrome or falls below the approved preview's surface hierarchy, visual depth, and studio-grade polish.
+- Confirm the primary action and primary content are immediately distinguishable without visual clutter, with crisp iconography and compact badges/counts that never awkwardly wrap digits (`white-space: nowrap` / `tabular-nums` where appropriate).
 - Check vertical and horizontal alignment across cards, tables, forms, toolbars, and modals.
 - Check for clipped labels, overlapping elements, collapsed containers, broken sticky headers, and unintended horizontal overflow (`scrollWidth > clientWidth`).
 
 ### 3. Typography & Contrast (`typographyContrast`)
 - **WCAG 2.2 AA normal text:** Contrast ratio `>= 4.5:1` for standard text (`< 18pt` / `< 24px` regular, or `< 14pt` / `< 18.67px` bold).
-- **WCAG 2.2 AA large text & UI components:** Contrast ratio `>= 3.0:1` for large text (`>= 18pt` regular or `>= 14pt` bold), interactive input borders, active icons, disabled-vs-active affordance clarity, and keyboard focus indicators.
+- **WCAG 2.2 AA large text & interactive UI components:** Explicitly verify contrast ratio `>= 3.0:1` for large text (`>= 18pt` regular or `>= 14pt` bold), **text/search input borders, secondary button outlines, tags/badges, active icons, disabled-vs-active affordances, and `:focus-visible` indicators** against their adjacent surfaces.
 - **Legibility:** Comfortable base body size (`>= 14px` desktop, `>= 14-16px` mobile), breathable line height (`1.45-1.6` for prose), clear weight/size hierarchy between headings, body, and metadata.
-- Verify both **Light** and **Dark** themes whenever theme switching or system dark mode is supported.
+- Verify thoughtful **Light** and **Dark** theme ergonomics (intentional surface elevation and readable contrast in both themes) whenever theme switching or system dark mode is supported.
 
 ### 4. Realistic Content & Edge Lengths (`realisticContentEdgeLengths`)
 - Inspect with authentic domain records, realistic dates, units, and labels — fail immediately on Lorem ipsum, `"Test 123"`, or generic stub copy.
@@ -70,7 +71,7 @@ Each dimension below maps 1-to-1 to the `visualQa.rubric` object recorded via `s
 - Click every visible primary and secondary interactive control; verify immediate state feedback and zero dead buttons.
 - Verify smooth scrolling, responsive input typing, and zero blocked main-thread freezes during common actions.
 - Inspect browser/app developer console and network logs; fail if uncaught JS exceptions, unhandled promise rejections, broken images/icons, or failed local asset requests occur.
-- Confirm visual conventions match the target platform (clean native web/desktop ergonomics without jarring mismatched chrome).
+- Confirm visual conventions and domain-appropriate ergonomics match the target platform and exceed generic single-shot output (such as `⌘K`/`/` quick-search focus, view/sort controls, crisp iconography/badges, and cohesive platform-native styling without visual clutter).
 
 ## Recording Format
 

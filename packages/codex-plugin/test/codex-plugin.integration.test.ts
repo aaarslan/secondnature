@@ -336,6 +336,18 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
         const listed = await client.listTools();
         const names = listed.tools.map((tool) => tool.name).sort();
         assert.deepEqual(names, EXPECTED_TOOLS);
+        const idempotentTools = new Set(['sn_project_init', 'sn_ticket_upsert']);
+        for (const tool of listed.tools) {
+          assert.ok(tool.annotations, `Expected MCP annotations on tool ${tool.name}`);
+          assert.equal(tool.annotations.readOnlyHint, false, `${tool.name} readOnlyHint`);
+          assert.equal(tool.annotations.destructiveHint, false, `${tool.name} destructiveHint`);
+          assert.equal(tool.annotations.openWorldHint, false, `${tool.name} openWorldHint`);
+          assert.equal(
+            tool.annotations.idempotentHint,
+            idempotentTools.has(tool.name),
+            `${tool.name} idempotentHint`
+          );
+        }
 
         const originalRequest = 'Build an offline-first recipe organizer with tag filtering and print view.';
         const initRaw = await client.callTool({
@@ -576,6 +588,153 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
         /non-array "plugins"/
       );
       assert.equal(fs.existsSync(installed.pluginDir), true);
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('supports custom --marketplace-name across build, install, upgrade, doctor, and uninstall without colliding with existing installs', () => {
+    const temp = makeTempRoot('sn-marketplace-name-');
+    try {
+      const bundleV1Dir = path.join(temp.dir, 'bundle-v1');
+      const bundleV2Dir = path.join(temp.dir, 'bundle-v2');
+      const repoDir = path.join(temp.dir, 'trial-repo');
+      const personalHome = path.join(temp.dir, 'personal-home');
+      fs.mkdirSync(repoDir, { recursive: true });
+      fs.mkdirSync(personalHome, { recursive: true });
+
+      const builtV1 = buildCodexBundle({
+        outputDir: bundleV1Dir,
+        version: '0.1.0',
+        marketplaceName: 'secondnature-next'
+      });
+      assert.equal(builtV1.marketplaceName, 'secondnature-next');
+      const bundleCatalog = JSON.parse(fs.readFileSync(builtV1.marketplacePath, 'utf8')) as {
+        name: string;
+      };
+      assert.equal(bundleCatalog.name, 'secondnature-next');
+
+      const bundleDoctorMatch = runDoctor({
+        pluginDir: builtV1.pluginDir,
+        marketplaceName: 'secondnature-next'
+      });
+      assert.equal(bundleDoctorMatch.status, 'available');
+      assert.equal(bundleDoctorMatch.marketplaceName, 'secondnature-next');
+
+      const bundleDoctorMismatch = runDoctor({
+        pluginDir: builtV1.pluginDir,
+        marketplaceName: 'other-marketplace'
+      });
+      assert.equal(bundleDoctorMismatch.status, 'issues');
+
+      const builtV2 = buildCodexBundle({
+        outputDir: bundleV2Dir,
+        version: '0.2.0',
+        marketplaceName: 'secondnature-next'
+      });
+
+      const cliBin = path.join(REPO_ROOT, 'packages', 'codex-plugin', 'dist', 'cli.js');
+      const installOut = execFileSync(
+        process.execPath,
+        [
+          cliBin,
+          'install',
+          '--mode',
+          'repo',
+          '--target-dir',
+          repoDir,
+          '--bundle-dir',
+          builtV1.pluginDir,
+          '--marketplace-name',
+          'secondnature-next'
+        ],
+        { encoding: 'utf8' }
+      );
+      assert.ok(installOut.includes(`codex plugin marketplace add ${repoDir}`));
+      assert.ok(installOut.includes('codex plugin add secondnature@secondnature-next'));
+
+      const installRecord = JSON.parse(
+        fs.readFileSync(
+          path.join(repoDir, '.agents', 'plugins', 'secondnature', '.secondnature-install.json'),
+          'utf8'
+        )
+      ) as { marketplaceName?: string; createdMarketplace?: boolean };
+      assert.equal(installRecord.marketplaceName, 'secondnature-next');
+      assert.equal(installRecord.createdMarketplace, true);
+
+      const doctorRepo = runDoctor({
+        mode: 'repo',
+        targetDir: repoDir,
+        marketplaceName: 'secondnature-next'
+      });
+      assert.equal(doctorRepo.status, 'available');
+      assert.equal(doctorRepo.marketplaceName, 'secondnature-next');
+
+      const doctorRepoMismatch = runDoctor({
+        mode: 'repo',
+        targetDir: repoDir,
+        marketplaceName: 'secondnature-local'
+      });
+      assert.equal(doctorRepoMismatch.status, 'issues');
+
+      const upgradeOut = execFileSync(
+        process.execPath,
+        [
+          cliBin,
+          'upgrade',
+          '--mode',
+          'repo',
+          '--target-dir',
+          repoDir,
+          '--bundle-dir',
+          builtV2.pluginDir
+        ],
+        { encoding: 'utf8' }
+      );
+      assert.ok(
+        upgradeOut.includes(
+          'codex plugin remove secondnature@secondnature-next && codex plugin add secondnature@secondnature-next'
+        )
+      );
+
+      assert.throws(
+        () =>
+          uninstallCodexPlugin({
+            mode: 'repo',
+            targetDir: repoDir,
+            marketplaceName: 'secondnature-local'
+          }),
+        /belongs to marketplace "secondnature-next"/
+      );
+      assert.equal(fs.existsSync(path.join(repoDir, '.agents', 'plugins', 'secondnature')), true);
+
+      const uninstalled = uninstallCodexPlugin({
+        mode: 'repo',
+        targetDir: repoDir
+      });
+      assert.equal(uninstalled.removedPlugin, true);
+      assert.equal(uninstalled.removedMarketplaceFile, true);
+      assert.equal(uninstalled.marketplaceName, 'secondnature-next');
+      assert.equal(fs.existsSync(path.join(repoDir, '.agents', 'plugins', 'marketplace.json')), false);
+
+      const personalInstallOut = execFileSync(
+        process.execPath,
+        [
+          cliBin,
+          'install',
+          '--mode',
+          'personal',
+          '--target-dir',
+          personalHome,
+          '--bundle-dir',
+          builtV1.pluginDir,
+          '--marketplace-name',
+          'secondnature-personal-dev'
+        ],
+        { encoding: 'utf8' }
+      );
+      assert.ok(personalInstallOut.includes('codex plugin add secondnature@secondnature-personal-dev'));
+      assert.equal(personalInstallOut.includes('codex plugin marketplace add'), false);
     } finally {
       temp.cleanup();
     }

@@ -22,6 +22,20 @@ const HARDCODED_PATH_PATTERNS: RegExp[] = [
 ];
 
 const EXTERNAL_SCHEME_PATTERN = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i;
+const MARKETPLACE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+export function normalizeMarketplaceName(value?: string): string | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  if (!trimmed || !MARKETPLACE_NAME_PATTERN.test(trimmed)) {
+    throw new Error(
+      `Invalid --marketplace-name "${value}". Use letters, digits, ".", "_", or "-" starting with an alphanumeric character.`
+    );
+  }
+  return trimmed;
+}
 
 export function sha256Hex(content: string | Buffer): string {
   return crypto.createHash('sha256').update(content).digest('hex');

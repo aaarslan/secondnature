@@ -831,6 +831,24 @@ describe('secondnature-core integration & behavioral verification', () => {
             requirementIds: ['REQ-01'],
             ownedPaths: ['src/parser.ts'],
             acceptanceCriteria: ['Handles quoted commas']
+          },
+          {
+            id: 'T-2',
+            title: 'Serializer',
+            description: 'CSV serializer',
+            discipline: 'backend',
+            requirementIds: ['REQ-01'],
+            ownedPaths: ['src/serializer.ts'],
+            acceptanceCriteria: ['Escapes embedded quotes']
+          },
+          {
+            id: 'T-3',
+            title: 'Formatter',
+            description: 'CSV formatter',
+            discipline: 'backend',
+            requirementIds: ['REQ-01'],
+            ownedPaths: ['src/formatter.ts'],
+            acceptanceCriteria: ['Normalizes line endings']
           }
         ],
         dataRoot
@@ -938,6 +956,234 @@ describe('secondnature-core integration & behavioral verification', () => {
             workspacePath: workspace,
             ticketId: 'T-1',
             workerId: 'dev_3',
+            role: 'specialist',
+            dataRoot
+          }),
+        'TICKET_ESCALATED'
+      );
+
+      const t2Init = ticketClaim({
+        workspacePath: workspace,
+        ticketId: 'T-2',
+        workerId: 'dev_t2_0',
+        role: 'specialist',
+        dataRoot
+      });
+      ticketTransition({
+        workspacePath: workspace,
+        ticketId: 'T-2',
+        leaseId: (t2Init.lease as { leaseId: string }).leaseId,
+        workerId: 'dev_t2_0',
+        targetStatus: 'IN_QA',
+        dataRoot
+      });
+      const t2Qa1 = ticketClaim({
+        workspacePath: workspace,
+        ticketId: 'T-2',
+        workerId: 'qa_t2_1',
+        role: 'qa',
+        dataRoot
+      });
+      const t2Rej1 = ticketTransition({
+        workspacePath: workspace,
+        ticketId: 'T-2',
+        leaseId: (t2Qa1.lease as { leaseId: string }).leaseId,
+        workerId: 'qa_t2_1',
+        targetStatus: 'REJECTED',
+        summary: 'Missing quote escaping',
+        evidence: 'Double quotes unescaped in column 2',
+        failureSignature: 'missing_quote_escape',
+        dataRoot
+      });
+      assert.equal(t2Rej1.status, 'REJECTED');
+      assert.equal(t2Rej1.attemptCount, 1);
+      assert.equal(t2Rej1.escalated, false);
+
+      const t2Fix1 = ticketClaim({
+        workspacePath: workspace,
+        ticketId: 'T-2',
+        workerId: 'dev_t2_1',
+        role: 'specialist',
+        dataRoot
+      });
+      ticketTransition({
+        workspacePath: workspace,
+        ticketId: 'T-2',
+        leaseId: (t2Fix1.lease as { leaseId: string }).leaseId,
+        workerId: 'dev_t2_1',
+        targetStatus: 'IN_QA',
+        dataRoot
+      });
+      const t2Qa2 = ticketClaim({
+        workspacePath: workspace,
+        ticketId: 'T-2',
+        workerId: 'qa_t2_2',
+        role: 'qa',
+        dataRoot
+      });
+      const t2Rej2 = ticketTransition({
+        workspacePath: workspace,
+        ticketId: 'T-2',
+        leaseId: (t2Qa2.lease as { leaseId: string }).leaseId,
+        workerId: 'qa_t2_2',
+        targetStatus: 'REJECTED',
+        summary: 'Trailing CRLF stripped',
+        evidence: 'CRLF row endings collapsed to LF',
+        failureSignature: 'crlf_stripped',
+        dataRoot
+      });
+      assert.equal(t2Rej2.status, 'REJECTED');
+      assert.equal(t2Rej2.attemptCount, 2);
+      assert.equal(t2Rej2.escalated, false);
+
+      const t2Fix2 = ticketClaim({
+        workspacePath: workspace,
+        ticketId: 'T-2',
+        workerId: 'dev_t2_2',
+        role: 'specialist',
+        dataRoot
+      });
+      ticketTransition({
+        workspacePath: workspace,
+        ticketId: 'T-2',
+        leaseId: (t2Fix2.lease as { leaseId: string }).leaseId,
+        workerId: 'dev_t2_2',
+        targetStatus: 'IN_QA',
+        dataRoot
+      });
+      const t2Qa3 = ticketClaim({
+        workspacePath: workspace,
+        ticketId: 'T-2',
+        workerId: 'qa_t2_3',
+        role: 'qa',
+        dataRoot
+      });
+      const t2Rej3 = ticketTransition({
+        workspacePath: workspace,
+        ticketId: 'T-2',
+        leaseId: (t2Qa3.lease as { leaseId: string }).leaseId,
+        workerId: 'qa_t2_3',
+        targetStatus: 'REJECTED',
+        summary: 'Empty trailing field dropped',
+        evidence: 'Row "a," serialized as "a"',
+        failureSignature: 'empty_trailing_field',
+        dataRoot
+      });
+      assert.equal(t2Rej3.status, 'ESCALATED');
+      assert.equal(t2Rej3.attemptCount, 3);
+      assert.equal(t2Rej3.escalated, true);
+      assert.equal(t2Rej3.stopReason, 'max_correction_attempts_reached');
+      assertErrorCode(
+        () =>
+          ticketClaim({
+            workspacePath: workspace,
+            ticketId: 'T-2',
+            workerId: 'dev_t2_3',
+            role: 'specialist',
+            dataRoot
+          }),
+        'TICKET_ESCALATED'
+      );
+
+      const runT3Pass = (devId: string, qaId: string, intId: string): void => {
+        const claim = ticketClaim({
+          workspacePath: workspace,
+          ticketId: 'T-3',
+          workerId: devId,
+          role: 'specialist',
+          dataRoot
+        });
+        ticketTransition({
+          workspacePath: workspace,
+          ticketId: 'T-3',
+          leaseId: (claim.lease as { leaseId: string }).leaseId,
+          workerId: devId,
+          targetStatus: 'IN_QA',
+          dataRoot
+        });
+        const qa = ticketClaim({
+          workspacePath: workspace,
+          ticketId: 'T-3',
+          workerId: qaId,
+          role: 'qa',
+          dataRoot
+        });
+        ticketTransition({
+          workspacePath: workspace,
+          ticketId: 'T-3',
+          leaseId: (qa.lease as { leaseId: string }).leaseId,
+          workerId: qaId,
+          targetStatus: 'ACCEPTED',
+          dataRoot
+        });
+        const integ = ticketClaim({
+          workspacePath: workspace,
+          ticketId: 'T-3',
+          workerId: intId,
+          role: 'integrator',
+          dataRoot
+        });
+        ticketTransition({
+          workspacePath: workspace,
+          ticketId: 'T-3',
+          leaseId: (integ.lease as { leaseId: string }).leaseId,
+          workerId: intId,
+          targetStatus: 'INTEGRATED',
+          dataRoot
+        });
+      };
+
+      runT3Pass('dev_t3_0', 'qa_t3_0', 'int_t3_0');
+      const reopen1 = ticketTransition({
+        workspacePath: workspace,
+        ticketId: 'T-3',
+        workerId: 'e2e_1',
+        targetStatus: 'REOPENED',
+        summary: 'Live E2E crash on malformed URL',
+        evidence: 'TypeError in row render',
+        failureSignature: 'e2e_url_crash',
+        dataRoot
+      });
+      assert.equal(reopen1.status, 'REOPENED');
+      assert.equal(reopen1.attemptCount, 1);
+      assert.equal(reopen1.escalated, false);
+
+      runT3Pass('dev_t3_1', 'qa_t3_1', 'int_t3_1');
+      const reopen2 = ticketTransition({
+        workspacePath: workspace,
+        ticketId: 'T-3',
+        workerId: 'visual_1',
+        targetStatus: 'REOPENED',
+        summary: 'Search input border contrast below 3:1',
+        evidence: 'Measured 2.1:1 on light surface',
+        failureSignature: 'visual_contrast_polish',
+        dataRoot
+      });
+      assert.equal(reopen2.status, 'REOPENED');
+      assert.equal(reopen2.attemptCount, 2);
+      assert.equal(reopen2.escalated, false);
+
+      runT3Pass('dev_t3_2', 'qa_t3_2', 'int_t3_2');
+      const reopen3 = ticketTransition({
+        workspacePath: workspace,
+        ticketId: 'T-3',
+        workerId: 'review_1',
+        targetStatus: 'REOPENED',
+        summary: 'Third distinct defect after two correction attempts',
+        evidence: 'Comma-separated tag split regression on edit',
+        failureSignature: 'tag_split_edit',
+        dataRoot
+      });
+      assert.equal(reopen3.status, 'ESCALATED');
+      assert.equal(reopen3.attemptCount, 3);
+      assert.equal(reopen3.escalated, true);
+      assert.equal(reopen3.reason, 'max_correction_attempts_reached');
+      assertErrorCode(
+        () =>
+          ticketClaim({
+            workspacePath: workspace,
+            ticketId: 'T-3',
+            workerId: 'dev_t3_3',
             role: 'specialist',
             dataRoot
           }),

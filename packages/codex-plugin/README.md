@@ -34,23 +34,38 @@ You can install Secondnature into either your **personal marketplace** (availabl
 node packages/codex-plugin/dist/cli.js install --mode personal
 ```
 
+Pass `--marketplace-name <name>` (default: `secondnature-local`) when installing side by side with an existing marketplace (such as a previous `secondnature-local` install) so catalog names do not collide. The chosen name is persisted in `.secondnature-install.json` for future `upgrade`, `doctor`, and `uninstall` runs.
+
 What this writes:
 - `~/.agents/plugins/secondnature/` — self-contained plugin bundle
 - `~/.agents/plugins/marketplace.json` — adds or updates the `secondnature` entry while preserving all other entries
 
+Activate in Codex CLI (personal marketplaces are auto-discovered from `~/.agents/plugins/marketplace.json`):
+
+```bash
+codex plugin add secondnature@secondnature-local
+```
+
 ### Option B: Repository Marketplace (One Project)
 
 ```bash
-node packages/codex-plugin/dist/cli.js install --mode repo --target-dir /path/to/your-repo
+node packages/codex-plugin/dist/cli.js install --mode repo --target-dir /path/to/your-repo --marketplace-name my-repo-secondnature
 ```
 
 What this writes:
 - `<repo>/.agents/plugins/secondnature/` — self-contained plugin bundle
 - `<repo>/.agents/plugins/marketplace.json` — adds or updates the `secondnature` entry while preserving all other entries
 
+Activate in Codex CLI (repo marketplaces are not auto-discovered and must be registered explicitly):
+
+```bash
+codex plugin marketplace add /path/to/your-repo
+codex plugin add secondnature@my-repo-secondnature
+```
+
 ### Option C: Optional Custom Subagent Templates
 
-Secondnature never modifies `.codex/agents/` silently. If you want Codex custom subagent definitions (`secondnature-*.toml`, with `sandbox_mode = "read-only"` on research, planning, QA, and review roles) installed alongside the plugin, opt in explicitly:
+Secondnature never modifies `.codex/agents/` silently. If you want Codex custom subagent definitions (`secondnature-*.toml`, tagging research, planning, QA, and review roles with `sandbox_mode = "read-only"` — note that under `codex-cli 0.177.4` `workspace-write`, read-only subagent sandboxing is prompt-enforced rather than OS-enforced by the host) installed alongside the plugin, opt in explicitly:
 
 ```bash
 node packages/codex-plugin/dist/cli.js install --mode personal --with-agents
@@ -58,9 +73,13 @@ node packages/codex-plugin/dist/cli.js install --mode personal --with-agents
 
 If an unrelated non-Secondnature `.toml` file already exists at a target filename, the installer backs off safely without overwriting it unless you explicitly pass `--force`.
 
-### Refreshing Codex
+### Activating and Refreshing in Codex
 
-After installing or upgrading, restart the ChatGPT/Codex desktop app (or refresh your local plugin picker) and enable **Secondnature** from your local marketplace. You can also register the built bundle directory directly via `codex plugin marketplace add ./packages/codex-plugin/dist/bundle`.
+In verified `codex-cli 0.177.4`, Codex exposes `codex plugin marketplace add|list|upgrade|remove` and `codex plugin add|list|remove`:
+
+- **Personal mode:** `~/.agents/plugins/marketplace.json` is auto-discovered; activate with `codex plugin add secondnature@<marketplace-name>`.
+- **Repo mode or standalone bundle:** Register the directory first with `codex plugin marketplace add <repo-or-bundle-dir>`, then activate with `codex plugin add secondnature@<marketplace-name>`.
+- **ChatGPT / Codex desktop app:** Restart or refresh your local plugin picker after activating.
 
 ## Verify, Upgrade, and Uninstall
 
@@ -86,7 +105,13 @@ npm run package:codex
 node packages/codex-plugin/dist/cli.js upgrade --mode personal
 ```
 
-`upgrade` atomically replaces only Secondnature-owned plugin files, preserves all unrelated marketplace entries, upgrades only Secondnature-owned agent templates (if installed), and **never touches** your private project records (`~/.local/share/secondnature/` or `$SECONDNATURE_DATA_DIR`) or any `SECONDNATURE.md` file.
+`upgrade` atomically replaces only Secondnature-owned plugin files, preserves the persisted `marketplaceName` and all unrelated marketplace entries, upgrades only Secondnature-owned agent templates (if installed), and **never touches** your private project records (`~/.local/share/secondnature/` or `$SECONDNATURE_DATA_DIR`) or any `SECONDNATURE.md` file.
+
+Because Codex caches installed plugins by version under `$CODEX_HOME/plugins/cache/`, refresh cached runtime files after an in-place `upgrade` (or bump the plugin version before re-adding):
+
+```bash
+codex plugin remove secondnature@<marketplace-name> && codex plugin add secondnature@<marketplace-name>
+```
 
 ### Uninstall Cleanly
 
@@ -140,5 +165,10 @@ Secondnature separates what it enforces deterministically from what Codex and yo
   - OS sandboxing, filesystem/network/command approval prompts, and subagent execution isolation
   - Model availability, account usage allowances, quotas, and billing settings (Secondnature never enables overages, provisions paid services, or changes billing)
   - Desktop browser surface for interactive previews and running-app Visual UX/UI inspection (in headless/terminal environments without a graphical inspection surface, visual QA stays explicitly marked `UNVERIFIED_VISUAL`)
+- **Verified `codex-cli 0.177.4` host boundaries:**
+  - Under a `workspace-write` parent session, custom `.codex/agents/*.toml` `sandbox_mode = "read-only"` settings are not OS-enforced by the host (read-only roles are prompt-enforced and backed by workspace diff inspection).
+  - Blind Planner A/B isolation relies on sealed `$PLUGIN_DATA` storage (`sn_plan_submit`) plus strict metadata-only planner replies (`{ "slot": "A"|"B", "briefHash": "...", "sealed": true }`) and forbidding `list_agents` / `send_message`, because `collaboration.list_agents` exposes a finished subagent's final reply verbatim in `agent_status.completed`.
+  - With Secondnature's explicit MCP tool annotations (`destructiveHint: false`, `openWorldHint: false`), `sn_*` MCP tools execute directly under `codex exec -s workspace-write -c 'approval_policy="never"'` without `--approve-for-me`.
+  - When running non-interactive `codex exec` with `--approve-for-me`, do **not** combine `--approve-for-me` with `-s workspace-write` (Codex rejects passing both flags together because `--approve-for-me` automatically selects `workspace-write`).
 
-This package is built and validated offline against the verified OpenAI Agent Plugins / Codex local marketplace specifications; end-to-end live Codex desktop host qualification is performed separately against the installed bundle before claiming host certification.
+Bundle installation, MCP execution, skill discovery, and subagent behavior have been verified live on `codex-cli 0.177.4`; ChatGPT desktop UI visual qualification is tracked separately.

@@ -28,6 +28,7 @@ import {
 import {
   atomicWriteFile,
   findHardcodedMachinePaths,
+  normalizeMarketplaceName,
   readJsonFile,
   sha256Hex,
   validatePluginBundle
@@ -151,6 +152,33 @@ function readExistingMarketplace(marketplacePath: string): MarketplaceCatalog | 
   return catalog;
 }
 
+function getMarketplaceCatalogName(catalog?: MarketplaceCatalog): string | undefined {
+  if (!catalog || typeof catalog.name !== 'string') {
+    return undefined;
+  }
+  const trimmed = catalog.name.trim();
+  return trimmed ? trimmed : undefined;
+}
+
+function assertMarketplaceNameCompatible(
+  marketplacePath: string,
+  catalog: MarketplaceCatalog | undefined,
+  requestedMarketplaceName: string | undefined
+): void {
+  if (!catalog || !requestedMarketplaceName) {
+    return;
+  }
+  const existingName = getMarketplaceCatalogName(catalog);
+  const unrelatedNames = (catalog.plugins ?? [])
+    .filter((plugin) => plugin && plugin.name !== PLUGIN_NAME)
+    .map((plugin) => String(plugin.name));
+  if (unrelatedNames.length > 0 && existingName && existingName !== requestedMarketplaceName) {
+    throw new Error(
+      `Existing marketplace.json at ${marketplacePath} uses marketplace name "${existingName}" with unrelated plugins (${unrelatedNames.join(', ')}); omit --marketplace-name to register inside it or choose a separate target directory.`
+    );
+  }
+}
+
 function createMarketplaceEntry(relativePluginPath: string): MarketplacePluginEntry {
   return {
     name: PLUGIN_NAME,
@@ -166,21 +194,40 @@ function createMarketplaceEntry(relativePluginPath: string): MarketplacePluginEn
   };
 }
 
-function upsertMarketplaceEntry(layout: InstallLayout, existing?: MarketplaceCatalog): string[] {
+function upsertMarketplaceEntry(
+  layout: InstallLayout,
+  existing?: MarketplaceCatalog,
+  requestedMarketplaceName?: string,
+  fallbackMarketplaceName?: string
+): {
+  marketplaceName: string;
+  preservedPlugins: string[];
+  createdMarketplace: boolean;
+} {
   const catalog = existing ?? readExistingMarketplace(layout.marketplacePath);
   const entry = createMarketplaceEntry(layout.marketplaceRelativePluginPath);
 
   if (!catalog) {
+    const resolvedName = requestedMarketplaceName ?? fallbackMarketplaceName ?? MARKETPLACE_DEFAULT_NAME;
     const freshCatalog: MarketplaceCatalog = {
-      name: MARKETPLACE_DEFAULT_NAME,
+      name: resolvedName,
       interface: {
-        displayName: MARKETPLACE_DEFAULT_DISPLAY_NAME
+        displayName:
+          resolvedName === MARKETPLACE_DEFAULT_NAME
+            ? MARKETPLACE_DEFAULT_DISPLAY_NAME
+            : `${MARKETPLACE_DEFAULT_DISPLAY_NAME} (${resolvedName})`
       },
       plugins: [entry]
     };
     atomicWriteFile(layout.marketplacePath, `${JSON.stringify(freshCatalog, null, 2)}\n`);
-    return [];
+    return {
+      marketplaceName: resolvedName,
+      preservedPlugins: [],
+      createdMarketplace: true
+    };
   }
+
+  assertMarketplaceNameCompatible(layout.marketplacePath, catalog, requestedMarketplaceName);
 
   const currentPlugins = catalog.plugins ?? [];
   const preservedNames = currentPlugins
@@ -203,13 +250,19 @@ function upsertMarketplaceEntry(layout: InstallLayout, existing?: MarketplaceCat
     nextPlugins.push(entry);
   }
 
+  const existingName = getMarketplaceCatalogName(catalog);
+  const resolvedName = requestedMarketplaceName ?? existingName ?? fallbackMarketplaceName ?? MARKETPLACE_DEFAULT_NAME;
   const updatedCatalog: MarketplaceCatalog = {
     ...catalog,
-    name: typeof catalog.name === 'string' && catalog.name.trim() ? catalog.name : MARKETPLACE_DEFAULT_NAME,
+    name: resolvedName,
     plugins: nextPlugins
   };
   atomicWriteFile(layout.marketplacePath, `${JSON.stringify(updatedCatalog, null, 2)}\n`);
-  return preservedNames;
+  return {
+    marketplaceName: resolvedName,
+    preservedPlugins: preservedNames,
+    createdMarketplace: false
+  };
 }
 
 function removeEmptyDirectoryIfUnused(dirPath: string): void {
@@ -228,7 +281,9 @@ function removeEmptyDirectoryIfUnused(dirPath: string): void {
 
 function removeMarketplaceEntry(
   layout: InstallLayout,
-  existing?: MarketplaceCatalog
+  existing: MarketplaceCatalog | undefined,
+  ownedMarketplaceName: string,
+  createdMarketplace?: boolean
 ): {
   updated: boolean;
   removedFile: boolean;
@@ -249,7 +304,9 @@ function removeMarketplaceEntry(
 
   const standardKeys = new Set(['name', 'interface', 'plugins']);
   const extraKeys = Object.keys(catalog).filter((key) => !standardKeys.has(key));
-  const isSecondnatureCatalog = catalog.name === MARKETPLACE_DEFAULT_NAME && extraKeys.length === 0;
+  const catalogName = getMarketplaceCatalogName(catalog);
+  const isSecondnatureCatalog =
+    catalogName === ownedMarketplaceName && extraKeys.length === 0 && createdMarketplace !== false;
 
   if (remaining.length === 0 && isSecondnatureCatalog) {
     fs.unlinkSync(layout.marketplacePath);
@@ -367,6 +424,7 @@ function findInstalledSecondnatureAgents(
 export function installCodexPlugin(options: InstallOptions): InstallResult {
   const layout = resolveInstallLayout(options.mode, options.targetDir);
   const bundleDir = path.resolve(options.bundleDir ?? getDefaultBundlePluginDir());
+  const requestedMarketplaceName = normalizeMarketplaceName(options.marketplaceName);
 
   if (!fs.existsSync(bundleDir)) {
     throw new Error(
@@ -381,10 +439,16 @@ export function installCodexPlugin(options: InstallOptions): InstallResult {
 
   const existingMarketplace = readExistingMarketplace(layout.marketplacePath);
   const existingRecord = readInstallRecord(layout.pluginDir);
+  assertMarketplaceNameCompatible(layout.marketplacePath, existingMarketplace, requestedMarketplaceName);
   const previousAgentRecords = existingRecord?.installedAgents ?? [];
 
   replacePluginDirectoryAtomically(bundleDir, layout.pluginDir);
-  const preservedMarketplacePlugins = upsertMarketplaceEntry(layout, existingMarketplace);
+  const marketplaceUpdate = upsertMarketplaceEntry(
+    layout,
+    existingMarketplace,
+    requestedMarketplaceName,
+    existingRecord?.marketplaceName
+  );
 
   let installedAgentRecords: InstalledAgentRecord[] = [];
   let installedAgents: string[] = [];
@@ -411,6 +475,8 @@ export function installCodexPlugin(options: InstallOptions): InstallResult {
     pluginName: PLUGIN_NAME,
     version: validation.version,
     mode: layout.mode,
+    marketplaceName: marketplaceUpdate.marketplaceName,
+    createdMarketplace: existingRecord?.createdMarketplace ?? marketplaceUpdate.createdMarketplace,
     installedAt: existingRecord?.installedAt ?? now,
     updatedAt: now,
     installedAgents: installedAgentRecords
@@ -422,16 +488,18 @@ export function installCodexPlugin(options: InstallOptions): InstallResult {
     targetDir: layout.targetDir,
     pluginDir: layout.pluginDir,
     marketplacePath: layout.marketplacePath,
+    marketplaceName: marketplaceUpdate.marketplaceName,
     version: validation.version,
     installedAgents,
     skippedAgents,
-    preservedMarketplacePlugins
+    preservedMarketplacePlugins: marketplaceUpdate.preservedPlugins
   };
 }
 
 export function upgradeCodexPlugin(options: UpgradeOptions): UpgradeResult {
   const layout = resolveInstallLayout(options.mode, options.targetDir);
   const bundleDir = path.resolve(options.bundleDir ?? getDefaultBundlePluginDir());
+  const requestedMarketplaceName = normalizeMarketplaceName(options.marketplaceName);
 
   if (!fs.existsSync(layout.pluginDir)) {
     throw new Error(
@@ -451,6 +519,7 @@ export function upgradeCodexPlugin(options: UpgradeOptions): UpgradeResult {
 
   const existingMarketplace = readExistingMarketplace(layout.marketplacePath);
   const existingRecord = readInstallRecord(layout.pluginDir);
+  assertMarketplaceNameCompatible(layout.marketplacePath, existingMarketplace, requestedMarketplaceName);
   let previousVersion = existingRecord?.version;
   if (!previousVersion) {
     const prevManifestPath = path.join(layout.pluginDir, 'plugin.json');
@@ -471,7 +540,12 @@ export function upgradeCodexPlugin(options: UpgradeOptions): UpgradeResult {
     (options.withAgents === undefined && (previousAgentRecords.length > 0 || existingOwnedAgents.length > 0));
 
   replacePluginDirectoryAtomically(bundleDir, layout.pluginDir);
-  const preservedMarketplacePlugins = upsertMarketplaceEntry(layout, existingMarketplace);
+  const marketplaceUpdate = upsertMarketplaceEntry(
+    layout,
+    existingMarketplace,
+    requestedMarketplaceName,
+    existingRecord?.marketplaceName
+  );
 
   let nextAgentRecords: InstalledAgentRecord[] = previousAgentRecords;
   let upgradedAgents: string[] = [];
@@ -494,6 +568,8 @@ export function upgradeCodexPlugin(options: UpgradeOptions): UpgradeResult {
     pluginName: PLUGIN_NAME,
     version: validation.version,
     mode: layout.mode,
+    marketplaceName: marketplaceUpdate.marketplaceName,
+    createdMarketplace: existingRecord?.createdMarketplace ?? marketplaceUpdate.createdMarketplace,
     installedAt: existingRecord?.installedAt ?? now,
     updatedAt: now,
     installedAgents: nextAgentRecords
@@ -505,19 +581,37 @@ export function upgradeCodexPlugin(options: UpgradeOptions): UpgradeResult {
     targetDir: layout.targetDir,
     pluginDir: layout.pluginDir,
     marketplacePath: layout.marketplacePath,
+    marketplaceName: marketplaceUpdate.marketplaceName,
     previousVersion,
     version: validation.version,
     upgradedAgents,
     skippedAgents,
-    preservedMarketplacePlugins
+    preservedMarketplacePlugins: marketplaceUpdate.preservedPlugins
   };
 }
 
 export function uninstallCodexPlugin(options: UninstallOptions): UninstallResult {
   const layout = resolveInstallLayout(options.mode, options.targetDir);
+  const requestedMarketplaceName = normalizeMarketplaceName(options.marketplaceName);
   const existingMarketplace = readExistingMarketplace(layout.marketplacePath);
   const existingRecord = readInstallRecord(layout.pluginDir);
   const previousAgentRecords = existingRecord?.installedAgents ?? [];
+
+  const recordedMarketplaceName = existingRecord?.marketplaceName;
+  const catalogMarketplaceName = getMarketplaceCatalogName(existingMarketplace);
+  if (requestedMarketplaceName) {
+    if (recordedMarketplaceName && recordedMarketplaceName !== requestedMarketplaceName) {
+      throw new Error(
+        `Installed Secondnature at ${layout.pluginDir} belongs to marketplace "${recordedMarketplaceName}", not "${requestedMarketplaceName}".`
+      );
+    }
+    if (!recordedMarketplaceName && catalogMarketplaceName && catalogMarketplaceName !== requestedMarketplaceName) {
+      throw new Error(
+        `Marketplace at ${layout.marketplacePath} is named "${catalogMarketplaceName}", not "${requestedMarketplaceName}".`
+      );
+    }
+  }
+  const ownedMarketplaceName = requestedMarketplaceName ?? recordedMarketplaceName ?? MARKETPLACE_DEFAULT_NAME;
 
   let removedPlugin = false;
   if (fs.existsSync(layout.pluginDir)) {
@@ -525,7 +619,12 @@ export function uninstallCodexPlugin(options: UninstallOptions): UninstallResult
     removedPlugin = true;
   }
 
-  const marketplaceResult = removeMarketplaceEntry(layout, existingMarketplace);
+  const marketplaceResult = removeMarketplaceEntry(
+    layout,
+    existingMarketplace,
+    ownedMarketplaceName,
+    existingRecord?.createdMarketplace
+  );
   removeEmptyDirectoryIfUnused(layout.agentsPluginsDir);
   removeEmptyDirectoryIfUnused(path.dirname(layout.agentsPluginsDir));
 
@@ -566,6 +665,7 @@ export function uninstallCodexPlugin(options: UninstallOptions): UninstallResult
     targetDir: layout.targetDir,
     pluginDir: layout.pluginDir,
     marketplacePath: layout.marketplacePath,
+    marketplaceName: catalogMarketplaceName ?? recordedMarketplaceName ?? requestedMarketplaceName,
     removedPlugin,
     updatedMarketplace: marketplaceResult.updated,
     removedMarketplaceFile: marketplaceResult.removedFile,
@@ -576,12 +676,15 @@ export function uninstallCodexPlugin(options: UninstallOptions): UninstallResult
 }
 
 export function runDoctor(options: DoctorOptions = {}): DoctorReport {
+  const requestedMarketplaceName = normalizeMarketplaceName(options.marketplaceName);
+
   if (options.pluginDir) {
     const resolvedPluginDir = path.resolve(options.pluginDir);
     if (!fs.existsSync(resolvedPluginDir)) {
       return {
         status: 'unavailable',
         pluginDir: resolvedPluginDir,
+        marketplaceName: requestedMarketplaceName,
         skills: [],
         agentTemplates: [],
         installedAgents: [],
@@ -597,16 +700,58 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
     }
 
     const validation = validatePluginBundle(resolvedPluginDir);
+    const checks = [...validation.checks];
+    const issues = [...validation.issues];
+    const adjacentMarketplacePath = path.join(
+      path.dirname(resolvedPluginDir),
+      '.agents',
+      'plugins',
+      'marketplace.json'
+    );
+    let detectedMarketplaceName: string | undefined;
+
+    if (fs.existsSync(adjacentMarketplacePath)) {
+      try {
+        const adjacentCatalog = readExistingMarketplace(adjacentMarketplacePath);
+        detectedMarketplaceName = getMarketplaceCatalogName(adjacentCatalog);
+        if (requestedMarketplaceName) {
+          if (detectedMarketplaceName !== requestedMarketplaceName) {
+            const detail = `marketplace.json name "${detectedMarketplaceName ?? '(missing)'}" does not match expected --marketplace-name "${requestedMarketplaceName}"`;
+            checks.push({ name: 'marketplace-catalog', passed: false, detail });
+            issues.push(detail);
+          } else {
+            checks.push({
+              name: 'marketplace-catalog',
+              passed: true,
+              detail: `marketplace.json (${detectedMarketplaceName}) matches --marketplace-name`
+            });
+          }
+        }
+      } catch (error) {
+        if (requestedMarketplaceName) {
+          const detail = error instanceof Error ? error.message : String(error);
+          checks.push({ name: 'marketplace-catalog', passed: false, detail });
+          issues.push(detail);
+        }
+      }
+    } else if (requestedMarketplaceName) {
+      const detail = `Missing marketplace.json at ${adjacentMarketplacePath} for expected --marketplace-name "${requestedMarketplaceName}"`;
+      checks.push({ name: 'marketplace-catalog', passed: false, detail });
+      issues.push(detail);
+    }
+
     return {
-      status: validation.valid ? 'available' : 'issues',
+      status: issues.length === 0 ? 'available' : 'issues',
       pluginDir: resolvedPluginDir,
+      marketplacePath: fs.existsSync(adjacentMarketplacePath) ? adjacentMarketplacePath : undefined,
+      marketplaceName: detectedMarketplaceName ?? requestedMarketplaceName,
       version: validation.version,
       skills: validation.skills,
       agentTemplates: validation.agentTemplates,
       installedAgents: [],
       mcpServerCommand: validation.mcpServerCommand,
-      checks: validation.checks,
-      issues: validation.issues
+      checks,
+      issues
     };
   }
 
@@ -629,6 +774,8 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
     }
   }
 
+  const actualMarketplaceName = getMarketplaceCatalogName(marketplaceCatalog);
+
   if (!pluginExists && !marketplaceHasSecondnature && !marketplaceError) {
     return {
       status: 'unavailable',
@@ -636,6 +783,7 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
       targetDir: layout.targetDir,
       pluginDir: layout.pluginDir,
       marketplacePath: layout.marketplacePath,
+      marketplaceName: requestedMarketplaceName ?? actualMarketplaceName,
       skills: [],
       agentTemplates: [],
       installedAgents: [],
@@ -667,6 +815,7 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
       targetDir: layout.targetDir,
       pluginDir: layout.pluginDir,
       marketplacePath: layout.marketplacePath,
+      marketplaceName: actualMarketplaceName ?? requestedMarketplaceName,
       skills: [],
       agentTemplates: [],
       installedAgents: [],
@@ -679,6 +828,8 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
   checks.push(...validation.checks);
   issues.push(...validation.issues);
 
+  const existingRecord = readInstallRecord(layout.pluginDir);
+
   if (marketplaceError) {
     checks.push({ name: 'marketplace-catalog', passed: false, detail: marketplaceError });
     issues.push(marketplaceError);
@@ -689,6 +840,21 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
   } else {
     const entry = (marketplaceCatalog.plugins ?? []).find((plugin) => plugin && plugin.name === PLUGIN_NAME);
     const catalogErrors: string[] = [];
+    if (!actualMarketplaceName) {
+      catalogErrors.push('marketplace.json is missing a non-empty "name" field');
+    } else if (requestedMarketplaceName && actualMarketplaceName !== requestedMarketplaceName) {
+      catalogErrors.push(
+        `marketplace.json name "${actualMarketplaceName}" does not match expected --marketplace-name "${requestedMarketplaceName}"`
+      );
+    } else if (
+      !requestedMarketplaceName &&
+      existingRecord?.marketplaceName &&
+      actualMarketplaceName !== existingRecord.marketplaceName
+    ) {
+      catalogErrors.push(
+        `marketplace.json name "${actualMarketplaceName}" does not match install record marketplaceName "${existingRecord.marketplaceName}"`
+      );
+    }
     if (!entry) {
       catalogErrors.push(`marketplace.json does not register "${PLUGIN_NAME}"`);
     } else {
@@ -715,7 +881,7 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
       checks.push({
         name: 'marketplace-catalog',
         passed: true,
-        detail: `marketplace.json registers "${PLUGIN_NAME}" -> ${entry!.source.path}`
+        detail: `marketplace.json (${actualMarketplaceName}) registers "${PLUGIN_NAME}" -> ${entry!.source.path}`
       });
     } else {
       const detail = catalogErrors.join('; ');
@@ -724,7 +890,6 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
     }
   }
 
-  const existingRecord = readInstallRecord(layout.pluginDir);
   const installedAgents = findInstalledSecondnatureAgents(
     layout.codexAgentsDir,
     existingRecord?.installedAgents ?? []
@@ -736,6 +901,7 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
     targetDir: layout.targetDir,
     pluginDir: layout.pluginDir,
     marketplacePath: layout.marketplacePath,
+    marketplaceName: actualMarketplaceName ?? requestedMarketplaceName ?? existingRecord?.marketplaceName,
     version: validation.version,
     skills: validation.skills,
     agentTemplates: validation.agentTemplates,

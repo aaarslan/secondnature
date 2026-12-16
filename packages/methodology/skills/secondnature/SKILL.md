@@ -11,72 +11,78 @@ Use this skill when the user asks to build, create, implement, or extend softwar
 
 - **One conversation, zero context rot:** Act as the [Orchestrator](references/roles/orchestrator.md). Delegate heavy research, planning, implementation, QA, testing, review, and visual inspection to clean subagent contexts. Keep the main chat concise and plain-language; never dump raw transcripts or noisy logs unless requested.
 - **Full engineering mandate:** Deliver working, maintainable, professional-grade software matching approved intent — never demo shortcuts, placeholder slop, or silently dropped requirements.
-- **Honest host boundary:** Tell the user upfront what the host enforces (OS sandbox, file/command permissions, account quotas/billing) versus what `secondnature-core` enforces (verbatim request tracking, `proposalHash` approval lock, structural limits, ownership locks, `author != reviewer`, static comment hygiene). Never enable overages, provision paid services, or change billing automatically.
+- **Honest host boundary:** Tell the user upfront what the host enforces (OS sandbox, file/command permissions, account quotas/billing) versus what `secondnature-core` enforces (verbatim request tracking, `proposalHash` approval lock, sealed plan storage, structural limits, ownership locks, `author != reviewer`, static comment hygiene). Under Codex `workspace-write`, read-only subagent templates are prompt-enforced rather than OS-enforced, and blind A/B planning relies on sealed `$PLUGIN_DATA` storage plus metadata-only planner replies. Never enable overages, provision paid services, or change billing automatically.
+- **Codex execution mechanics:** Spawn clean non-forked subagents for each role (using installed `secondnature-<role>` agent templates when present, or passing the role markdown directly into fresh subagents). Keep every phase grounded in the 12 `secondnature` MCP tools rather than ad-hoc workspace notes.
 - **Progressive disclosure:** Load only the reference file needed for the current phase; do not preload all role specifications into the main conversation.
 - **Customization:** Honor workspace or user [SECONDNATURE.md](references/templates/SECONDNATURE.md) preferences loaded by `sn_project_init` within hard safety ceilings.
 
 ## 13-Step End-to-End Workflow
 
 ### 1. Request & Intake
-- For a new build, call `sn_project_init` with `workspacePath`, verbatim `originalRequest`, `assignmentType: "full_build"`, `hasUi`, and optional `initialRequirements` / `limitOverrides`.
+- For a new build, call `sn_project_init` immediately with `workspacePath`, verbatim `originalRequest`, `assignmentType: "full_build"`, `hasUi`, and optional `initialRequirements` / `limitOverrides`.
 - For an existing or interrupted build, call `sn_project_status` with `reconcileExpiredLeases: true` and `resume: true`, and reconcile approvals, amendments, active work, limits, and evidence before resuming. Never replay completed side effects.
 
 ### 2. Proactive Discovery & Research
-- Launch a clean subagent with [researcher.md](references/roles/researcher.md).
-- Inspect workspace conventions, local prerequisites, and current primary documentation with **zero** unauthorized installs or file mutations.
+- Spawn a clean subagent with [researcher.md](references/roles/researcher.md) (no workspace mutations, no package installs).
+- Inspect workspace conventions, local prerequisites, and current primary documentation.
 - Persist concise dated findings and primary-source URLs via `sn_record_research`. Ask the user before installing missing prerequisites or changing the environment.
 
 ### 3. Plain-Language Clarification
-- Resolve routine reversible engineering choices autonomously and record them.
+- Resolve routine reversible engineering choices autonomously and record them with `decidedBy: "engineering"`.
 - Ask only consequential product, platform, privacy, or UX questions that research cannot resolve. Offer a **Recommended** option, alternatives, practical consequences, and a custom response path (using native question controls when available, concise text otherwise).
-- Record requirements, decisions (`decidedBy: "user"` or `"engineering"`), and remaining `openQuestions` via `sn_update_brief` (`mode: "clarify"`).
+- Record approved requirements (each with checkable `acceptanceCriteria`), decisions (`decidedBy: "user"` or `"engineering"`), and remaining `openQuestions` via `sn_update_brief` (`mode: "clarify"`). Wait for user answers if blocking product questions remain open.
 
-### 4. Two Competing Independent Plans
-- Freeze `brief.md` and `decisions.md` at the current `briefHash`.
-- When `requireIndependentPlans` is true, launch two clean blind subagents simultaneously with distinct `workerId` values:
+### 4. Two Competing Independent Plans (Blind & Metadata-Only)
+- Freeze `brief.md` and `decisions.md` at the current `briefHash` returned by `sn_update_brief` / `sn_project_status`.
+- When `requireIndependentPlans` is true, spawn two clean, non-forked blind subagents in parallel with distinct `workerId` values:
   - [planner-a.md](references/roles/planner-a.md) (Simplicity & Maintainability) -> `sn_plan_submit` with `slot: "A"`
   - [planner-b.md](references/roles/planner-b.md) (Product Experience & Extensibility) -> `sn_plan_submit` with `slot: "B"`
-- Neither planner may inspect the other's work. If host isolation is unavailable, flag the gap explicitly and leave independent comparison open.
+- Mandatory isolation rules for both planners:
+  - Submit ALL architectural content exclusively via `sn_plan_submit` (sealed in private `$PLUGIN_DATA`).
+  - NEVER call `list_agents` or `send_message`.
+  - Final reply back to the orchestrator MUST contain ONLY the sealed metadata JSON `{ "slot": "A"|"B", "briefHash": "...", "sealed": true }` — NEVER summarize architecture, trade-offs, risks, or decisions in the final reply (because hosts like Codex expose completed replies verbatim via `list_agents`).
+- If either planner leaks design details or host isolation is compromised, flag the gap explicitly and leave independent comparison open.
 
 ### 5. Independent Plan Critic
-- Launch a clean third-party subagent with [plan-critic.md](references/roles/plan-critic.md) and a distinct `reviewerWorkerId`.
+- Wait for both sealed planner metadata replies, then spawn a clean third-party subagent with [plan-critic.md](references/roles/plan-critic.md) and a distinct `reviewerWorkerId`.
 - Call `sn_plan_finalize` with `action: "unlock"`, evaluate both plans across all 8 criteria (`intent`, `usability`, `technical_suitability`, `maintainability`, `complexity`, `reliability`, `resource_efficiency`, `verifiability`), and submit `sn_plan_finalize` with `action: "record_review"` (`select_A` | `select_B` | `combine` | `reject_both`).
-- If `reject_both`, address concrete gaps in a fresh planning pass.
+- If `reject_both`, run a fresh blind planning pass addressing the critic's concrete deficiencies.
 
 ### 6. Dependency Ticket Graph & Isolated Interactive Preview
-- Launch [ticket-planner.md](references/roles/ticket-planner.md) to upsert a cycle-free DAG of requirement-traced tickets with disjoint `ownedPaths`, crisp `interfaces`, and checkable `acceptanceCriteria` via `sn_ticket_upsert`. Delegate focused research for any remaining technical uncertainty.
-- Launch [preview-designer.md](references/roles/preview-designer.md):
-  - For UI products: build a high-fidelity, zero-comment interactive preview from [preview-shell.html](references/templates/preview-shell.html) covering key journeys, realistic data, empty/loading/error/recovery states, viewports, and light/dark themes. Visibly label simulations and keep strictly isolated from production code/data. Text tables cannot satisfy visual approval.
+- Spawn [ticket-planner.md](references/roles/ticket-planner.md) to upsert a right-sized, cycle-free DAG of requirement-traced tickets with disjoint `ownedPaths`, crisp `interfaces`, and checkable `acceptanceCriteria` via `sn_ticket_upsert` (target **2–3 cohesive, domain-aligned tickets** for small-to-medium projects to avoid micro-ticket handoff overhead while preserving all quality gates). Delegate focused research for any remaining technical uncertainty.
+- Spawn [preview-designer.md](references/roles/preview-designer.md):
+  - For UI products: build a high-fidelity, zero-comment interactive preview from [preview-shell.html](references/templates/preview-shell.html) covering principal journeys, realistic domain data, empty/loading/error/recovery states, responsive viewports, and light/dark themes. Visibly label simulations and keep the preview strictly isolated from production code/data (outside the production source tree, under `maxPreviewMb`). Text tables cannot satisfy visual approval.
   - For non-UI products: produce a concrete demonstration of representative inputs, outputs, invalid inputs, and failure/recovery flows.
-- Lock the proposal via `sn_proposal_create` to validate requirement coverage and isolated preview metadata and compute `proposalHash`.
+- Lock the proposal via `sn_proposal_create` to validate full requirement coverage and isolated preview metadata and compute the immutable `proposalHash`.
 
-### 7. Informed User Approval Gate
-- Present plain-language scope, exclusions, approach, acceptance criteria, expected host usage, risks, and the interactive preview to the user.
-- Call `sn_proposal_approve` with the exact `proposalHash` and `approved: true` **only** upon explicit user approval. Silence, dismissal, or a stale hash leaves implementation paused. Approval cannot grant missing host permissions.
-- On user feedback before approval, surgically revise only the affected brief/plan/preview/tickets and issue a fresh `proposalHash`.
-- On mid-build scope changes after approval, call `sn_update_brief` (`mode: "amend"`), surgically update affected tickets/preview, call `sn_proposal_create`, and obtain fresh `sn_proposal_approve` before resuming affected tickets.
+### 7. Informed User Approval Gate (Mandatory STOP)
+- Present plain-language scope, exclusions, chosen approach, acceptance criteria, expected host usage, risks, the exact preview path/how to open it, and the locked `proposalHash` to the user.
+- **STOP HERE.** End your turn and wait for the user's explicit response. Never claim tickets, modify production code, or auto-approve in the same turn.
+- Call `sn_proposal_approve` with the exact `proposalHash` and `approved: true` **only** after the user explicitly approves in a subsequent turn. Silence, dismissal, or a stale hash keeps implementation paused. Approval cannot grant missing host permissions.
+- On user feedback before approval, surgically revise only the affected brief/plan/preview/tickets, call `sn_proposal_create` for a fresh `proposalHash`, and STOP again for approval.
+- On mid-build scope changes after approval, call `sn_update_brief` (`mode: "amend"`), surgically update affected tickets/preview, call `sn_proposal_create`, and STOP to obtain fresh `sn_proposal_approve` before resuming affected tickets.
 
 ### 8. Dynamic Teams: Clean Implementation & Independent Ticket QA
-- Use [discipline-lead.md](references/roles/discipline-lead.md) to activate only the disciplines the project needs and dispatch ready tickets via `sn_ticket_claim` (`role: "specialist"`) within structural limits (`maxConcurrentWorkers`, `maxDelegationDepth`, `maxDiskGrowthMb`, disjoint `ownedPaths`).
+- Use [discipline-lead.md](references/roles/discipline-lead.md) to activate only the disciplines the project actually needs and dispatch ready tickets via `sn_ticket_claim` (`role: "specialist"`) within structural limits (`maxConcurrentWorkers`, `maxDelegationDepth`, `maxDiskGrowthMb`, disjoint `ownedPaths`).
 - Each [specialist.md](references/roles/specialist.md) writes clean, maintainable production code with **zero code comments by default** (keeping only mandatory legal/compiler directives), **no premature unit-test suites** during initial implementation, and direct deletion of confirmed obsolete code within scope, then submits via `sn_ticket_transition` (`targetStatus: "IN_QA"`).
-- Dispatch a fresh independent [ticket-qa.md](references/roles/ticket-qa.md) (`workerId` never in `ticket.authorWorkerIds`) via `sn_ticket_claim` (`role: "qa"`). QA reviews intent, interfaces, real build/typecheck integrity, and zero-comment/zero-slop craft without demanding premature unit tests, transitioning via `sn_ticket_transition` to `ACCEPTED` or `REJECTED` (bounded to `maxCorrectionAttempts`, default 2, with immediate `ESCALATED` stop on repeated identical failure).
+- Immediately spawn a fresh independent [ticket-qa.md](references/roles/ticket-qa.md) (`workerId` never in `ticket.authorWorkerIds`) via `sn_ticket_claim` (`role: "qa"`). QA reviews intent, interfaces, real build/typecheck integrity, and zero-comment/zero-slop craft without demanding premature unit tests, transitioning via `sn_ticket_transition` to `ACCEPTED` or `REJECTED` (bounded to `maxCorrectionAttempts`, default 2, with immediate `ESCALATED` stop on repeated identical failure).
 
 ### 9. Integration & Assembly
-- Once active tickets are `ACCEPTED`, launch [integrator.md](references/roles/integrator.md) to claim `role: "integrator"`, assemble the real deliverable, verify the full build, transition tickets to `INTEGRATED`, and record the authoritative `deliveryManifest` (`revisionId`, `gitHead`, `changedFiles`, `artifactPaths`, `environment`) via `sn_verify_delivery` (`action: "record_manifest"`).
+- Once all active tickets are `ACCEPTED`, spawn a single batched [integrator.md](references/roles/integrator.md) pass to claim `role: "integrator"` across accepted tickets (batching within `maxConcurrentWorkers` if more than 3 tickets), wire and build the real deliverable once end-to-end, verify runtime/build integrity, transition tickets to `INTEGRATED`, and record the authoritative `deliveryManifest` (`revisionId`, `gitHead`, `changedFiles`, `artifactPaths`, `environment`) via `sn_verify_delivery` (`action: "record_manifest"`).
 
 ### 10. End-of-Initial-Phase High-Value Testing
-- Launch an independent [e2e-tester.md](references/roles/e2e-tester.md) (`testerWorkerId` strictly distinct from all implementing authors).
+- Spawn an independent [e2e-tester.md](references/roles/e2e-tester.md) (`testerWorkerId` strictly distinct from all implementing authors).
 - Author and execute **only high-value, zero-comment tests** (`e2e`, `integration`, `regression`) covering every active requirement in `brief.md` against `deliveryManifest.revisionId` — zero filler or mock-mirror bloat.
 - Record results via `sn_verify_delivery` (`action: "record_tests"`). On failure, reopen only affected tickets via `sn_ticket_transition` (`targetStatus: "REOPENED"`).
 
 ### 11. Two Independent Final Reviews (Verbatim Prompts)
-- Launch two clean, distinct reviewers (neither an implementing author, neither seeing the other's report before submission):
+- Spawn two clean, distinct reviewers in parallel (neither an implementing author, neither seeing the other's report before submission):
   - [final-review-maintainer.md](references/roles/final-review-maintainer.md) -> `sn_verify_delivery` (`action: "record_review"`, `reviewType: "maintainer"`)
   - [final-review-edge-cases.md](references/roles/final-review-edge-cases.md) -> `sn_verify_delivery` (`action: "record_review"`, `reviewType: "edge_cases"`)
 - Any unresolved `blocking` finding reopens affected tickets via `sn_ticket_transition` (`targetStatus: "REOPENED"`), followed by re-integration and fresh verification.
 
 ### 12. Running-App Visual UX/UI Inspection
-- For UI products, launch [visual-ux-inspector.md](references/roles/visual-ux-inspector.md) against the **actual running deliverable** at `deliveryManifest.revisionId` using all 7 dimensions of [visual-ux-rubric.md](references/rubrics/visual-ux-rubric.md), recording via `sn_verify_delivery` (`action: "record_visual_qa"`).
+- For UI products, spawn [visual-ux-inspector.md](references/roles/visual-ux-inspector.md) against the **actual running deliverable** at `deliveryManifest.revisionId` using all 7 dimensions of [visual-ux-rubric.md](references/rubrics/visual-ux-rubric.md), recording via `sn_verify_delivery` (`action: "record_visual_qa"`).
 - If no graphical surface exists in the host environment, explicitly record or leave open as `UNVERIFIED_VISUAL` — never fabricate visual passes.
 
 ### 13. Verified Delivery

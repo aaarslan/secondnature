@@ -1564,7 +1564,7 @@ export function ticketTransition(input: TicketTransitionInput): Record<string, u
         createdAt: now
       });
       ticket.activeLease = undefined;
-      if (repeated || ticket.attemptCount >= state.config.structuralLimits.maxCorrectionAttempts) {
+      if (repeated || ticket.attemptCount > state.config.structuralLimits.maxCorrectionAttempts) {
         ticket.status = 'ESCALATED';
       } else {
         ticket.status = 'REOPENED';
@@ -1580,8 +1580,13 @@ export function ticketTransition(input: TicketTransitionInput): Record<string, u
         ticketId: ticket.id,
         status: ticket.status,
         attemptCount: ticket.attemptCount,
+        maxCorrectionAttempts: state.config.structuralLimits.maxCorrectionAttempts,
         escalated: ticket.status === 'ESCALATED',
-        reason: repeated ? 'repeated_identical_failure' : undefined
+        reason: repeated
+          ? 'repeated_identical_failure'
+          : ticket.status === 'ESCALATED'
+            ? 'max_correction_attempts_reached'
+            : undefined
       };
     }
 
@@ -1682,7 +1687,7 @@ export function ticketTransition(input: TicketTransitionInput): Record<string, u
       });
       ticket.activeLease = undefined;
 
-      if (repeated || ticket.attemptCount >= state.config.structuralLimits.maxCorrectionAttempts) {
+      if (repeated || ticket.attemptCount > state.config.structuralLimits.maxCorrectionAttempts) {
         ticket.status = 'ESCALATED';
       } else {
         ticket.status = 'REJECTED';

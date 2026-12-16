@@ -127,6 +127,8 @@ export interface InstallRecord {
   pluginName: string;
   version: string;
   mode: InstallMode;
+  marketplaceName?: string;
+  createdMarketplace?: boolean;
   installedAt: string;
   updatedAt: string;
   installedAgents: InstalledAgentRecord[];
@@ -163,6 +165,7 @@ export interface BuildOptions {
   coreDir?: string;
   methodologyDir?: string;
   version?: string;
+  marketplaceName?: string;
 }
 
 export interface BuildResult {
@@ -170,6 +173,7 @@ export interface BuildResult {
   outputDir: string;
   pluginDir: string;
   marketplacePath: string;
+  marketplaceName: string;
   skills: string[];
   stagedReferences: {
     roles: string[];
@@ -185,6 +189,7 @@ export interface InstallOptions {
   mode: InstallMode;
   targetDir?: string;
   bundleDir?: string;
+  marketplaceName?: string;
   withAgents?: boolean;
   force?: boolean;
 }
@@ -195,6 +200,7 @@ export interface InstallResult {
   targetDir: string;
   pluginDir: string;
   marketplacePath: string;
+  marketplaceName: string;
   version: string;
   installedAgents: string[];
   skippedAgents: string[];
@@ -205,6 +211,7 @@ export interface UpgradeOptions {
   mode: InstallMode;
   targetDir?: string;
   bundleDir?: string;
+  marketplaceName?: string;
   withAgents?: boolean;
   force?: boolean;
 }
@@ -215,6 +222,7 @@ export interface UpgradeResult {
   targetDir: string;
   pluginDir: string;
   marketplacePath: string;
+  marketplaceName: string;
   previousVersion?: string;
   version: string;
   upgradedAgents: string[];
@@ -225,6 +233,7 @@ export interface UpgradeResult {
 export interface UninstallOptions {
   mode: InstallMode;
   targetDir?: string;
+  marketplaceName?: string;
   withAgents?: boolean;
 }
 
@@ -234,6 +243,7 @@ export interface UninstallResult {
   targetDir: string;
   pluginDir: string;
   marketplacePath: string;
+  marketplaceName?: string;
   removedPlugin: boolean;
   updatedMarketplace: boolean;
   removedMarketplaceFile: boolean;
@@ -246,6 +256,7 @@ export interface DoctorOptions {
   mode?: InstallMode;
   targetDir?: string;
   pluginDir?: string;
+  marketplaceName?: string;
 }
 
 export interface DoctorReport {
@@ -254,6 +265,7 @@ export interface DoctorReport {
   targetDir?: string;
   pluginDir: string;
   marketplacePath?: string;
+  marketplaceName?: string;
   version?: string;
   skills: string[];
   agentTemplates: string[];

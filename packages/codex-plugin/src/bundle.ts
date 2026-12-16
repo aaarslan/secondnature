@@ -23,7 +23,7 @@ import {
   PLUGIN_SHORT_DESCRIPTION,
   PluginManifest
 } from './types.js';
-import { atomicWriteFile, readJsonFile, validatePluginBundle } from './validation.js';
+import { atomicWriteFile, normalizeMarketplaceName, readJsonFile, validatePluginBundle } from './validation.js';
 
 const STDIO_RUNTIME_ROOT_PACKAGES = [
   '@modelcontextprotocol/sdk',
@@ -304,11 +304,14 @@ function createMcpConfig(): McpConfigFile {
   };
 }
 
-function createBundleMarketplaceCatalog(): MarketplaceCatalog {
+function createBundleMarketplaceCatalog(marketplaceName: string): MarketplaceCatalog {
   return {
-    name: MARKETPLACE_DEFAULT_NAME,
+    name: marketplaceName,
     interface: {
-      displayName: MARKETPLACE_DEFAULT_DISPLAY_NAME
+      displayName:
+        marketplaceName === MARKETPLACE_DEFAULT_NAME
+          ? MARKETPLACE_DEFAULT_DISPLAY_NAME
+          : `${MARKETPLACE_DEFAULT_DISPLAY_NAME} (${marketplaceName})`
     },
     plugins: [
       {
@@ -336,6 +339,7 @@ export function buildCodexBundle(options: BuildOptions = {}): BuildResult {
   const methodologyDir = path.resolve(options.methodologyDir ?? path.join(repoRoot, 'packages', 'methodology'));
   const outputDir = path.resolve(options.outputDir ?? getDefaultBundleOutputDir());
   const version = options.version ?? pkgMeta.version ?? '0.1.0';
+  const marketplaceName = normalizeMarketplaceName(options.marketplaceName) ?? MARKETPLACE_DEFAULT_NAME;
 
   const manifestPath = path.join(methodologyDir, 'manifest.json');
   if (!fs.existsSync(manifestPath)) {
@@ -465,7 +469,7 @@ export function buildCodexBundle(options: BuildOptions = {}): BuildResult {
 
     atomicWriteFile(
       marketplacePath,
-      `${JSON.stringify(createBundleMarketplaceCatalog(), null, 2)}\n`
+      `${JSON.stringify(createBundleMarketplaceCatalog(marketplaceName), null, 2)}\n`
     );
 
     const bundleSizeBytes = measureDirectoryBytes(finalPluginDir);
@@ -475,6 +479,7 @@ export function buildCodexBundle(options: BuildOptions = {}): BuildResult {
       outputDir,
       pluginDir: finalPluginDir,
       marketplacePath,
+      marketplaceName,
       skills: stagedSkills.sort(),
       stagedReferences: {
         roles: stagedRoles.sort(),

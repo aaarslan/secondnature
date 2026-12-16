@@ -88,14 +88,15 @@ function printUsage(): void {
     '  doctor     Inspect an installed plugin or standalone bundle directory',
     '',
     'Common options:',
-    '  --mode <personal|repo>   Marketplace scope (default: personal)',
-    '  --target-dir <dir>       Override target home or repository root',
-    '  --bundle-dir <dir>       Path to built secondnature plugin bundle',
-    '  --output <dir>           Output directory for build command',
-    '  --plugin-dir <dir>       Inspect a standalone plugin directory with doctor',
-    '  --with-agents            Opt in to installing/upgrading/removing .codex/agents/*.toml',
-    '  --force                  Allow overwriting colliding non-Secondnature agent files',
-    '  --json                   Print machine-readable JSON output'
+    '  --mode <personal|repo>       Marketplace scope (default: personal)',
+    '  --target-dir <dir>           Override target home or repository root',
+    '  --marketplace-name <name>    Marketplace catalog name (default: secondnature-local)',
+    '  --bundle-dir <dir>           Path to built secondnature plugin bundle',
+    '  --output <dir>               Output directory for build command',
+    '  --plugin-dir <dir>           Inspect a standalone plugin directory with doctor',
+    '  --with-agents                Opt in to installing/upgrading/removing .codex/agents/*.toml',
+    '  --force                      Allow overwriting colliding non-Secondnature agent files',
+    '  --json                       Print machine-readable JSON output'
   ].join('\n');
   process.stdout.write(`${text}\n`);
 }
@@ -124,7 +125,8 @@ function main(): void {
       outputDir: getStringFlag(flags, 'output') ?? getStringFlag(flags, 'output-dir'),
       coreDir: getStringFlag(flags, 'core-dir'),
       methodologyDir: getStringFlag(flags, 'methodology-dir'),
-      version: getStringFlag(flags, 'version')
+      version: getStringFlag(flags, 'version'),
+      marketplaceName: getStringFlag(flags, 'marketplace-name')
     });
     if (asJson) {
       process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
@@ -135,12 +137,16 @@ function main(): void {
         `Built Secondnature Codex plugin bundle v${result.version}`,
         `  Plugin dir:       ${result.pluginDir}`,
         `  Marketplace:      ${result.marketplacePath}`,
+        `  Marketplace name: ${result.marketplaceName}`,
         `  Skills (${result.skills.length}):       ${result.skills.join(', ')}`,
         `  Roles staged:     ${result.stagedReferences.roles.length}`,
         `  Rubrics staged:   ${result.stagedReferences.rubrics.length}`,
         `  Templates staged: ${result.stagedReferences.templates.length}`,
         `  Agent templates:  ${result.agentTemplates.length} (optional, not installed silently)`,
-        `  Bundle size:      ${formatBytes(result.bundleSizeBytes)}`
+        `  Bundle size:      ${formatBytes(result.bundleSizeBytes)}`,
+        'Activate in Codex CLI:',
+        `  codex plugin marketplace add ${result.outputDir}`,
+        `  codex plugin add secondnature@${result.marketplaceName}`
       ].join('\n') + '\n'
     );
     return;
@@ -151,6 +157,7 @@ function main(): void {
       mode: parseMode(flags),
       targetDir: getStringFlag(flags, 'target-dir'),
       bundleDir: getStringFlag(flags, 'bundle-dir'),
+      marketplaceName: getStringFlag(flags, 'marketplace-name'),
       withAgents: getBooleanFlag(flags, 'with-agents'),
       force: getBooleanFlag(flags, 'force')
     });
@@ -158,18 +165,31 @@ function main(): void {
       process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
       return;
     }
+    const activationLines =
+      result.mode === 'repo'
+        ? [
+            'Activate in Codex CLI (repo marketplaces require explicit registration):',
+            `  codex plugin marketplace add ${result.targetDir}`,
+            `  codex plugin add secondnature@${result.marketplaceName}`
+          ]
+        : [
+            'Activate in Codex CLI (auto-discovered from ~/.agents/plugins/marketplace.json):',
+            `  codex plugin add secondnature@${result.marketplaceName}`
+          ];
     process.stdout.write(
       [
         `Installed Secondnature v${result.version} (${result.mode} marketplace)`,
-        `  Plugin dir:   ${result.pluginDir}`,
-        `  Marketplace:  ${result.marketplacePath}`,
-        `  Agents added: ${result.installedAgents.length}`,
+        `  Plugin dir:       ${result.pluginDir}`,
+        `  Marketplace:      ${result.marketplacePath}`,
+        `  Marketplace name: ${result.marketplaceName}`,
+        `  Agents added:     ${result.installedAgents.length}`,
         ...(result.skippedAgents.length > 0
           ? [`  Agents skipped (non-Secondnature collision): ${result.skippedAgents.join(', ')}`]
           : []),
         ...(result.preservedMarketplacePlugins.length > 0
           ? [`  Preserved marketplace plugins: ${result.preservedMarketplacePlugins.join(', ')}`]
-          : [])
+          : []),
+        ...activationLines
       ].join('\n') + '\n'
     );
     return;
@@ -182,6 +202,7 @@ function main(): void {
       mode: parseMode(flags),
       targetDir: getStringFlag(flags, 'target-dir'),
       bundleDir: getStringFlag(flags, 'bundle-dir'),
+      marketplaceName: getStringFlag(flags, 'marketplace-name'),
       withAgents: withAgentsFlag,
       force: getBooleanFlag(flags, 'force')
     });
@@ -192,13 +213,16 @@ function main(): void {
     process.stdout.write(
       [
         `Upgraded Secondnature ${result.previousVersion ?? '(unknown)'} -> v${result.version} (${result.mode} marketplace)`,
-        `  Plugin dir:      ${result.pluginDir}`,
-        `  Marketplace:     ${result.marketplacePath}`,
-        `  Agents upgraded: ${result.upgradedAgents.length}`,
+        `  Plugin dir:       ${result.pluginDir}`,
+        `  Marketplace:      ${result.marketplacePath}`,
+        `  Marketplace name: ${result.marketplaceName}`,
+        `  Agents upgraded:  ${result.upgradedAgents.length}`,
         ...(result.skippedAgents.length > 0
           ? [`  Agents skipped (non-Secondnature collision): ${result.skippedAgents.join(', ')}`]
           : []),
-        '  Private project records and SECONDNATURE.md left untouched.'
+        '  Private project records and SECONDNATURE.md left untouched.',
+        'Refresh cached runtime files in Codex ($CODEX_HOME/plugins/cache/):',
+        `  codex plugin remove secondnature@${result.marketplaceName} && codex plugin add secondnature@${result.marketplaceName}`
       ].join('\n') + '\n'
     );
     return;
@@ -208,6 +232,7 @@ function main(): void {
     const result = uninstallCodexPlugin({
       mode: parseMode(flags),
       targetDir: getStringFlag(flags, 'target-dir'),
+      marketplaceName: getStringFlag(flags, 'marketplace-name'),
       withAgents: getBooleanFlag(flags, 'with-agents', 'remove-agents')
     });
     if (asJson) {
@@ -219,11 +244,15 @@ function main(): void {
         `Uninstalled Secondnature (${result.mode} marketplace)`,
         `  Plugin removed:      ${result.removedPlugin ? 'yes' : 'not present'}`,
         `  Marketplace updated: ${result.updatedMarketplace ? 'yes' : 'no change'}`,
+        ...(result.marketplaceName ? [`  Marketplace name:    ${result.marketplaceName}`] : []),
         `  Agents removed:      ${result.removedAgents.length}`,
         ...(result.preservedMarketplacePlugins.length > 0
           ? [`  Preserved marketplace plugins: ${result.preservedMarketplacePlugins.join(', ')}`]
           : []),
-        '  Private project records and SECONDNATURE.md left untouched.'
+        '  Private project records and SECONDNATURE.md left untouched.',
+        ...(result.marketplaceName
+          ? [`  If still active in Codex, run: codex plugin remove secondnature@${result.marketplaceName}`]
+          : [])
       ].join('\n') + '\n'
     );
     return;
@@ -234,7 +263,8 @@ function main(): void {
     const report = runDoctor({
       mode: pluginDir ? undefined : parseMode(flags),
       targetDir: getStringFlag(flags, 'target-dir'),
-      pluginDir
+      pluginDir,
+      marketplaceName: getStringFlag(flags, 'marketplace-name')
     });
     if (asJson) {
       process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
@@ -243,6 +273,7 @@ function main(): void {
         `Secondnature Doctor Status: ${report.status}`,
         `  Plugin dir: ${report.pluginDir}`,
         ...(report.marketplacePath ? [`  Marketplace: ${report.marketplacePath}`] : []),
+        ...(report.marketplaceName ? [`  Marketplace name: ${report.marketplaceName}`] : []),
         ...(report.version ? [`  Version: ${report.version}`] : []),
         `  Skills (${report.skills.length}): ${report.skills.join(', ') || '(none)'}`,
         `  Installed optional agents: ${report.installedAgents.length}`,

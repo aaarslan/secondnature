@@ -1,5 +1,5 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import { CallToolResult, ToolAnnotations } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import {
   planFinalize,
@@ -84,6 +84,20 @@ function runSafely(fn: () => Record<string, unknown>): CallToolResult {
   }
 }
 
+const LOCAL_STATE_IDEMPOTENT_ANNOTATIONS: ToolAnnotations = {
+  readOnlyHint: false,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false
+};
+
+const LOCAL_STATE_MUTATING_ANNOTATIONS: ToolAnnotations = {
+  readOnlyHint: false,
+  destructiveHint: false,
+  idempotentHint: false,
+  openWorldHint: false
+};
+
 const structuralLimitsOverrideSchema = z
   .object({
     maxConcurrentWorkers: z.number().int().positive().optional(),
@@ -112,6 +126,7 @@ export function createSecondnatureServer(defaultDataRoot?: string): McpServer {
       title: 'Initialize or attach Secondnature project',
       description:
         'Initialize private 4-record project state for a workspace, preserve the verbatim user request, load SECONDNATURE.md, and snapshot git/disk baseline.',
+      annotations: LOCAL_STATE_IDEMPOTENT_ANNOTATIONS,
       inputSchema: {
         workspacePath: z.string().min(1),
         originalRequest: z.string().min(1),
@@ -139,6 +154,7 @@ export function createSecondnatureServer(defaultDataRoot?: string): McpServer {
       title: 'Get compact project status and reconcile leases',
       description:
         'Return compact anti-drift summary, structural counters, lease status, and optionally reconcile expired leases or pause/resume the project.',
+      annotations: LOCAL_STATE_MUTATING_ANNOTATIONS,
       inputSchema: {
         workspacePath: z.string().min(1),
         reconcileExpiredLeases: z.boolean().optional(),
@@ -157,6 +173,7 @@ export function createSecondnatureServer(defaultDataRoot?: string): McpServer {
       title: 'Record primary-source research finding',
       description:
         'Persist a concise research conclusion with dated primary-source URLs, alternatives, and constraints into decisions.md.',
+      annotations: LOCAL_STATE_MUTATING_ANNOTATIONS,
       inputSchema: {
         workspacePath: z.string().min(1),
         topic: z.string().min(1),
@@ -184,6 +201,7 @@ export function createSecondnatureServer(defaultDataRoot?: string): McpServer {
       title: 'Update brief with clarifications or amendments',
       description:
         'Record clarified requirements and user decisions, or apply a formal amendment that invalidates affected downstream tickets and proposals.',
+      annotations: LOCAL_STATE_MUTATING_ANNOTATIONS,
       inputSchema: {
         workspacePath: z.string().min(1),
         mode: z.enum(['clarify', 'amend']),
@@ -229,6 +247,7 @@ export function createSecondnatureServer(defaultDataRoot?: string): McpServer {
       title: 'Submit sealed independent architecture plan',
       description:
         'Submit Planner A or Planner B into isolated sealed storage bound to the current briefHash without exposing sibling plan contents.',
+      annotations: LOCAL_STATE_MUTATING_ANNOTATIONS,
       inputSchema: {
         workspacePath: z.string().min(1),
         slot: z.enum(['A', 'B']),
@@ -251,6 +270,7 @@ export function createSecondnatureServer(defaultDataRoot?: string): McpServer {
       title: 'Unlock sealed plans or record Critic verdict',
       description:
         'Allow an independent Critic worker to unlock both sealed plans once submitted against the same briefHash, and record the final plan selection or rejection.',
+      annotations: LOCAL_STATE_MUTATING_ANNOTATIONS,
       inputSchema: {
         workspacePath: z.string().min(1),
         action: z.enum(['unlock', 'record_review']),
@@ -273,6 +293,7 @@ export function createSecondnatureServer(defaultDataRoot?: string): McpServer {
       title: 'Create or update dependency-ordered tickets',
       description:
         'Upsert project tickets with requirement traceability, disjoint ownedPaths, interface contracts, and DAG cycle validation.',
+      annotations: LOCAL_STATE_IDEMPOTENT_ANNOTATIONS,
       inputSchema: {
         workspacePath: z.string().min(1),
         tickets: z
@@ -305,6 +326,7 @@ export function createSecondnatureServer(defaultDataRoot?: string): McpServer {
       title: 'Create revision-locked build proposal with preview',
       description:
         'Validate requirement coverage and isolated preview metadata, compute immutable proposalHash, and enter AWAITING_APPROVAL.',
+      annotations: LOCAL_STATE_MUTATING_ANNOTATIONS,
       inputSchema: {
         workspacePath: z.string().min(1),
         scopeSummary: z.string().min(1),
@@ -331,6 +353,7 @@ export function createSecondnatureServer(defaultDataRoot?: string): McpServer {
       title: 'Record user approval bound to exact proposalHash',
       description:
         'Approve or decline the current proposal revision using its exact proposalHash; explicit approval unlocks ticket claiming.',
+      annotations: LOCAL_STATE_MUTATING_ANNOTATIONS,
       inputSchema: {
         workspacePath: z.string().min(1),
         proposalHash: z.string().min(1),
@@ -348,6 +371,7 @@ export function createSecondnatureServer(defaultDataRoot?: string): McpServer {
       title: 'Claim ticket lease with structural and ownership guards',
       description:
         'Atomically claim a specialist, independent QA, or integrator lease after validating proposal approval, DAG readiness, disjoint ownedPaths, concurrency, depth, and disk bounds.',
+      annotations: LOCAL_STATE_MUTATING_ANNOTATIONS,
       inputSchema: {
         workspacePath: z.string().min(1),
         ticketId: z.string().min(1),
@@ -366,6 +390,7 @@ export function createSecondnatureServer(defaultDataRoot?: string): McpServer {
       title: 'Transition ticket status with independent QA and retry bounds',
       description:
         'Advance a ticket through IN_QA, ACCEPTED, REJECTED, INTEGRATED, or REOPENED while enforcing author != reviewer, zero-comment hygiene, max 2 retries, and identical-failure escalation.',
+      annotations: LOCAL_STATE_MUTATING_ANNOTATIONS,
       inputSchema: {
         workspacePath: z.string().min(1),
         ticketId: z.string().min(1),
@@ -387,6 +412,7 @@ export function createSecondnatureServer(defaultDataRoot?: string): McpServer {
       title: 'Record verification evidence and evaluate final delivery gate',
       description:
         'Record delivery manifest, end-of-phase high-value test evidence, both independent final reviews, and visual UX/UI rubric results, or evaluate the authoritative VERIFIED/OPEN delivery gate.',
+      annotations: LOCAL_STATE_MUTATING_ANNOTATIONS,
       inputSchema: {
         workspacePath: z.string().min(1),
         action: z.enum([
