@@ -141,6 +141,18 @@ export function parseSecondnatureMarkdown(content: string, sourcePath?: string):
       }
     }
 
+    if (key.includes('max project reopen') || key.includes('project reopen')) {
+      const n = parsePositiveInt(value);
+      if (n !== undefined) {
+        config.structuralLimits.maxProjectReopens = clampInt(
+          n,
+          1,
+          HARD_SAFETY_CEILINGS.maxProjectReopens
+        );
+        continue;
+      }
+    }
+
     if (key.includes('max disk') || key.includes('disk growth')) {
       const n = parsePositiveInt(value);
       if (n !== undefined) {
@@ -232,7 +244,10 @@ export function mergeStructuralLimits(
   overrides?: Partial<StructuralLimits>
 ): StructuralLimits {
   if (!overrides) {
-    return { ...base };
+    return {
+      ...base,
+      maxProjectReopens: base.maxProjectReopens ?? DEFAULT_STRUCTURAL_LIMITS.maxProjectReopens
+    };
   }
   return {
     maxConcurrentWorkers:
@@ -247,6 +262,10 @@ export function mergeStructuralLimits(
       overrides.maxCorrectionAttempts !== undefined
         ? clampInt(overrides.maxCorrectionAttempts, 1, HARD_SAFETY_CEILINGS.maxCorrectionAttempts)
         : base.maxCorrectionAttempts,
+    maxProjectReopens:
+      overrides.maxProjectReopens !== undefined
+        ? clampInt(overrides.maxProjectReopens, 1, HARD_SAFETY_CEILINGS.maxProjectReopens)
+        : (base.maxProjectReopens ?? DEFAULT_STRUCTURAL_LIMITS.maxProjectReopens),
     maxDiskGrowthMb:
       overrides.maxDiskGrowthMb !== undefined
         ? clampInt(overrides.maxDiskGrowthMb, 32, HARD_SAFETY_CEILINGS.maxDiskGrowthMb)

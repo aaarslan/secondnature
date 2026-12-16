@@ -17,6 +17,7 @@ Every active requirement in `brief.md` must be verified by at least one passing 
 - Zero brittle mock-mirror tests that stub out the real behavior and only assert mock call counts.
 - Zero untraced test suites (`secondnature-core` rejects any suite with empty `requirementIds` via `LOW_VALUE_UNTRACED_TEST`).
 - **Zero code comments** inside authored test files under default `commentPolicy: "none"` (preserve only mandatory legal/compiler directives).
+- **Zero stray ad-hoc repo clutter:** Place permanent runnable tests and browser verification scripts cleanly under `test/` (wired as real runnable checks) and keep any temporary one-off verification scripts or captures outside the delivered repository root — never leave ad-hoc `checks/` folders cluttering the user's app root.
 
 ## Execution & Evidence Discipline
 
@@ -36,7 +37,8 @@ Every active requirement in `brief.md` must be verified by at least one passing 
 - Never weaken assertions, skip failing tests, or narrow coverage to force a green run.
 - If a test exposes a real defect on the integrated build, record the failing evidence honestly and reopen **only** the affected ticket(s) via `sn_ticket_transition`:
   - `targetStatus`: `"REOPENED"`
+  - `issueId`: concise, stable identifier per distinct defect (e.g., `"e2e-persistence-reload-loss"`) so per-issue retry accounting works accurately
   - `summary`: concise defect description
   - `evidence`: exact failing test name, input, expected vs actual behavior, and stack/output
-  - `failureSignature`: deterministic failure key so bounded retries (`maxCorrectionAttempts`, default 2) and repeat-failure stops remain enforceable
+  - `failureSignature`: deterministic failure key so bounded per-issue retries (`maxCorrectionAttempts`, default 2 per issue), project-wide `maxProjectReopens` (default 6), and repeat-failure stops remain enforceable
 - After the defect is fixed and re-integrated into a new `deliveryManifest.revisionId`, re-run the affected suites and record fresh evidence against the new `revisionId`.

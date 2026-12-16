@@ -9,6 +9,8 @@ import {
   captureGitBaseline,
   getProjectPaths,
   loadProjectState,
+  mergeStructuralLimits,
+  parseSecondnatureMarkdown,
   planFinalize,
   planSubmit,
   projectInit,
@@ -79,7 +81,8 @@ describe('secondnature-core integration & behavioral verification', () => {
         '## Structural Limits',
         '- Max concurrent workers: 3',
         '- Max delegation depth: 2',
-        '- Max correction attempts per issue: 2'
+        '- Max correction attempts per issue: 2',
+        '- Max project reopens: 6'
       ].join('\n')
     );
 
@@ -108,6 +111,9 @@ describe('secondnature-core integration & behavioral verification', () => {
         'sn_update_brief',
         'sn_verify_delivery'
       ]);
+      const transitionTool = listed.tools.find((t) => t.name === 'sn_ticket_transition');
+      const transitionProps = (transitionTool?.inputSchema as { properties?: Record<string, unknown> })?.properties;
+      assert.ok(transitionProps && 'issueId' in transitionProps);
 
       const call = async (name: string, args: Record<string, unknown>) =>
         parseToolResponse(await client.callTool({ name, arguments: args }));
@@ -121,6 +127,13 @@ describe('secondnature-core integration & behavioral verification', () => {
       });
       assert.equal(initRes.isError, false);
       assert.equal(initRes.data.existing, false);
+      const initStatus = initRes.data.status as {
+        config: { structuralLimits: { maxProjectReopens: number } };
+        tickets: { totalProjectReopens: number; maxProjectReopens: number };
+      };
+      assert.equal(initStatus.config.structuralLimits.maxProjectReopens, 6);
+      assert.equal(initStatus.tickets.totalProjectReopens, 0);
+      assert.equal(initStatus.tickets.maxProjectReopens, 6);
 
       const resFinding = await call('sn_record_research', {
         workspacePath: workspace,
@@ -775,14 +788,37 @@ describe('secondnature-core integration & behavioral verification', () => {
     }
   });
 
-  it('stops repeated identical QA failures early and enforces max correction attempts across worker changes', () => {
-    const { workspace, dataRoot, cleanup } = makeTempDirs();
-    try {
+  it('enforces per-issue retry accounting, identical-failure stops, and project-wide reopen safety caps', () => {
+    const parsedDefault = parseSecondnatureMarkdown(
+      ['# SECONDNATURE.md', '## Structural Limits', '- Max project reopens: 8'].join('\n')
+    );
+    assert.equal(parsedDefault.structuralLimits.maxProjectReopens, 8);
+    const parsedAlias = parseSecondnatureMarkdown(
+      ['# SECONDNATURE.md', '- Project reopen cap: 99'].join('\n')
+    );
+    assert.equal(parsedAlias.structuralLimits.maxProjectReopens, 15);
+    const mergedLimits = mergeStructuralLimits(parsedDefault.structuralLimits, {
+      maxProjectReopens: 20
+    });
+    assert.equal(mergedLimits.maxProjectReopens, 15);
+
+    const bootstrapProject = (
+      workspace: string,
+      dataRoot: string,
+      tickets: Array<{
+        id: string;
+        title: string;
+        description: string;
+        discipline: string;
+        ownedPaths: string[];
+        acceptanceCriteria: string[];
+      }>
+    ): void => {
       projectInit({
         workspacePath: workspace,
-        originalRequest: 'Build parser',
+        originalRequest: 'Build parser and interactive view',
         hasUi: false,
-        initialRequirements: [{ id: 'REQ-01', text: 'Parse CSV safely' }],
+        initialRequirements: [{ id: 'REQ-01', text: 'Deliver reliable behavior' }],
         dataRoot
       });
       planSubmit({
@@ -822,47 +858,22 @@ describe('secondnature-core integration & behavioral verification', () => {
       });
       ticketUpsert({
         workspacePath: workspace,
-        tickets: [
-          {
-            id: 'T-1',
-            title: 'Parser',
-            description: 'CSV parser',
-            discipline: 'backend',
-            requirementIds: ['REQ-01'],
-            ownedPaths: ['src/parser.ts'],
-            acceptanceCriteria: ['Handles quoted commas']
-          },
-          {
-            id: 'T-2',
-            title: 'Serializer',
-            description: 'CSV serializer',
-            discipline: 'backend',
-            requirementIds: ['REQ-01'],
-            ownedPaths: ['src/serializer.ts'],
-            acceptanceCriteria: ['Escapes embedded quotes']
-          },
-          {
-            id: 'T-3',
-            title: 'Formatter',
-            description: 'CSV formatter',
-            discipline: 'backend',
-            requirementIds: ['REQ-01'],
-            ownedPaths: ['src/formatter.ts'],
-            acceptanceCriteria: ['Normalizes line endings']
-          }
-        ],
+        tickets: tickets.map((t) => ({
+          ...t,
+          requirementIds: ['REQ-01']
+        })),
         dataRoot
       });
       const prop = proposalCreate({
         workspacePath: workspace,
-        scopeSummary: 'Parser',
+        scopeSummary: 'Build',
         exclusions: [],
         risks: [],
         preview: {
           kind: 'nonvisual_demo',
           location: 'inline',
           summary: 'Demo',
-          journeys: ['parse'],
+          journeys: ['run'],
           simulationsLabeled: true,
           isolatedFromProduction: true
         },
@@ -874,32 +885,54 @@ describe('secondnature-core integration & behavioral verification', () => {
         approved: true,
         dataRoot
       });
+    };
+
+    const projectA = makeTempDirs();
+    try {
+      bootstrapProject(projectA.workspace, projectA.dataRoot, [
+        {
+          id: 'T-1',
+          title: 'Parser',
+          description: 'CSV parser',
+          discipline: 'backend',
+          ownedPaths: ['src/parser.ts'],
+          acceptanceCriteria: ['Handles quoted commas']
+        },
+        {
+          id: 'T-2',
+          title: 'Serializer',
+          description: 'CSV serializer',
+          discipline: 'backend',
+          ownedPaths: ['src/serializer.ts'],
+          acceptanceCriteria: ['Escapes embedded quotes']
+        }
+      ]);
 
       const attempt1 = ticketClaim({
-        workspacePath: workspace,
+        workspacePath: projectA.workspace,
         ticketId: 'T-1',
         workerId: 'dev_1',
         role: 'specialist',
-        dataRoot
+        dataRoot: projectA.dataRoot
       });
       ticketTransition({
-        workspacePath: workspace,
+        workspacePath: projectA.workspace,
         ticketId: 'T-1',
         leaseId: (attempt1.lease as { leaseId: string }).leaseId,
         workerId: 'dev_1',
         targetStatus: 'IN_QA',
-        dataRoot
+        dataRoot: projectA.dataRoot
       });
 
       const qa1 = ticketClaim({
-        workspacePath: workspace,
+        workspacePath: projectA.workspace,
         ticketId: 'T-1',
         workerId: 'qa_1',
         role: 'qa',
-        dataRoot
+        dataRoot: projectA.dataRoot
       });
       const rej1 = ticketTransition({
-        workspacePath: workspace,
+        workspacePath: projectA.workspace,
         ticketId: 'T-1',
         leaseId: (qa1.lease as { leaseId: string }).leaseId,
         workerId: 'qa_1',
@@ -907,36 +940,42 @@ describe('secondnature-core integration & behavioral verification', () => {
         summary: 'Quoted comma breaks row split',
         evidence: 'Input "a,b",c returned 3 fields',
         failureSignature: 'quoted_comma_split',
-        dataRoot
+        dataRoot: projectA.dataRoot
       });
       assert.equal(rej1.status, 'REJECTED');
+      assert.equal(rej1.issueKey, 'quoted_comma_split');
+      assert.equal(rej1.perIssueAttempts, 1);
       assert.equal(rej1.attemptCount, 1);
+      assert.equal(rej1.totalProjectReopens, 1);
+      assert.equal(rej1.maxProjectReopens, 6);
+      assert.equal(rej1.escalated, false);
+      assert.equal(rej1.stopReason, null);
 
       const attempt2 = ticketClaim({
-        workspacePath: workspace,
+        workspacePath: projectA.workspace,
         ticketId: 'T-1',
         workerId: 'dev_2',
         role: 'specialist',
-        dataRoot
+        dataRoot: projectA.dataRoot
       });
       ticketTransition({
-        workspacePath: workspace,
+        workspacePath: projectA.workspace,
         ticketId: 'T-1',
         leaseId: (attempt2.lease as { leaseId: string }).leaseId,
         workerId: 'dev_2',
         targetStatus: 'IN_QA',
-        dataRoot
+        dataRoot: projectA.dataRoot
       });
 
       const qa2 = ticketClaim({
-        workspacePath: workspace,
+        workspacePath: projectA.workspace,
         ticketId: 'T-1',
         workerId: 'qa_2',
         role: 'qa',
-        dataRoot
+        dataRoot: projectA.dataRoot
       });
       const rej2 = ticketTransition({
-        workspacePath: workspace,
+        workspacePath: projectA.workspace,
         ticketId: 'T-1',
         leaseId: (qa2.lease as { leaseId: string }).leaseId,
         workerId: 'qa_2',
@@ -944,253 +983,464 @@ describe('secondnature-core integration & behavioral verification', () => {
         summary: 'Quoted comma still breaks row split',
         evidence: 'Same input still returns 3 fields',
         failureSignature: 'quoted_comma_split',
-        dataRoot
+        dataRoot: projectA.dataRoot
       });
       assert.equal(rej2.status, 'ESCALATED');
+      assert.equal(rej2.perIssueAttempts, 2);
+      assert.equal(rej2.totalProjectReopens, 2);
       assert.equal(rej2.escalated, true);
       assert.equal(rej2.stopReason, 'repeated_identical_failure');
+      assert.equal(rej2.reason, 'repeated_identical_failure');
 
       assertErrorCode(
         () =>
           ticketClaim({
-            workspacePath: workspace,
+            workspacePath: projectA.workspace,
             ticketId: 'T-1',
             workerId: 'dev_3',
             role: 'specialist',
-            dataRoot
+            dataRoot: projectA.dataRoot
           }),
         'TICKET_ESCALATED'
       );
 
       const t2Init = ticketClaim({
-        workspacePath: workspace,
+        workspacePath: projectA.workspace,
         ticketId: 'T-2',
         workerId: 'dev_t2_0',
         role: 'specialist',
-        dataRoot
+        dataRoot: projectA.dataRoot
       });
       ticketTransition({
-        workspacePath: workspace,
+        workspacePath: projectA.workspace,
         ticketId: 'T-2',
         leaseId: (t2Init.lease as { leaseId: string }).leaseId,
         workerId: 'dev_t2_0',
         targetStatus: 'IN_QA',
-        dataRoot
+        dataRoot: projectA.dataRoot
       });
       const t2Qa1 = ticketClaim({
-        workspacePath: workspace,
+        workspacePath: projectA.workspace,
         ticketId: 'T-2',
         workerId: 'qa_t2_1',
         role: 'qa',
-        dataRoot
+        dataRoot: projectA.dataRoot
       });
       const t2Rej1 = ticketTransition({
-        workspacePath: workspace,
+        workspacePath: projectA.workspace,
         ticketId: 'T-2',
         leaseId: (t2Qa1.lease as { leaseId: string }).leaseId,
         workerId: 'qa_t2_1',
         targetStatus: 'REJECTED',
         summary: 'Missing quote escaping',
         evidence: 'Double quotes unescaped in column 2',
+        issueId: 'Issue-CSV-Serializer',
         failureSignature: 'missing_quote_escape',
-        dataRoot
+        dataRoot: projectA.dataRoot
       });
       assert.equal(t2Rej1.status, 'REJECTED');
+      assert.equal(t2Rej1.issueKey, 'issue-csv-serializer');
+      assert.equal(t2Rej1.perIssueAttempts, 1);
       assert.equal(t2Rej1.attemptCount, 1);
+      assert.equal(t2Rej1.totalProjectReopens, 3);
       assert.equal(t2Rej1.escalated, false);
 
       const t2Fix1 = ticketClaim({
-        workspacePath: workspace,
+        workspacePath: projectA.workspace,
         ticketId: 'T-2',
         workerId: 'dev_t2_1',
         role: 'specialist',
-        dataRoot
+        dataRoot: projectA.dataRoot
       });
       ticketTransition({
-        workspacePath: workspace,
+        workspacePath: projectA.workspace,
         ticketId: 'T-2',
         leaseId: (t2Fix1.lease as { leaseId: string }).leaseId,
         workerId: 'dev_t2_1',
         targetStatus: 'IN_QA',
-        dataRoot
+        dataRoot: projectA.dataRoot
       });
       const t2Qa2 = ticketClaim({
-        workspacePath: workspace,
+        workspacePath: projectA.workspace,
         ticketId: 'T-2',
         workerId: 'qa_t2_2',
         role: 'qa',
-        dataRoot
+        dataRoot: projectA.dataRoot
       });
       const t2Rej2 = ticketTransition({
-        workspacePath: workspace,
+        workspacePath: projectA.workspace,
         ticketId: 'T-2',
         leaseId: (t2Qa2.lease as { leaseId: string }).leaseId,
         workerId: 'qa_t2_2',
         targetStatus: 'REJECTED',
         summary: 'Trailing CRLF stripped',
         evidence: 'CRLF row endings collapsed to LF',
+        issueId: 'issue-csv-serializer',
         failureSignature: 'crlf_stripped',
-        dataRoot
+        dataRoot: projectA.dataRoot
       });
       assert.equal(t2Rej2.status, 'REJECTED');
+      assert.equal(t2Rej2.issueKey, 'issue-csv-serializer');
+      assert.equal(t2Rej2.perIssueAttempts, 2);
       assert.equal(t2Rej2.attemptCount, 2);
+      assert.equal(t2Rej2.totalProjectReopens, 4);
       assert.equal(t2Rej2.escalated, false);
 
       const t2Fix2 = ticketClaim({
-        workspacePath: workspace,
+        workspacePath: projectA.workspace,
         ticketId: 'T-2',
         workerId: 'dev_t2_2',
         role: 'specialist',
-        dataRoot
+        dataRoot: projectA.dataRoot
       });
       ticketTransition({
-        workspacePath: workspace,
+        workspacePath: projectA.workspace,
         ticketId: 'T-2',
         leaseId: (t2Fix2.lease as { leaseId: string }).leaseId,
         workerId: 'dev_t2_2',
         targetStatus: 'IN_QA',
-        dataRoot
+        dataRoot: projectA.dataRoot
       });
       const t2Qa3 = ticketClaim({
-        workspacePath: workspace,
+        workspacePath: projectA.workspace,
         ticketId: 'T-2',
         workerId: 'qa_t2_3',
         role: 'qa',
-        dataRoot
+        dataRoot: projectA.dataRoot
       });
       const t2Rej3 = ticketTransition({
-        workspacePath: workspace,
+        workspacePath: projectA.workspace,
         ticketId: 'T-2',
         leaseId: (t2Qa3.lease as { leaseId: string }).leaseId,
         workerId: 'qa_t2_3',
         targetStatus: 'REJECTED',
         summary: 'Empty trailing field dropped',
         evidence: 'Row "a," serialized as "a"',
+        issueId: 'issue-csv-serializer',
         failureSignature: 'empty_trailing_field',
-        dataRoot
+        dataRoot: projectA.dataRoot
       });
       assert.equal(t2Rej3.status, 'ESCALATED');
+      assert.equal(t2Rej3.issueKey, 'issue-csv-serializer');
+      assert.equal(t2Rej3.perIssueAttempts, 3);
       assert.equal(t2Rej3.attemptCount, 3);
+      assert.equal(t2Rej3.totalProjectReopens, 5);
       assert.equal(t2Rej3.escalated, true);
       assert.equal(t2Rej3.stopReason, 'max_correction_attempts_reached');
+      assert.equal(t2Rej3.reason, 'max_correction_attempts_reached');
       assertErrorCode(
         () =>
           ticketClaim({
-            workspacePath: workspace,
+            workspacePath: projectA.workspace,
             ticketId: 'T-2',
             workerId: 'dev_t2_3',
             role: 'specialist',
-            dataRoot
-          }),
-        'TICKET_ESCALATED'
-      );
-
-      const runT3Pass = (devId: string, qaId: string, intId: string): void => {
-        const claim = ticketClaim({
-          workspacePath: workspace,
-          ticketId: 'T-3',
-          workerId: devId,
-          role: 'specialist',
-          dataRoot
-        });
-        ticketTransition({
-          workspacePath: workspace,
-          ticketId: 'T-3',
-          leaseId: (claim.lease as { leaseId: string }).leaseId,
-          workerId: devId,
-          targetStatus: 'IN_QA',
-          dataRoot
-        });
-        const qa = ticketClaim({
-          workspacePath: workspace,
-          ticketId: 'T-3',
-          workerId: qaId,
-          role: 'qa',
-          dataRoot
-        });
-        ticketTransition({
-          workspacePath: workspace,
-          ticketId: 'T-3',
-          leaseId: (qa.lease as { leaseId: string }).leaseId,
-          workerId: qaId,
-          targetStatus: 'ACCEPTED',
-          dataRoot
-        });
-        const integ = ticketClaim({
-          workspacePath: workspace,
-          ticketId: 'T-3',
-          workerId: intId,
-          role: 'integrator',
-          dataRoot
-        });
-        ticketTransition({
-          workspacePath: workspace,
-          ticketId: 'T-3',
-          leaseId: (integ.lease as { leaseId: string }).leaseId,
-          workerId: intId,
-          targetStatus: 'INTEGRATED',
-          dataRoot
-        });
-      };
-
-      runT3Pass('dev_t3_0', 'qa_t3_0', 'int_t3_0');
-      const reopen1 = ticketTransition({
-        workspacePath: workspace,
-        ticketId: 'T-3',
-        workerId: 'e2e_1',
-        targetStatus: 'REOPENED',
-        summary: 'Live E2E crash on malformed URL',
-        evidence: 'TypeError in row render',
-        failureSignature: 'e2e_url_crash',
-        dataRoot
-      });
-      assert.equal(reopen1.status, 'REOPENED');
-      assert.equal(reopen1.attemptCount, 1);
-      assert.equal(reopen1.escalated, false);
-
-      runT3Pass('dev_t3_1', 'qa_t3_1', 'int_t3_1');
-      const reopen2 = ticketTransition({
-        workspacePath: workspace,
-        ticketId: 'T-3',
-        workerId: 'visual_1',
-        targetStatus: 'REOPENED',
-        summary: 'Search input border contrast below 3:1',
-        evidence: 'Measured 2.1:1 on light surface',
-        failureSignature: 'visual_contrast_polish',
-        dataRoot
-      });
-      assert.equal(reopen2.status, 'REOPENED');
-      assert.equal(reopen2.attemptCount, 2);
-      assert.equal(reopen2.escalated, false);
-
-      runT3Pass('dev_t3_2', 'qa_t3_2', 'int_t3_2');
-      const reopen3 = ticketTransition({
-        workspacePath: workspace,
-        ticketId: 'T-3',
-        workerId: 'review_1',
-        targetStatus: 'REOPENED',
-        summary: 'Third distinct defect after two correction attempts',
-        evidence: 'Comma-separated tag split regression on edit',
-        failureSignature: 'tag_split_edit',
-        dataRoot
-      });
-      assert.equal(reopen3.status, 'ESCALATED');
-      assert.equal(reopen3.attemptCount, 3);
-      assert.equal(reopen3.escalated, true);
-      assert.equal(reopen3.reason, 'max_correction_attempts_reached');
-      assertErrorCode(
-        () =>
-          ticketClaim({
-            workspacePath: workspace,
-            ticketId: 'T-3',
-            workerId: 'dev_t3_3',
-            role: 'specialist',
-            dataRoot
+            dataRoot: projectA.dataRoot
           }),
         'TICKET_ESCALATED'
       );
     } finally {
-      cleanup();
+      projectA.cleanup();
+    }
+
+    const projectB = makeTempDirs();
+    try {
+      bootstrapProject(projectB.workspace, projectB.dataRoot, [
+        {
+          id: 'T-UI',
+          title: 'Bookmark UI',
+          description: 'Interactive bookmark interface',
+          discipline: 'ui',
+          ownedPaths: ['src/ui.ts'],
+          acceptanceCriteria: ['Renders cleanly without crashes and meets WCAG AA']
+        }
+      ]);
+
+      const runUiPass = (devId: string, qaId: string, intId: string): void => {
+        const claim = ticketClaim({
+          workspacePath: projectB.workspace,
+          ticketId: 'T-UI',
+          workerId: devId,
+          role: 'specialist',
+          dataRoot: projectB.dataRoot
+        });
+        ticketTransition({
+          workspacePath: projectB.workspace,
+          ticketId: 'T-UI',
+          leaseId: (claim.lease as { leaseId: string }).leaseId,
+          workerId: devId,
+          targetStatus: 'IN_QA',
+          dataRoot: projectB.dataRoot
+        });
+        const qa = ticketClaim({
+          workspacePath: projectB.workspace,
+          ticketId: 'T-UI',
+          workerId: qaId,
+          role: 'qa',
+          dataRoot: projectB.dataRoot
+        });
+        ticketTransition({
+          workspacePath: projectB.workspace,
+          ticketId: 'T-UI',
+          leaseId: (qa.lease as { leaseId: string }).leaseId,
+          workerId: qaId,
+          targetStatus: 'ACCEPTED',
+          dataRoot: projectB.dataRoot
+        });
+        const integ = ticketClaim({
+          workspacePath: projectB.workspace,
+          ticketId: 'T-UI',
+          workerId: intId,
+          role: 'integrator',
+          dataRoot: projectB.dataRoot
+        });
+        ticketTransition({
+          workspacePath: projectB.workspace,
+          ticketId: 'T-UI',
+          leaseId: (integ.lease as { leaseId: string }).leaseId,
+          workerId: intId,
+          targetStatus: 'INTEGRATED',
+          dataRoot: projectB.dataRoot
+        });
+      };
+
+      runUiPass('dev_ui_0', 'qa_ui_0', 'int_ui_0');
+      const reopenCrash = ticketTransition({
+        workspacePath: projectB.workspace,
+        ticketId: 'T-UI',
+        workerId: 'e2e_1',
+        targetStatus: 'REOPENED',
+        summary: 'Live E2E crash on malformed URL',
+        evidence: 'TypeError in row render',
+        issueId: 'issue-crash',
+        failureSignature: 'e2e_url_crash',
+        dataRoot: projectB.dataRoot
+      });
+      assert.equal(reopenCrash.status, 'REOPENED');
+      assert.equal(reopenCrash.issueKey, 'issue-crash');
+      assert.equal(reopenCrash.perIssueAttempts, 1);
+      assert.equal(reopenCrash.attemptCount, 1);
+      assert.equal(reopenCrash.totalProjectReopens, 1);
+      assert.equal(reopenCrash.maxProjectReopens, 6);
+      assert.equal(reopenCrash.escalated, false);
+
+      runUiPass('dev_ui_1', 'qa_ui_1', 'int_ui_1');
+      const reopenContrast = ticketTransition({
+        workspacePath: projectB.workspace,
+        ticketId: 'T-UI',
+        workerId: 'visual_1',
+        targetStatus: 'REOPENED',
+        summary: 'Search input border contrast below 3:1',
+        evidence: 'Measured 2.1:1 on light surface',
+        issueId: 'issue-contrast',
+        failureSignature: 'visual_contrast_polish',
+        dataRoot: projectB.dataRoot
+      });
+      assert.equal(reopenContrast.status, 'REOPENED');
+      assert.equal(reopenContrast.issueKey, 'issue-contrast');
+      assert.equal(reopenContrast.perIssueAttempts, 1);
+      assert.equal(reopenContrast.attemptCount, 2);
+      assert.equal(reopenContrast.totalProjectReopens, 2);
+      assert.equal(reopenContrast.escalated, false);
+
+      runUiPass('dev_ui_2', 'qa_ui_2', 'int_ui_2');
+      const reopenNewline = ticketTransition({
+        workspacePath: projectB.workspace,
+        ticketId: 'T-UI',
+        workerId: 'review_1',
+        targetStatus: 'REOPENED',
+        summary: 'Embedded newline in title breaks card layout',
+        evidence: 'Imported title with LF pushed action row off card',
+        issueId: 'issue-newline',
+        failureSignature: 'title_newline_layout',
+        dataRoot: projectB.dataRoot
+      });
+      assert.equal(reopenNewline.status, 'REOPENED');
+      assert.equal(reopenNewline.issueKey, 'issue-newline');
+      assert.equal(reopenNewline.perIssueAttempts, 1);
+      assert.equal(reopenNewline.attemptCount, 3);
+      assert.equal(reopenNewline.totalProjectReopens, 3);
+      assert.equal(reopenNewline.escalated, false);
+
+      runUiPass('dev_ui_3', 'qa_ui_3', 'int_ui_3');
+      const reopenContrastSecond = ticketTransition({
+        workspacePath: projectB.workspace,
+        ticketId: 'T-UI',
+        workerId: 'visual_2',
+        targetStatus: 'REOPENED',
+        summary: 'Secondary tag pill contrast below 4.5:1 on hover',
+        evidence: 'Measured 3.8:1 on hover pill',
+        issueId: 'issue-contrast',
+        failureSignature: 'visual_contrast_hover_pill',
+        dataRoot: projectB.dataRoot
+      });
+      assert.equal(reopenContrastSecond.status, 'REOPENED');
+      assert.equal(reopenContrastSecond.issueKey, 'issue-contrast');
+      assert.equal(reopenContrastSecond.perIssueAttempts, 2);
+      assert.equal(reopenContrastSecond.attemptCount, 4);
+      assert.equal(reopenContrastSecond.totalProjectReopens, 4);
+      assert.equal(reopenContrastSecond.escalated, false);
+
+      const midStatus = projectStatus({
+        workspacePath: projectB.workspace,
+        dataRoot: projectB.dataRoot
+      }).status as {
+        config: { structuralLimits: { maxProjectReopens: number } };
+        tickets: { totalProjectReopens: number; maxProjectReopens: number };
+      };
+      assert.equal(midStatus.config.structuralLimits.maxProjectReopens, 6);
+      assert.equal(midStatus.tickets.totalProjectReopens, 4);
+      assert.equal(midStatus.tickets.maxProjectReopens, 6);
+
+      runUiPass('dev_ui_4', 'qa_ui_4', 'int_ui_4');
+      const reopen5 = ticketTransition({
+        workspacePath: projectB.workspace,
+        ticketId: 'T-UI',
+        workerId: 'review_2',
+        targetStatus: 'REOPENED',
+        summary: 'Modal focus ring not restored on close',
+        evidence: 'Closing dialog dropped focus to body',
+        issueId: 'issue-focus',
+        failureSignature: 'dialog_focus_restore',
+        dataRoot: projectB.dataRoot
+      });
+      assert.equal(reopen5.status, 'REOPENED');
+      assert.equal(reopen5.perIssueAttempts, 1);
+      assert.equal(reopen5.totalProjectReopens, 5);
+      assert.equal(reopen5.escalated, false);
+
+      runUiPass('dev_ui_5', 'qa_ui_5', 'int_ui_5');
+      const reopen6 = ticketTransition({
+        workspacePath: projectB.workspace,
+        ticketId: 'T-UI',
+        workerId: 'review_3',
+        targetStatus: 'REOPENED',
+        summary: 'Mobile toolbar overflows at 375px',
+        evidence: 'Horizontal scrollbar appeared at 375px viewport',
+        issueId: 'issue-overflow',
+        failureSignature: 'mobile_toolbar_overflow',
+        dataRoot: projectB.dataRoot
+      });
+      assert.equal(reopen6.status, 'REOPENED');
+      assert.equal(reopen6.perIssueAttempts, 1);
+      assert.equal(reopen6.totalProjectReopens, 6);
+      assert.equal(reopen6.escalated, false);
+
+      runUiPass('dev_ui_6', 'qa_ui_6', 'int_ui_6');
+      const reopen7 = ticketTransition({
+        workspacePath: projectB.workspace,
+        ticketId: 'T-UI',
+        workerId: 'review_4',
+        targetStatus: 'REOPENED',
+        summary: 'Empty filter banner overlaps sticky header',
+        evidence: 'Sticky header overlapped empty filter state by 8px',
+        issueId: 'issue-sticky-overlap',
+        failureSignature: 'empty_banner_sticky_overlap',
+        dataRoot: projectB.dataRoot
+      });
+      assert.equal(reopen7.status, 'ESCALATED');
+      assert.equal(reopen7.issueKey, 'issue-sticky-overlap');
+      assert.equal(reopen7.perIssueAttempts, 1);
+      assert.equal(reopen7.attemptCount, 7);
+      assert.equal(reopen7.totalProjectReopens, 7);
+      assert.equal(reopen7.maxProjectReopens, 6);
+      assert.equal(reopen7.escalated, true);
+      assert.equal(reopen7.stopReason, 'max_project_reopens_reached');
+      assert.equal(reopen7.reason, 'max_project_reopens_reached');
+
+      assertErrorCode(
+        () =>
+          ticketClaim({
+            workspacePath: projectB.workspace,
+            ticketId: 'T-UI',
+            workerId: 'dev_ui_7',
+            role: 'specialist',
+            dataRoot: projectB.dataRoot
+          }),
+        'TICKET_ESCALATED'
+      );
+    } finally {
+      projectB.cleanup();
+    }
+
+    const legacyProject = makeTempDirs();
+    try {
+      bootstrapProject(legacyProject.workspace, legacyProject.dataRoot, [
+        {
+          id: 'T-LEGACY',
+          title: 'Legacy ticket',
+          description: 'Simulate pre-upgrade tasks.json',
+          discipline: 'backend',
+          ownedPaths: ['src/legacy.ts'],
+          acceptanceCriteria: ['Works']
+        }
+      ]);
+      const c = ticketClaim({
+        workspacePath: legacyProject.workspace,
+        ticketId: 'T-LEGACY',
+        workerId: 'dev_l1',
+        role: 'specialist',
+        dataRoot: legacyProject.dataRoot
+      });
+      ticketTransition({
+        workspacePath: legacyProject.workspace,
+        ticketId: 'T-LEGACY',
+        leaseId: (c.lease as { leaseId: string }).leaseId,
+        workerId: 'dev_l1',
+        targetStatus: 'IN_QA',
+        dataRoot: legacyProject.dataRoot
+      });
+      const q = ticketClaim({
+        workspacePath: legacyProject.workspace,
+        ticketId: 'T-LEGACY',
+        workerId: 'qa_l1',
+        role: 'qa',
+        dataRoot: legacyProject.dataRoot
+      });
+      ticketTransition({
+        workspacePath: legacyProject.workspace,
+        ticketId: 'T-LEGACY',
+        leaseId: (q.lease as { leaseId: string }).leaseId,
+        workerId: 'qa_l1',
+        targetStatus: 'ACCEPTED',
+        dataRoot: legacyProject.dataRoot
+      });
+
+      const paths = getProjectPaths(legacyProject.workspace, legacyProject.dataRoot);
+      const rawJson = JSON.parse(fs.readFileSync(paths.tasksPath, 'utf8')) as Record<string, unknown>;
+      delete rawJson.totalProjectReopens;
+      const rawConfig = rawJson.config as { structuralLimits: Record<string, unknown> };
+      delete rawConfig.structuralLimits.maxProjectReopens;
+      const rawTickets = rawJson.tickets as Array<Record<string, unknown>>;
+      delete rawTickets[0]?.issueAttempts;
+      fs.writeFileSync(paths.tasksPath, JSON.stringify(rawJson, null, 2));
+
+      const legacyStatus = projectStatus({
+        workspacePath: legacyProject.workspace,
+        dataRoot: legacyProject.dataRoot
+      }).status as {
+        tickets: { totalProjectReopens: number; maxProjectReopens: number };
+      };
+      assert.equal(legacyStatus.tickets.totalProjectReopens, 0);
+      assert.equal(legacyStatus.tickets.maxProjectReopens, 6);
+
+      const legacyReopen = ticketTransition({
+        workspacePath: legacyProject.workspace,
+        ticketId: 'T-LEGACY',
+        workerId: 'reviewer_l1',
+        targetStatus: 'REOPENED',
+        summary: 'Legacy reopen check',
+        evidence: 'Verified defaults on upgraded state',
+        issueId: 'issue-legacy',
+        failureSignature: 'legacy_sig_1',
+        dataRoot: legacyProject.dataRoot
+      });
+      assert.equal(legacyReopen.status, 'REOPENED');
+      assert.equal(legacyReopen.perIssueAttempts, 1);
+      assert.equal(legacyReopen.totalProjectReopens, 1);
+      assert.equal(legacyReopen.maxProjectReopens, 6);
+    } finally {
+      legacyProject.cleanup();
     }
   });
 

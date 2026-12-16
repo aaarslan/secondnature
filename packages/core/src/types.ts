@@ -47,6 +47,7 @@ export interface StructuralLimits {
   maxConcurrentWorkers: number;
   maxDelegationDepth: number;
   maxCorrectionAttempts: number;
+  maxProjectReopens: number;
   maxDiskGrowthMb: number;
   maxPreviewMb: number;
   leaseTtlSeconds: number;
@@ -202,6 +203,7 @@ export interface TicketRecord {
   authorWorkerIds: string[];
   lastQaWorkerId?: string;
   attemptCount: number;
+  issueAttempts: Record<string, number>;
   failureFingerprints: string[];
   findings: TicketFinding[];
   revisionInvalidated: boolean;
@@ -334,6 +336,7 @@ export interface ProjectState {
   visualQa?: VisualQaEvidence;
   lastHygieneReport?: HygieneReport;
   totalWorkersClaimed: number;
+  totalProjectReopens: number;
 }
 
 export class SecondnatureError extends Error {
@@ -352,6 +355,7 @@ export const DEFAULT_STRUCTURAL_LIMITS: StructuralLimits = {
   maxConcurrentWorkers: 3,
   maxDelegationDepth: 2,
   maxCorrectionAttempts: 2,
+  maxProjectReopens: 6,
   maxDiskGrowthMb: 512,
   maxPreviewMb: 25,
   leaseTtlSeconds: 1800
@@ -361,6 +365,7 @@ export const HARD_SAFETY_CEILINGS: StructuralLimits = {
   maxConcurrentWorkers: 10,
   maxDelegationDepth: 4,
   maxCorrectionAttempts: 5,
+  maxProjectReopens: 15,
   maxDiskGrowthMb: 2048,
   maxPreviewMb: 100,
   leaseTtlSeconds: 7200

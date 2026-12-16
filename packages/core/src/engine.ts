@@ -21,6 +21,7 @@ import {
 import {
   AssignmentType,
   DecisionRecord,
+  DEFAULT_STRUCTURAL_LIMITS,
   DeliveryManifest,
   EndOfPhaseTestEvidence,
   FinalReviewEvidence,
@@ -190,6 +191,7 @@ export interface TicketTransitionInput {
   targetStatus: 'IN_QA' | 'ACCEPTED' | 'REJECTED' | 'INTEGRATED' | 'REOPENED';
   summary?: string;
   evidence?: string;
+  issueId?: string;
   failureSignature?: string;
   dataRoot?: string;
 }
@@ -512,7 +514,10 @@ function buildCompactStatus(state: ProjectState, paths: ProjectPaths): Record<st
       total: state.tickets.length,
       byStatus: counts,
       escalatedIds: state.tickets.filter((t) => t.status === 'ESCALATED').map((t) => t.id),
-      readyIds: state.tickets.filter((t) => t.status === 'READY').map((t) => t.id)
+      readyIds: state.tickets.filter((t) => t.status === 'READY').map((t) => t.id),
+      totalProjectReopens: state.totalProjectReopens ?? 0,
+      maxProjectReopens:
+        state.config.structuralLimits.maxProjectReopens ?? DEFAULT_STRUCTURAL_LIMITS.maxProjectReopens
     },
     leases: {
       activeCount: leases.length,
@@ -552,6 +557,7 @@ export function projectInit(input: ProjectInitInput): Record<string, unknown> {
   return withProjectLock(paths, () => {
     const existing = loadProjectState(paths);
     if (existing) {
+      existing.totalProjectReopens = existing.totalProjectReopens ?? 0;
       existing.config = loadProjectConfig(workspacePath);
       if (input.limitOverrides) {
         existing.config.structuralLimits = mergeStructuralLimits(
@@ -615,7 +621,8 @@ export function projectInit(input: ProjectInitInput): Record<string, unknown> {
       proposals: [],
       tickets: [],
       finalReviews: {},
-      totalWorkersClaimed: 0
+      totalWorkersClaimed: 0,
+      totalProjectReopens: 0
     };
 
     saveProjectState(paths, state);
@@ -1022,7 +1029,10 @@ export function ticketUpsert(input: TicketUpsertInput): Record<string, unknown> 
       state.requirements.filter((r) => r.status === 'active').map((r) => r.id)
     );
 
-    const nextTickets = state.tickets.map((t) => ({ ...t }));
+    const nextTickets = state.tickets.map((t) => ({
+      ...t,
+      issueAttempts: { ...(t.issueAttempts ?? {}) }
+    }));
     const byId = new Map<string, TicketRecord>();
     for (const t of nextTickets) {
       byId.set(t.id, t);
@@ -1104,6 +1114,7 @@ export function ticketUpsert(input: TicketUpsertInput): Record<string, unknown> 
           status: 'PENDING',
           authorWorkerIds: [],
           attemptCount: 0,
+          issueAttempts: {},
           failureFingerprints: [],
           findings: [],
           revisionInvalidated: false,
@@ -1425,7 +1436,13 @@ export function ticketClaim(input: TicketClaimInput): Record<string, unknown> {
         throw new SecondnatureError(
           'TICKET_ESCALATED',
           'Ticket hit its bounded correction limit and is escalated for human/lead intervention.',
-          { attemptCount: ticket.attemptCount }
+          {
+            attemptCount: ticket.attemptCount,
+            issueAttempts: ticket.issueAttempts ?? {},
+            totalProjectReopens: state.totalProjectReopens ?? 0,
+            maxProjectReopens:
+              state.config.structuralLimits.maxProjectReopens ?? DEFAULT_STRUCTURAL_LIMITS.maxProjectReopens
+          }
         );
       }
       if (ticket.status !== 'READY' && ticket.status !== 'REJECTED' && ticket.status !== 'REOPENED') {
@@ -1516,6 +1533,7 @@ export function ticketClaim(input: TicketClaimInput): Record<string, unknown> {
         interfaces: ticket.interfaces,
         acceptanceCriteria: ticket.acceptanceCriteria,
         attemptCount: ticket.attemptCount,
+        issueAttempts: ticket.issueAttempts ?? {},
         maxCorrectionAttempts: state.config.structuralLimits.maxCorrectionAttempts
       },
       craftPolicy: {
@@ -1524,6 +1542,78 @@ export function ticketClaim(input: TicketClaimInput): Record<string, unknown> {
       }
     };
   });
+}
+
+type EscalationReason =
+  | 'repeated_identical_failure'
+  | 'max_correction_attempts_reached'
+  | 'max_project_reopens_reached';
+
+function recordTicketFailure(
+  state: ProjectState,
+  ticket: TicketRecord,
+  workerId: string,
+  summary: string,
+  evidence: string,
+  now: string,
+  nonEscalatedStatus: 'REOPENED' | 'REJECTED',
+  issueId?: string,
+  failureSignature?: string
+): {
+  status: TicketStatus;
+  escalated: boolean;
+  issueKey: string;
+  perIssueAttempts: number;
+  maxProjectReopens: number;
+  escalationReason: EscalationReason | null;
+} {
+  const issueKey = (issueId?.trim() || failureSignature?.trim() || summary.trim()).toLowerCase();
+  const fingerprint = sha256Hex((failureSignature?.trim() || summary.trim()).toLowerCase());
+  ticket.issueAttempts = ticket.issueAttempts ?? {};
+  state.totalProjectReopens = state.totalProjectReopens ?? 0;
+
+  const repeated = ticket.failureFingerprints.includes(fingerprint);
+  ticket.failureFingerprints.push(fingerprint);
+
+  const perIssueAttempts = (ticket.issueAttempts[issueKey] ?? 0) + 1;
+  ticket.issueAttempts[issueKey] = perIssueAttempts;
+  ticket.attemptCount += 1;
+  state.totalProjectReopens += 1;
+
+  ticket.findings.push({
+    id: `FND-${String(ticket.findings.length + 1).padStart(2, '0')}`,
+    reviewerWorkerId: workerId,
+    summary,
+    evidence,
+    fingerprint,
+    createdAt: now
+  });
+  ticket.activeLease = undefined;
+
+  const maxCorrectionAttempts = state.config.structuralLimits.maxCorrectionAttempts;
+  const maxProjectReopens =
+    state.config.structuralLimits.maxProjectReopens ?? DEFAULT_STRUCTURAL_LIMITS.maxProjectReopens;
+
+  let escalationReason: EscalationReason | null = null;
+  if (repeated) {
+    escalationReason = 'repeated_identical_failure';
+  } else if (perIssueAttempts > maxCorrectionAttempts) {
+    escalationReason = 'max_correction_attempts_reached';
+  } else if (state.totalProjectReopens > maxProjectReopens) {
+    escalationReason = 'max_project_reopens_reached';
+  }
+
+  const nextStatus: TicketStatus = escalationReason ? 'ESCALATED' : nonEscalatedStatus;
+  ticket.status = nextStatus;
+
+  return {
+    status: nextStatus,
+    escalated: escalationReason !== null,
+    issueKey,
+    perIssueAttempts,
+    maxProjectReopens,
+    escalationReason
+  };
 }
 
 export function ticketTransition(input: TicketTransitionInput): Record<string, unknown> {
@@ -1548,27 +1638,20 @@ export function ticketTransition(input: TicketTransitionInput): Record<string, u
           `Only ACCEPTED, INTEGRATED, or VERIFIED tickets can be reopened (current: ${ticket.status}).`
         );
       }
-      if (!input.summary || !input.evidence) {
+      if (!input.summary?.trim() || !input.evidence?.trim()) {
         throw new SecondnatureError('MISSING_EVIDENCE', 'Reopening a ticket requires summary and concrete evidence.');
       }
-      const fingerprint = sha256Hex((input.failureSignature ?? input.summary).trim().toLowerCase());
-      const repeated = ticket.failureFingerprints.includes(fingerprint);
-      ticket.failureFingerprints.push(fingerprint);
-      ticket.attemptCount += 1;
-      ticket.findings.push({
-        id: `FND-${String(ticket.findings.length + 1).padStart(2, '0')}`,
-        reviewerWorkerId: input.workerId,
-        summary: input.summary,
-        evidence: input.evidence,
-        fingerprint,
-        createdAt: now
-      });
-      ticket.activeLease = undefined;
-      if (repeated || ticket.attemptCount > state.config.structuralLimits.maxCorrectionAttempts) {
-        ticket.status = 'ESCALATED';
-      } else {
-        ticket.status = 'REOPENED';
-      }
+      const failure = recordTicketFailure(
+        state,
+        ticket,
+        input.workerId,
+        input.summary,
+        input.evidence,
+        now,
+        'REOPENED',
+        input.issueId,
+        input.failureSignature
+      );
       state.deliveryManifest = undefined;
       state.endOfPhaseTests = undefined;
       state.finalReviews = {};
@@ -1578,15 +1661,16 @@ export function ticketTransition(input: TicketTransitionInput): Record<string, u
       saveProjectState(paths, state);
       return {
         ticketId: ticket.id,
-        status: ticket.status,
+        status: failure.status,
+        issueKey: failure.issueKey,
+        perIssueAttempts: failure.perIssueAttempts,
         attemptCount: ticket.attemptCount,
         maxCorrectionAttempts: state.config.structuralLimits.maxCorrectionAttempts,
-        escalated: ticket.status === 'ESCALATED',
-        reason: repeated
-          ? 'repeated_identical_failure'
-          : ticket.status === 'ESCALATED'
-            ? 'max_correction_attempts_reached'
-            : undefined
+        totalProjectReopens: state.totalProjectReopens,
+        maxProjectReopens: failure.maxProjectReopens,
+        escalated: failure.escalated,
+        stopReason: failure.escalationReason,
+        reason: failure.escalationReason ?? undefined
       };
     }
 
@@ -1668,44 +1752,37 @@ export function ticketTransition(input: TicketTransitionInput): Record<string, u
       if (ticket.authorWorkerIds.includes(input.workerId)) {
         throw new SecondnatureError('SELF_REVIEW_FORBIDDEN', 'Authors cannot perform QA on their own ticket.');
       }
-      if (!input.summary || !input.evidence) {
+      if (!input.summary?.trim() || !input.evidence?.trim()) {
         throw new SecondnatureError('MISSING_EVIDENCE', 'QA rejection requires summary and concrete evidence.');
       }
 
-      const fingerprint = sha256Hex((input.failureSignature ?? input.summary).trim().toLowerCase());
-      const repeated = ticket.failureFingerprints.includes(fingerprint);
-      ticket.failureFingerprints.push(fingerprint);
-      ticket.attemptCount += 1;
       ticket.lastQaWorkerId = input.workerId;
-      ticket.findings.push({
-        id: `FND-${String(ticket.findings.length + 1).padStart(2, '0')}`,
-        reviewerWorkerId: input.workerId,
-        summary: input.summary,
-        evidence: input.evidence,
-        fingerprint,
-        createdAt: now
-      });
-      ticket.activeLease = undefined;
-
-      if (repeated || ticket.attemptCount > state.config.structuralLimits.maxCorrectionAttempts) {
-        ticket.status = 'ESCALATED';
-      } else {
-        ticket.status = 'REJECTED';
-      }
+      const failure = recordTicketFailure(
+        state,
+        ticket,
+        input.workerId,
+        input.summary,
+        input.evidence,
+        now,
+        'REJECTED',
+        input.issueId,
+        input.failureSignature
+      );
 
       ticket.updatedAt = now;
       saveProjectState(paths, state);
       return {
         ticketId: ticket.id,
-        status: ticket.status,
+        status: failure.status,
+        issueKey: failure.issueKey,
+        perIssueAttempts: failure.perIssueAttempts,
         attemptCount: ticket.attemptCount,
         maxCorrectionAttempts: state.config.structuralLimits.maxCorrectionAttempts,
-        escalated: ticket.status === 'ESCALATED',
-        stopReason: repeated
-          ? 'repeated_identical_failure'
-          : ticket.status === 'ESCALATED'
-            ? 'max_correction_attempts_reached'
-            : null
+        totalProjectReopens: state.totalProjectReopens,
+        maxProjectReopens: failure.maxProjectReopens,
+        escalated: failure.escalated,
+        stopReason: failure.escalationReason,
+        reason: failure.escalationReason ?? undefined
       };
     }
 

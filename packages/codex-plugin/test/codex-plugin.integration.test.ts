@@ -795,17 +795,20 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
     assert.equal(defaultParsed.structuralLimits.maxConcurrentWorkers, 3);
     assert.equal(defaultParsed.structuralLimits.maxDelegationDepth, 2);
     assert.equal(defaultParsed.structuralLimits.maxCorrectionAttempts, 2);
+    assert.equal(defaultParsed.structuralLimits.maxProjectReopens, 6);
 
     const editedSpec = specTemplateRaw
       .replace('Comments in generated code: none', 'Comments in generated code: allowed')
       .replace('Testing timing: end of initial implementation phase', 'Testing timing: continuous')
       .replace('Independent plans: always require', 'Independent plans: skip')
-      .replace('Interactive visual preview: always require', 'Interactive visual preview: skip');
+      .replace('Interactive visual preview: always require', 'Interactive visual preview: skip')
+      .replace('Max project reopens: 6', 'Max project reopens: 9');
     const editedParsed = parseSecondnatureMarkdown(editedSpec);
     assert.equal(editedParsed.commentPolicy, 'allowed');
     assert.equal(editedParsed.testingTiming, 'continuous');
     assert.equal(editedParsed.requireIndependentPlans, false);
     assert.equal(editedParsed.requireVisualPreview, false);
+    assert.equal(editedParsed.structuralLimits.maxProjectReopens, 9);
 
     const baseline = captureGitBaseline(REPO_ROOT);
     const hygiene = runHygieneScan(

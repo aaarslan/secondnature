@@ -11,7 +11,7 @@ Use this skill when the user specifically asks to design a feature, compare arch
 
 - Preserve verbatim user intent and keep the main conversation concise and plain-language.
 - **Zero production edits:** Never modify production source files, dependencies, or real user data during a design-only assignment.
-- **High-bar previews:** Text tables or descriptions cannot satisfy UI design review. Build a real, isolated, interactive preview starting from [preview-shell.html](../secondnature/references/templates/preview-shell.html) with realistic domain data, all UI states (populated, empty, loading, error/recovery), viewports, themes, visible simulation labeling, and **zero code comments**.
+- **High-bar studio-grade previews:** Text tables or descriptions cannot satisfy UI design review, and the sterile "ascetic dark-box engineering utility" look is strictly disallowed. Build a real, isolated, interactive preview starting from [preview-shell.html](../secondnature/references/templates/preview-shell.html) in a crisp, airy light-first studio aesthetic (unless dark-only is requested) with realistic domain data, domain-complete ergonomics, inviting empty states (with an explicit 1-click "Load sample data" option for personal library/productivity apps without faking persistence), all UI states (populated, empty, loading, error/recovery), viewports, themes, visible simulation labeling, and **zero code comments**.
 
 ## Workflow
 

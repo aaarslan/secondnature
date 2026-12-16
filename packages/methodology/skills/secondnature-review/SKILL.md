@@ -17,6 +17,13 @@ Both independent reviewers MUST evaluate the target revision directly against th
 ### Review B — Evidence-Based Edge Case Discovery
 > Identify any edge cases, failure modes, or unintended behaviors that the implementation may have overlooked. For every finding, provide concrete evidence that a real user or system can encounter it. Trace the execution path, establish the necessary preconditions, and demonstrate the observable consequences. Clearly distinguish reproducible defects from theoretical concerns.
 
+## Severity Calibration
+
+Both independent reviewers apply the same severity calibration so reviews stay sharp without blocking on contrived trivia:
+- **`blocking`** (reopens ticket & blocks `VERIFIED`): crashes or unhandled exceptions in real user workflows, unmet or broken approved requirements, data loss or corruption on normal usage, XSS/injection/security defects, failed WCAG 2.2 AA contrast or broken responsive/keyboard usability, stray code comments under zero-comment policy, or sterile utility UI failing the approved visual craft bar.
+- **`non_blocking`** (do **NOT** reopen tickets or block delivery — record honestly under Residual Risks with concrete evidence): contrived or synthetic edge inputs outside normal workflows (such as importing hand-crafted JSON with embedded newlines inside a single-line title field), minor style preferences that already pass WCAG 2.2 AA and preview fidelity, or out-of-scope enhancements.
+- **`theoretical`**: unverified hypotheses without a reproduced execution path (never blocking).
+
 ## Workflow
 
 1. **Initialize or Attach (`sn_project_init` / `sn_project_status`):**
@@ -28,14 +35,14 @@ Both independent reviewers MUST evaluate the target revision directly against th
      - Reviewer A following [final-review-maintainer.md](../secondnature/references/roles/final-review-maintainer.md) -> `sn_verify_delivery` (`action: "record_review"`, `reviewType: "maintainer"`).
      - Reviewer B following [final-review-edge-cases.md](../secondnature/references/roles/final-review-edge-cases.md) -> `sn_verify_delivery` (`action: "record_review"`, `reviewType: "edge_cases"`).
    - Both reviewers explicitly verify **product fidelity** (alignment with original requirements and zero drift), **engineering economy** (minimal dependencies, zero stray comments under [SECONDNATURE.md](../secondnature/references/templates/SECONDNATURE.md) `commentPolicy`, zero low-value test bloat, clean removal of dead code), and **real-world usability**.
-3. **Static Hygiene & Drift Check:**
-   - Verify changed source files against the active `commentPolicy` (default `none`), check for duplicate `.git` clones or workspace storage bloat, and verify unrelated uncommitted work was not disturbed.
+3. **Static Hygiene, Clean Repo & Drift Check:**
+   - Verify changed source files against the active `commentPolicy` (default `none`), check for duplicate `.git` clones or workspace storage bloat, verify unrelated uncommitted work was not disturbed, and confirm no stray ad-hoc `checks/` folders or temporary verification scripts clutter the delivered repo root (runnable verification checks belong cleanly under `test/` or outside the repo).
 4. **Running-App Visual UX Check (UI Targets Only):**
    - If the target has a UI and a graphical surface is available, run [visual-ux-inspector.md](../secondnature/references/roles/visual-ux-inspector.md) against all 7 dimensions in [visual-ux-rubric.md](../secondnature/references/rubrics/visual-ux-rubric.md) (`sn_verify_delivery`, `action: "record_visual_qa"`).
    - If no graphical surface is available, disclose `UNVERIFIED_VISUAL` honestly.
 5. **Present Consolidated Independent Report:**
-   - Deliver a clear verdict (`approve` or `block`) organized by:
+   - Deliver a clear verdict (`approve` or `block`, blocking only on unresolved `blocking` findings) organized by:
      - Blocking defects (with file/line evidence, preconditions, execution path, and observable consequences)
-     - Non-blocking findings and hygiene/craft notes
+     - Non-blocking findings & Residual Risks (with concrete evidence, without blocking delivery)
      - Theoretical concerns (strictly separated from reproducible defects)
      - Unverified surfaces or open risks

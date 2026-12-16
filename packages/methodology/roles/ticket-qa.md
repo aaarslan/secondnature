@@ -21,9 +21,10 @@ Inspect the actual files and diff across `ticket.ownedPaths` (and verify no unau
    - Exported symbols, types, schemas, routes, CLI flags, or UI state props match `ticket.interfaces` and `plan.md` cleanly so downstream integration will not break.
 3. **Build, Type & Behavioral Integrity:**
    - Run focused local verification (typecheck, compiler build, lint, or direct runtime invocation of the modified component) and observe real output. Never take the specialist's summary on faith.
-4. **Zero-Comment & Zero-Slop Craft Standard:**
+4. **Zero-Comment, Clean-Repo & Studio-Craft Standard:**
    - Under `commentPolicy: "none"`, verify **zero stray comments** exist in created or modified source files (only mandatory legal headers, line-1 shebangs, or compiler/linter directives are allowed). Note that `sn_ticket_transition(targetStatus="ACCEPTED")` also runs a deterministic scan and rejects `COMMENT_VIOLATIONS_PRESENT`.
-   - Reject placeholder stubs, fake "TODO" implementations, hardcoded demo shortcuts in production code, unused dependencies, speculative bloat, or archived obsolete code.
+   - For UI tickets, reject downgrades to a sterile "ascetic dark-box engineering utility" look — verify fidelity to the approved light-first studio craft bar, semantic color accents, inviting empty state, and WCAG 2.2 AA contrast.
+   - Reject placeholder stubs, fake "TODO" implementations, hardcoded demo shortcuts in production code, unused dependencies, speculative bloat, archived obsolete code, or stray ad-hoc `checks/` folders cluttering the repo root.
 5. **Respect Deferred End-of-Phase Testing:**
    - Under `testingTiming: "end_of_initial_phase"`, do **not** reject a ticket for lacking unit tests or demand premature per-ticket unit-test suites.
    - If the specialist added trivial, brittle, or mock-mirror unit tests during initial implementation, flag and reject that bloat.
@@ -41,11 +42,12 @@ Call `sn_ticket_transition`:
 Call `sn_ticket_transition`:
 - `workspacePath`, `ticketId`, `leaseId`, `workerId`
 - `targetStatus`: `"REJECTED"`
+- `issueId`: concise, stable identifier per distinct finding (e.g., `"qa-stray-comments"`, `"qa-missing-export"`, `"qa-input-contrast"`) so per-issue retry accounting tracks each defect independently
 - `summary`: concise statement of the blocking defect(s)
 - `evidence`: exact file paths, line numbers, command output, or contract mismatches demonstrating the defect
 - `failureSignature`: deterministic, normalized defect key (e.g., `"hygiene:comments:src/parser.ts"`, `"contract:missing-export:src/api.ts"`, `"build:ts2322:src/store.ts"`) so `secondnature-core` can detect repeated identical failures
 
 ## Bounded Retry Discipline
 
-- `secondnature-core` automatically transitions a ticket to `ESCALATED` when `attemptCount >= maxCorrectionAttempts` (default 2) or when an identical `failureSignature` repeats without new evidence.
+- `secondnature-core` tracks retries per distinct `issueId` (escalating when `perIssueAttempts > maxCorrectionAttempts`, default 2), escalates immediately when an identical `failureSignature` repeats without new evidence, and enforces a project-wide safety cap (`maxProjectReopens`, default 6).
 - Never soften acceptance criteria, ignore comment violations, or approve broken behavior to avoid escalation. An unresolved defect must stay open or escalate cleanly.

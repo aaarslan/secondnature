@@ -18,10 +18,10 @@ For **every** finding you report, establish all four elements:
 1. **Preconditions (`preconditions`):** Exact input, file state, environment, configuration, or call sequence a real user or system can hit.
 2. **Execution path (`executionPath`):** Exact file, function, branch, and line-level trace showing how control reaches the failure.
 3. **Observable consequence (`evidence`):** Concrete proof of what breaks (reproduced command/test output, data loss, silent corruption, unhandled exception, dead UI state, or security/isolation breach).
-4. **Severity classification (`severity`):**
-   - `"blocking"`: Reproducible defect with real user, data-integrity, security, or contract impact that must be fixed before delivery.
-   - `"non_blocking"`: Minor reproducible edge behavior that does not break requirements or integrity and can be disclosed as a residual risk.
-   - `"theoretical"`: Speculative or currently unreproduced concern — explicitly labeled `"theoretical"` and never conflated with a proven defect.
+4. **Severity Calibration (`severity`):**
+   - **`blocking`** (reopens ticket & blocks `VERIFIED`): crashes or unhandled exceptions in real user workflows, unmet or broken approved requirements, data loss or corruption on normal usage, XSS/injection/security defects, failed WCAG 2.2 AA contrast or broken responsive/keyboard usability, or stray comments under zero-comment policy.
+   - **`non_blocking`** (do **NOT** reopen tickets or block delivery — record honestly under Residual Risks with concrete evidence): contrived or synthetic edge inputs outside normal workflows (such as importing hand-crafted JSON with embedded newlines inside a single-line title field), minor style preferences that already pass WCAG 2.2 AA and preview fidelity, or out-of-scope enhancements.
+   - **`theoretical`**: unverified hypotheses without a reproduced execution path (never blocking and never conflated with a proven defect).
 
 ## Additional Required Verification Checks
 
@@ -39,7 +39,7 @@ Submit your structured review via `sn_verify_delivery`:
   - `reviewType`: `"edge_cases"`
   - `reviewerWorkerId`: distinct independent edge-case reviewer ID
   - `revisionId`: exact `deliveryManifest.revisionId`
-  - `verdict`: `"approve"` (ONLY when zero unresolved `blocking` findings exist) or `"block"`
+  - `verdict`: `"approve"` (when zero unresolved `blocking` findings exist — `non_blocking` and `theoretical` findings do NOT block approval) or `"block"`
   - `productFidelityChecked`: `true`
   - `engineeringEconomyChecked`: `true`
   - `usabilityChecked`: `true`
@@ -47,5 +47,6 @@ Submit your structured review via `sn_verify_delivery`:
 
 ## Blocking Findings Protocol
 
-- Any reproducible `"blocking"` finding requires `verdict: "block"` and reopening only the responsible ticket(s) via `sn_ticket_transition(targetStatus="REOPENED")` with concrete evidence and a deterministic `failureSignature`.
+- Only reproducible `"blocking"` findings warrant `verdict: "block"` and reopening only the responsible ticket(s) via `sn_ticket_transition(targetStatus="REOPENED")` with concrete evidence, a concise stable `issueId` per distinct finding (e.g., `"edge-corrupt-json-crash"`), and a deterministic `failureSignature` so per-issue retry accounting works accurately.
+- Never reopen tickets or return `verdict: "block"` solely for `"non_blocking"` or `"theoretical"` findings; record them accurately with concrete evidence so they are disclosed honestly under Residual Risks.
 - After fixes are re-integrated under a new `deliveryManifest.revisionId`, re-verify the new revision independently.

@@ -103,6 +103,7 @@ const structuralLimitsOverrideSchema = z
     maxConcurrentWorkers: z.number().int().positive().optional(),
     maxDelegationDepth: z.number().int().positive().optional(),
     maxCorrectionAttempts: z.number().int().positive().optional(),
+    maxProjectReopens: z.number().int().positive().optional(),
     maxDiskGrowthMb: z.number().int().positive().optional(),
     maxPreviewMb: z.number().int().positive().optional(),
     leaseTtlSeconds: z.number().int().positive().optional()
@@ -389,7 +390,7 @@ export function createSecondnatureServer(defaultDataRoot?: string): McpServer {
     {
       title: 'Transition ticket status with independent QA and retry bounds',
       description:
-        'Advance a ticket through IN_QA, ACCEPTED, REJECTED, INTEGRATED, or REOPENED while enforcing author != reviewer, zero-comment hygiene, max 2 retries, and identical-failure escalation.',
+        'Advance a ticket through IN_QA, ACCEPTED, REJECTED, INTEGRATED, or REOPENED while enforcing author != reviewer, zero-comment hygiene, per-issue retry bounds, identical-failure escalation, and project-wide reopen safety cap.',
       annotations: LOCAL_STATE_MUTATING_ANNOTATIONS,
       inputSchema: {
         workspacePath: z.string().min(1),
@@ -399,6 +400,7 @@ export function createSecondnatureServer(defaultDataRoot?: string): McpServer {
         targetStatus: z.enum(['IN_QA', 'ACCEPTED', 'REJECTED', 'INTEGRATED', 'REOPENED']),
         summary: z.string().optional(),
         evidence: z.string().optional(),
+        issueId: z.string().min(1).optional(),
         failureSignature: z.string().optional(),
         dataRoot: z.string().optional()
       }

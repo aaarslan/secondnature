@@ -159,7 +159,7 @@ Secondnature separates what it enforces deterministically from what Codex and yo
   - Verbatim user request capture and requirement-to-ticket traceability across 4 private records (`brief.md`, `decisions.md`, `plan.md`, `tasks.json`) stored outside your git tree (`~/.local/share/secondnature/projects/<repo-id>/` or `$SECONDNATURE_DATA_DIR`)
   - Revision-bound proposal approval (`proposalHash`) required before implementation tickets can be claimed
   - Sealed Planner A / Planner B slots unlocked only on critic finalization
-  - Structural bounds: concurrent worker cap (default 3), nesting depth cap (default 2), max 2 correction attempts per issue with duplicate-failure stop, disjoint file ownership locks, author != reviewer QA enforcement, and workspace disk growth checks
+  - Structural bounds: concurrent worker cap (default 3), nesting depth cap (default 2), max 2 correction attempts per issue with duplicate-failure stop, project-wide reopen cap (default 6), disjoint file ownership locks, author != reviewer QA enforcement, and workspace disk growth checks
   - Automated static comment and bloat scanning on delivery verification
 - **Enforced by Codex / your operating system (host-owned):**
   - OS sandboxing, filesystem/network/command approval prompts, and subagent execution isolation

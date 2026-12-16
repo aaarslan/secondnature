@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { sha256Hex } from './hygiene.js';
-import { ProjectState, SecondnatureError } from './types.js';
+import { DEFAULT_STRUCTURAL_LIMITS, ProjectState, SecondnatureError } from './types.js';
 
 const LOCK_TIMEOUT_MS = 5000;
 const LOCK_STALE_MS = 30000;
@@ -371,7 +371,17 @@ export function loadProjectState(paths: ProjectPaths): ProjectState | undefined 
   }
   const raw = fs.readFileSync(paths.tasksPath, 'utf8');
   try {
-    return JSON.parse(raw) as ProjectState;
+    const parsed = JSON.parse(raw) as ProjectState;
+    parsed.totalProjectReopens = parsed.totalProjectReopens ?? 0;
+    if (parsed.config?.structuralLimits && parsed.config.structuralLimits.maxProjectReopens === undefined) {
+      parsed.config.structuralLimits.maxProjectReopens = DEFAULT_STRUCTURAL_LIMITS.maxProjectReopens;
+    }
+    if (Array.isArray(parsed.tickets)) {
+      for (const ticket of parsed.tickets) {
+        ticket.issueAttempts = ticket.issueAttempts ?? {};
+      }
+    }
+    return parsed;
   } catch (error) {
     throw new SecondnatureError(
       'CORRUPT_STATE',
