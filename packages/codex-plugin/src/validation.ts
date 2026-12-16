@@ -1,0 +1,711 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  BundleValidationResult,
+  CodexCompatPluginManifest,
+  DoctorCheck,
+  McpConfigFile,
+  MCP_SCHEMA_URL,
+  MIN_NODE_MAJOR,
+  PLUGIN_LICENSE,
+  PLUGIN_NAME,
+  PLUGIN_SCHEMA_URL,
+  PluginManifest,
+  ResolvedMcpServerCommand
+} from './types.js';
+
+const HARDCODED_PATH_PATTERNS: RegExp[] = [
+  /\/Users\/[A-Za-z0-9._-]+\//g,
+  /\/home\/[A-Za-z0-9._-]+\//g,
+  /[A-Za-z]:\\Users\\[A-Za-z0-9._-]+\\/g
+];
+
+const EXTERNAL_SCHEME_PATTERN = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i;
+
+export function sha256Hex(content: string | Buffer): string {
+  return crypto.createHash('sha256').update(content).digest('hex');
+}
+
+export function atomicWriteFile(filePath: string, content: string | Buffer, mode?: number): void {
+  const dir = path.dirname(filePath);
+  fs.mkdirSync(dir, { recursive: true });
+  const tempName = `.${path.basename(filePath)}.tmp.${process.pid}.${crypto.randomBytes(6).toString('hex')}`;
+  const tempPath = path.join(dir, tempName);
+  try {
+    fs.writeFileSync(tempPath, content);
+    if (mode !== undefined) {
+      fs.chmodSync(tempPath, mode);
+    }
+    fs.renameSync(tempPath, filePath);
+  } catch (error) {
+    try {
+      if (fs.existsSync(tempPath)) {
+        fs.unlinkSync(tempPath);
+      }
+    } catch {
+      void 0;
+    }
+    throw error;
+  }
+}
+
+export function readJsonFile<T>(filePath: string): T {
+  const raw = fs.readFileSync(filePath, 'utf8');
+  try {
+    return JSON.parse(raw) as T;
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(`Invalid JSON in ${filePath}: ${detail}`);
+  }
+}
+
+export function isPathInside(parentDir: string, candidatePath: string): boolean {
+  const rel = path.relative(path.resolve(parentDir), path.resolve(candidatePath));
+  return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
+
+export function findHardcodedMachinePaths(content: string): string[] {
+  const found = new Set<string>();
+  for (const pattern of HARDCODED_PATH_PATTERNS) {
+    const regex = new RegExp(pattern.source, pattern.flags);
+    let match: RegExpExecArray | null = regex.exec(content);
+    while (match !== null) {
+      found.add(match[0]);
+      match = regex.exec(content);
+    }
+  }
+  return [...found];
+}
+
+export function parseSkillFrontmatter(content: string): { name?: string; description?: string } {
+  const normalized = content.replace(/\r\n/g, '\n');
+  if (!normalized.startsWith('---\n')) {
+    return {};
+  }
+  const endIndex = normalized.indexOf('\n---\n', 4);
+  const altEndIndex = endIndex >= 0 ? endIndex : normalized.endsWith('\n---') ? normalized.length - 4 : -1;
+  if (altEndIndex < 0) {
+    return {};
+  }
+  const block = normalized.slice(4, altEndIndex);
+  const result: { name?: string; description?: string } = {};
+  for (const rawLine of block.split('\n')) {
+    const colonIdx = rawLine.indexOf(':');
+    if (colonIdx <= 0) {
+      continue;
+    }
+    const key = rawLine.slice(0, colonIdx).trim();
+    let value = rawLine.slice(colonIdx + 1).trim();
+    if (
+      (value.startsWith('"') && value.endsWith('"') && value.length >= 2) ||
+      (value.startsWith("'") && value.endsWith("'") && value.length >= 2)
+    ) {
+      value = value.slice(1, -1);
+    }
+    if (key === 'name' && value) {
+      result.name = value;
+    } else if (key === 'description' && value) {
+      result.description = value;
+    }
+  }
+  return result;
+}
+
+function stripMarkdownCodeBlocks(content: string): string {
+  const lines = content.replace(/\r\n/g, '\n').split('\n');
+  const output: string[] = [];
+  let inFence = false;
+  let fenceMarker = '';
+  for (const line of lines) {
+    const trimmed = line.trimStart();
+    if (!inFence) {
+      const openMatch = trimmed.match(/^(`{3,}|~{3,})/);
+      if (openMatch && openMatch[1]) {
+        inFence = true;
+        fenceMarker = openMatch[1][0] ?? '`';
+        continue;
+      }
+      output.push(line.replace(/`[^`\n]+`/g, ''));
+    } else {
+      const closePattern = fenceMarker === '~' ? /^~{3,}\s*$/ : /^`{3,}\s*$/;
+      if (closePattern.test(trimmed)) {
+        inFence = false;
+        fenceMarker = '';
+      }
+    }
+  }
+  return output.join('\n');
+}
+
+export function extractLocalMarkdownLinks(content: string): string[] {
+  const stripped = stripMarkdownCodeBlocks(content);
+  const links: string[] = [];
+  const pattern = /!?\[[^\]]*\]\(([^)]+)\)/g;
+  let match: RegExpExecArray | null = pattern.exec(stripped);
+  while (match !== null) {
+    const rawInside = (match[1] ?? '').trim();
+    if (!rawInside) {
+      match = pattern.exec(stripped);
+      continue;
+    }
+    let target = rawInside;
+    if (target.startsWith('<') && target.includes('>')) {
+      target = target.slice(1, target.indexOf('>')).trim();
+    } else {
+      const spaceIdx = target.search(/\s/);
+      if (spaceIdx > 0) {
+        target = target.slice(0, spaceIdx).trim();
+      }
+    }
+    const cleanTarget = target.split('#')[0]?.split('?')[0]?.trim() ?? '';
+    if (cleanTarget && !EXTERNAL_SCHEME_PATTERN.test(cleanTarget)) {
+      links.push(cleanTarget);
+    }
+    match = pattern.exec(stripped);
+  }
+  return links;
+}
+
+export function validateTomlAgentTemplate(content: string, filename: string): string[] {
+  const errors: string[] = [];
+  const expectedName = path.basename(filename, '.toml');
+
+  const nameMatch = content.match(/^name\s*=\s*"([^"]+)"\s*$/m);
+  if (!nameMatch || !nameMatch[1]) {
+    errors.push(`${filename}: missing required string field "name"`);
+  } else if (nameMatch[1] !== expectedName) {
+    errors.push(`${filename}: name "${nameMatch[1]}" does not match filename stem "${expectedName}"`);
+  } else if (!nameMatch[1].startsWith(`${PLUGIN_NAME}-`)) {
+    errors.push(`${filename}: agent name "${nameMatch[1]}" must start with "${PLUGIN_NAME}-"`);
+  }
+
+  const descMatch = content.match(/^description\s*=\s*"((?:[^"\\]|\\.)+)"\s*$/m);
+  if (!descMatch || !descMatch[1] || !descMatch[1].trim()) {
+    errors.push(`${filename}: missing required non-empty string field "description"`);
+  }
+
+  const sandboxMatch = content.match(/^sandbox_mode\s*=\s*"([^"]+)"\s*$/m);
+  if (sandboxMatch && sandboxMatch[1]) {
+    const allowed = new Set(['read-only', 'workspace-write', 'danger-full-access']);
+    if (!allowed.has(sandboxMatch[1])) {
+      errors.push(`${filename}: invalid sandbox_mode "${sandboxMatch[1]}"`);
+    }
+  }
+
+  const instrStart = content.indexOf('developer_instructions = """');
+  if (instrStart < 0) {
+    errors.push(`${filename}: missing multiline "developer_instructions"`);
+  } else {
+    const bodyStart = instrStart + 'developer_instructions = """'.length;
+    let i = bodyStart;
+    let closed = false;
+    while (i < content.length) {
+      if (content[i] === '\\') {
+        i += 2;
+        continue;
+      }
+      if (content.startsWith('"""', i)) {
+        const body = content.slice(bodyStart, i).trim();
+        if (!body) {
+          errors.push(`${filename}: developer_instructions body is empty`);
+        }
+        closed = true;
+        break;
+      }
+      i += 1;
+    }
+    if (!closed) {
+      errors.push(`${filename}: unterminated triple-quoted developer_instructions`);
+    }
+  }
+
+  let idx = 0;
+  let line = 1;
+  while (idx < content.length) {
+    const ch = content[idx];
+    if (ch === '\n') {
+      line += 1;
+      idx += 1;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      const isTriple = content.slice(idx, idx + 3) === quote.repeat(3);
+      idx += isTriple ? 3 : 1;
+      while (idx < content.length) {
+        if (content[idx] === '\\') {
+          if (content[idx + 1] === '\n') {
+            line += 1;
+          }
+          idx += 2;
+          continue;
+        }
+        if (content[idx] === '\n') {
+          line += 1;
+          idx += 1;
+          if (!isTriple) {
+            break;
+          }
+          continue;
+        }
+        if (isTriple && content.slice(idx, idx + 3) === quote.repeat(3)) {
+          idx += 3;
+          break;
+        }
+        if (!isTriple && content[idx] === quote) {
+          idx += 1;
+          break;
+        }
+        idx += 1;
+      }
+      continue;
+    }
+    if (ch === '#') {
+      errors.push(`${filename}:${line}: stray TOML comment detected`);
+      while (idx < content.length && content[idx] !== '\n') {
+        idx += 1;
+      }
+      continue;
+    }
+    idx += 1;
+  }
+
+  return errors;
+}
+
+export function resolveMcpServerCommand(pluginDir: string): ResolvedMcpServerCommand {
+  const resolvedPluginDir = path.resolve(pluginDir);
+  const mcpPath = path.join(resolvedPluginDir, 'mcp.json');
+  if (!fs.existsSync(mcpPath)) {
+    throw new Error(`Missing mcp.json at ${mcpPath}`);
+  }
+  const config = readJsonFile<McpConfigFile>(mcpPath);
+  const entry = config.mcpServers?.[PLUGIN_NAME];
+  if (!entry) {
+    throw new Error(`mcp.json does not declare mcpServers.${PLUGIN_NAME}`);
+  }
+  if (entry.type !== 'stdio') {
+    throw new Error(`mcpServers.${PLUGIN_NAME}.type must be "stdio", found "${String(entry.type)}"`);
+  }
+  if (typeof entry.command !== 'string' || !entry.command.trim()) {
+    throw new Error(`mcpServers.${PLUGIN_NAME}.command must be a non-empty string`);
+  }
+  if (!Array.isArray(entry.args) || entry.args.some((arg) => typeof arg !== 'string')) {
+    throw new Error(`mcpServers.${PLUGIN_NAME}.args must be a string array`);
+  }
+  const rawCwd = typeof entry.cwd === 'string' && entry.cwd.trim() ? entry.cwd : '${PLUGIN_ROOT}';
+  const substitute = (value: string): string => value.replaceAll('${PLUGIN_ROOT}', resolvedPluginDir);
+
+  return {
+    serverName: PLUGIN_NAME,
+    type: 'stdio',
+    command: substitute(entry.command),
+    args: entry.args.map(substitute),
+    cwd: substitute(rawCwd),
+    rawArgs: [...entry.args],
+    rawCwd
+  };
+}
+
+function collectFilesRecursive(rootDir: string, predicate?: (fullPath: string) => boolean): string[] {
+  const files: string[] = [];
+  if (!fs.existsSync(rootDir)) {
+    return files;
+  }
+  const walk = (dir: string): void => {
+    const entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(fullPath);
+      } else if (entry.isFile()) {
+        if (!predicate || predicate(fullPath)) {
+          files.push(fullPath);
+        }
+      }
+    }
+  };
+  walk(rootDir);
+  return files;
+}
+
+export function validatePluginBundle(pluginDir: string): BundleValidationResult {
+  const resolvedPluginDir = path.resolve(pluginDir);
+  const checks: DoctorCheck[] = [];
+  const issues: string[] = [];
+  const skills: string[] = [];
+  const agentTemplates: string[] = [];
+  let version: string | undefined;
+  let mcpServerCommand: ResolvedMcpServerCommand | undefined;
+
+  const nodeMajor = Number.parseInt(process.versions.node.split('.')[0] ?? '0', 10);
+  if (nodeMajor >= MIN_NODE_MAJOR) {
+    checks.push({
+      name: 'node-runtime',
+      passed: true,
+      detail: `Node.js ${process.versions.node} meets >= ${MIN_NODE_MAJOR}.0.0`
+    });
+  } else {
+    const detail = `Node.js ${process.versions.node} is below required >= ${MIN_NODE_MAJOR}.0.0`;
+    checks.push({ name: 'node-runtime', passed: false, detail });
+    issues.push(detail);
+  }
+
+  const pluginJsonPath = path.join(resolvedPluginDir, 'plugin.json');
+  let rootManifest: PluginManifest | undefined;
+  if (!fs.existsSync(pluginJsonPath)) {
+    const detail = `Missing plugin.json at ${pluginJsonPath}`;
+    checks.push({ name: 'plugin-manifest', passed: false, detail });
+    issues.push(detail);
+  } else {
+    try {
+      rootManifest = readJsonFile<PluginManifest>(pluginJsonPath);
+      const manifestErrors: string[] = [];
+      if (rootManifest.$schema !== PLUGIN_SCHEMA_URL) {
+        manifestErrors.push(`$schema must be "${PLUGIN_SCHEMA_URL}"`);
+      }
+      if (rootManifest.name !== PLUGIN_NAME) {
+        manifestErrors.push(`name must be "${PLUGIN_NAME}"`);
+      }
+      if (typeof rootManifest.version !== 'string' || !rootManifest.version.trim()) {
+        manifestErrors.push('version must be a non-empty string');
+      } else {
+        version = rootManifest.version;
+      }
+      if (typeof rootManifest.description !== 'string' || !rootManifest.description.trim()) {
+        manifestErrors.push('description must be a non-empty string');
+      }
+      if (rootManifest.license !== PLUGIN_LICENSE) {
+        manifestErrors.push(`license must be "${PLUGIN_LICENSE}"`);
+      }
+      if (rootManifest.skills !== './skills/') {
+        manifestErrors.push('skills must be "./skills/"');
+      }
+      if (rootManifest.mcpServers !== './mcp.json') {
+        manifestErrors.push('mcpServers must be "./mcp.json"');
+      }
+      const openAiInterface = rootManifest.extensions?.['com.openai']?.interface;
+      if (!openAiInterface?.displayName || !openAiInterface?.category) {
+        manifestErrors.push('extensions["com.openai"].interface must define displayName and category');
+      }
+      if (manifestErrors.length === 0) {
+        checks.push({
+          name: 'plugin-manifest',
+          passed: true,
+          detail: `plugin.json valid (name=${rootManifest.name}, version=${rootManifest.version}, license=${rootManifest.license})`
+        });
+      } else {
+        const detail = `plugin.json validation failed: ${manifestErrors.join('; ')}`;
+        checks.push({ name: 'plugin-manifest', passed: false, detail });
+        issues.push(detail);
+      }
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      checks.push({ name: 'plugin-manifest', passed: false, detail });
+      issues.push(detail);
+    }
+  }
+
+  const compatPath = path.join(resolvedPluginDir, '.codex-plugin', 'plugin.json');
+  if (!fs.existsSync(compatPath)) {
+    const detail = `Missing compatibility manifest at ${compatPath}`;
+    checks.push({ name: 'codex-compat-manifest', passed: false, detail });
+    issues.push(detail);
+  } else {
+    try {
+      const compat = readJsonFile<CodexCompatPluginManifest>(compatPath);
+      const compatErrors: string[] = [];
+      if (compat.name !== PLUGIN_NAME) {
+        compatErrors.push(`name must be "${PLUGIN_NAME}"`);
+      }
+      if (rootManifest && compat.version !== rootManifest.version) {
+        compatErrors.push(`version "${compat.version}" does not match root plugin.json "${rootManifest.version}"`);
+      }
+      if (compat.skills !== './skills/') {
+        compatErrors.push('skills must be "./skills/"');
+      }
+      if (compat.mcpServers !== './mcp.json') {
+        compatErrors.push('mcpServers must be "./mcp.json"');
+      }
+      if (compatErrors.length === 0) {
+        checks.push({
+          name: 'codex-compat-manifest',
+          passed: true,
+          detail: '.codex-plugin/plugin.json matches root plugin.json'
+        });
+      } else {
+        const detail = `.codex-plugin/plugin.json mismatch: ${compatErrors.join('; ')}`;
+        checks.push({ name: 'codex-compat-manifest', passed: false, detail });
+        issues.push(detail);
+      }
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      checks.push({ name: 'codex-compat-manifest', passed: false, detail });
+      issues.push(detail);
+    }
+  }
+
+  const mcpPath = path.join(resolvedPluginDir, 'mcp.json');
+  if (!fs.existsSync(mcpPath)) {
+    const detail = `Missing mcp.json at ${mcpPath}`;
+    checks.push({ name: 'mcp-config', passed: false, detail });
+    issues.push(detail);
+  } else {
+    try {
+      const rawMcp = readJsonFile<McpConfigFile>(mcpPath);
+      const resolved = resolveMcpServerCommand(resolvedPluginDir);
+      mcpServerCommand = resolved;
+      const mcpErrors: string[] = [];
+      if (rawMcp.$schema !== MCP_SCHEMA_URL) {
+        mcpErrors.push(`$schema must be "${MCP_SCHEMA_URL}"`);
+      }
+      if (!resolved.rawArgs.some((arg) => arg.includes('${PLUGIN_ROOT}'))) {
+        mcpErrors.push('args must reference ${PLUGIN_ROOT} for portable resolution');
+      }
+      if (resolved.rawCwd !== '${PLUGIN_ROOT}') {
+        mcpErrors.push('cwd must be "${PLUGIN_ROOT}"');
+      }
+      if (mcpErrors.length === 0) {
+        checks.push({
+          name: 'mcp-config',
+          passed: true,
+          detail: `mcp.json valid (${resolved.command} ${resolved.rawArgs.join(' ')})`
+        });
+      } else {
+        const detail = `mcp.json validation failed: ${mcpErrors.join('; ')}`;
+        checks.push({ name: 'mcp-config', passed: false, detail });
+        issues.push(detail);
+      }
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      checks.push({ name: 'mcp-config', passed: false, detail });
+      issues.push(detail);
+    }
+  }
+
+  if (mcpServerCommand) {
+    const scriptArg = mcpServerCommand.args[0];
+    const runtimeErrors: string[] = [];
+    if (!scriptArg || !fs.existsSync(scriptArg) || !fs.statSync(scriptArg).isFile()) {
+      runtimeErrors.push(`MCP server entrypoint missing: ${scriptArg ?? '(none)'}`);
+    } else if (!isPathInside(resolvedPluginDir, scriptArg)) {
+      runtimeErrors.push(`MCP server entrypoint escapes plugin root: ${scriptArg}`);
+    }
+    const serverPkgPath = path.join(resolvedPluginDir, 'server', 'package.json');
+    if (!fs.existsSync(serverPkgPath)) {
+      runtimeErrors.push('Missing bundled server/package.json');
+    }
+    const sdkPkgPath = path.join(
+      resolvedPluginDir,
+      'server',
+      'node_modules',
+      '@modelcontextprotocol',
+      'sdk',
+      'package.json'
+    );
+    const zodPkgPath = path.join(resolvedPluginDir, 'server', 'node_modules', 'zod', 'package.json');
+    if (!fs.existsSync(sdkPkgPath)) {
+      runtimeErrors.push('Missing bundled runtime dependency @modelcontextprotocol/sdk');
+    }
+    if (!fs.existsSync(zodPkgPath)) {
+      runtimeErrors.push('Missing bundled runtime dependency zod');
+    }
+    if (runtimeErrors.length === 0) {
+      checks.push({
+        name: 'mcp-server-runtime',
+        passed: true,
+        detail: `Bundled stdio MCP runtime verified at ${path.relative(resolvedPluginDir, scriptArg!)}`
+      });
+    } else {
+      const detail = runtimeErrors.join('; ');
+      checks.push({ name: 'mcp-server-runtime', passed: false, detail });
+      issues.push(detail);
+    }
+  } else {
+    const detail = 'Cannot verify MCP server runtime without valid mcp.json';
+    checks.push({ name: 'mcp-server-runtime', passed: false, detail });
+    issues.push(detail);
+  }
+
+  const skillsDir = path.join(resolvedPluginDir, 'skills');
+  if (!fs.existsSync(skillsDir) || !fs.statSync(skillsDir).isDirectory()) {
+    const detail = `Missing skills directory at ${skillsDir}`;
+    checks.push({ name: 'skills', passed: false, detail });
+    issues.push(detail);
+  } else {
+    const skillErrors: string[] = [];
+    const entries = fs.readdirSync(skillsDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      if (!entry.isDirectory()) {
+        continue;
+      }
+      const skillFile = path.join(skillsDir, entry.name, 'SKILL.md');
+      if (!fs.existsSync(skillFile)) {
+        skillErrors.push(`skills/${entry.name} is missing SKILL.md`);
+        continue;
+      }
+      const skillContent = fs.readFileSync(skillFile, 'utf8');
+      const fm = parseSkillFrontmatter(skillContent);
+      if (!fm.name) {
+        skillErrors.push(`skills/${entry.name}/SKILL.md missing frontmatter name`);
+      } else if (fm.name !== entry.name) {
+        skillErrors.push(`skills/${entry.name}/SKILL.md frontmatter name "${fm.name}" does not match folder "${entry.name}"`);
+      }
+      if (!fm.description) {
+        skillErrors.push(`skills/${entry.name}/SKILL.md missing frontmatter description`);
+      }
+      skills.push(entry.name);
+    }
+    if (!skills.includes(PLUGIN_NAME)) {
+      skillErrors.push(`Missing primary entry skill "${PLUGIN_NAME}"`);
+    }
+    if (skillErrors.length === 0) {
+      checks.push({
+        name: 'skills',
+        passed: true,
+        detail: `${skills.length} skills verified (${skills.join(', ')})`
+      });
+    } else {
+      const detail = skillErrors.join('; ');
+      checks.push({ name: 'skills', passed: false, detail });
+      issues.push(detail);
+    }
+  }
+
+  const referencesDir = path.join(skillsDir, PLUGIN_NAME, 'references');
+  const refErrors: string[] = [];
+  for (const sub of ['roles', 'rubrics', 'templates']) {
+    const subDir = path.join(referencesDir, sub);
+    if (!fs.existsSync(subDir) || !fs.statSync(subDir).isDirectory()) {
+      refErrors.push(`Missing references/${sub} directory`);
+    } else {
+      const files = fs.readdirSync(subDir).filter((name) => !name.startsWith('.'));
+      if (files.length === 0) {
+        refErrors.push(`references/${sub} directory is empty`);
+      }
+    }
+  }
+  if (!fs.existsSync(path.join(referencesDir, 'templates', 'SECONDNATURE.md'))) {
+    refErrors.push('Missing references/templates/SECONDNATURE.md');
+  }
+  if (!fs.existsSync(path.join(referencesDir, 'templates', 'preview-shell.html'))) {
+    refErrors.push('Missing references/templates/preview-shell.html');
+  }
+  if (refErrors.length === 0) {
+    checks.push({
+      name: 'references',
+      passed: true,
+      detail: 'Staged roles, rubrics, and templates verified inside skills/secondnature/references/'
+    });
+  } else {
+    const detail = refErrors.join('; ');
+    checks.push({ name: 'references', passed: false, detail });
+    issues.push(detail);
+  }
+
+  const markdownFiles = collectFilesRecursive(skillsDir, (fullPath) => fullPath.endsWith('.md'));
+  const linkErrors: string[] = [];
+  let checkedLinks = 0;
+  for (const mdFile of markdownFiles) {
+    const content = fs.readFileSync(mdFile, 'utf8');
+    const relMd = path.relative(resolvedPluginDir, mdFile);
+    const localLinks = extractLocalMarkdownLinks(content);
+    for (const target of localLinks) {
+      checkedLinks += 1;
+      if (path.isAbsolute(target)) {
+        linkErrors.push(`${relMd}: absolute link "${target}" is not portable`);
+        continue;
+      }
+      const resolvedTarget = path.resolve(path.dirname(mdFile), target);
+      if (!isPathInside(resolvedPluginDir, resolvedTarget)) {
+        linkErrors.push(`${relMd}: link "${target}" escapes plugin bundle root`);
+        continue;
+      }
+      if (!fs.existsSync(resolvedTarget)) {
+        linkErrors.push(`${relMd}: broken relative link "${target}"`);
+      }
+    }
+  }
+  if (linkErrors.length === 0) {
+    checks.push({
+      name: 'relative-links',
+      passed: true,
+      detail: `All ${checkedLinks} relative markdown links across ${markdownFiles.length} files resolved inside plugin root`
+    });
+  } else {
+    const detail = linkErrors.join('; ');
+    checks.push({ name: 'relative-links', passed: false, detail });
+    issues.push(detail);
+  }
+
+  const agentTemplatesDir = path.join(resolvedPluginDir, 'agent-templates');
+  if (!fs.existsSync(agentTemplatesDir) || !fs.statSync(agentTemplatesDir).isDirectory()) {
+    const detail = `Missing agent-templates directory at ${agentTemplatesDir}`;
+    checks.push({ name: 'agent-templates', passed: false, detail });
+    issues.push(detail);
+  } else {
+    const tomlFiles = fs
+      .readdirSync(agentTemplatesDir)
+      .filter((name) => name.endsWith('.toml'))
+      .sort();
+    const tomlErrors: string[] = [];
+    if (tomlFiles.length === 0) {
+      tomlErrors.push('agent-templates directory contains no .toml templates');
+    }
+    for (const filename of tomlFiles) {
+      agentTemplates.push(filename);
+      const rawToml = fs.readFileSync(path.join(agentTemplatesDir, filename), 'utf8');
+      tomlErrors.push(...validateTomlAgentTemplate(rawToml, filename));
+    }
+    if (tomlErrors.length === 0) {
+      checks.push({
+        name: 'agent-templates',
+        passed: true,
+        detail: `${agentTemplates.length} optional .codex/agents TOML templates valid`
+      });
+    } else {
+      const detail = tomlErrors.join('; ');
+      checks.push({ name: 'agent-templates', passed: false, detail });
+      issues.push(detail);
+    }
+  }
+
+  const portableScanFiles = [
+    pluginJsonPath,
+    compatPath,
+    mcpPath,
+    ...collectFilesRecursive(skillsDir, (p) => p.endsWith('.md') || p.endsWith('.html') || p.endsWith('.json')),
+    ...collectFilesRecursive(agentTemplatesDir, (p) => p.endsWith('.toml'))
+  ].filter((p) => fs.existsSync(p));
+
+  const hardcodedPathFindings: string[] = [];
+  for (const filePath of portableScanFiles) {
+    const content = fs.readFileSync(filePath, 'utf8');
+    const matches = findHardcodedMachinePaths(content);
+    if (matches.length > 0) {
+      hardcodedPathFindings.push(`${path.relative(resolvedPluginDir, filePath)}: ${matches.join(', ')}`);
+    }
+  }
+  if (hardcodedPathFindings.length === 0) {
+    checks.push({
+      name: 'portable-paths',
+      passed: true,
+      detail: `Zero hardcoded developer paths across ${portableScanFiles.length} bundle files`
+    });
+  } else {
+    const detail = `Hardcoded developer paths found: ${hardcodedPathFindings.join('; ')}`;
+    checks.push({ name: 'portable-paths', passed: false, detail });
+    issues.push(detail);
+  }
+
+  return {
+    valid: issues.length === 0,
+    version,
+    skills,
+    agentTemplates,
+    mcpServerCommand,
+    checks,
+    issues
+  };
+}

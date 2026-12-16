@@ -1,0 +1,168 @@
+{
+  "version": "0.1.0",
+  "skills": [
+    {
+      "name": "secondnature",
+      "path": "skills/secondnature/SKILL.md",
+      "kind": "full_build"
+    },
+    {
+      "name": "secondnature-research",
+      "path": "skills/secondnature-research/SKILL.md",
+      "kind": "research"
+    },
+    {
+      "name": "secondnature-design",
+      "path": "skills/secondnature-design/SKILL.md",
+      "kind": "design"
+    },
+    {
+      "name": "secondnature-review",
+      "path": "skills/secondnature-review/SKILL.md",
+      "kind": "review"
+    },
+    {
+      "name": "secondnature-optimize",
+      "path": "skills/secondnature-optimize/SKILL.md",
+      "kind": "optimize"
+    }
+  ],
+  "roles": [
+    {
+      "id": "orchestrator",
+      "name": "Secondnature Orchestrator",
+      "description": "Primary conversation coordinator managing the 13-step Secondnature workflow, human approval gates, and clean context-rot-free summaries via secondnature-core MCP.",
+      "path": "roles/orchestrator.md",
+      "readOnly": false,
+      "independent": false
+    },
+    {
+      "id": "researcher",
+      "name": "Secondnature Researcher",
+      "description": "Read-only discovery specialist auditing workspace conventions, local prerequisites, and current primary-source technical options without mutating the environment.",
+      "path": "roles/researcher.md",
+      "readOnly": true,
+      "independent": false
+    },
+    {
+      "id": "planner-a",
+      "name": "Secondnature Planner A",
+      "description": "Blind independent software architect optimizing for simplicity, native platform fit, and long-term maintainability, submitting sealed slot A.",
+      "path": "roles/planner-a.md",
+      "readOnly": true,
+      "independent": true
+    },
+    {
+      "id": "planner-b",
+      "name": "Secondnature Planner B",
+      "description": "Blind independent software architect optimizing for elevated product experience, responsiveness, and clean extensibility, submitting sealed slot B.",
+      "path": "roles/planner-b.md",
+      "readOnly": true,
+      "independent": true
+    },
+    {
+      "id": "plan-critic",
+      "name": "Secondnature Plan Critic",
+      "description": "Independent third-party architectural reviewer unlocking sealed plans A and B and evaluating them across 8 objective criteria.",
+      "path": "roles/plan-critic.md",
+      "readOnly": true,
+      "independent": true
+    },
+    {
+      "id": "ticket-planner",
+      "name": "Secondnature Ticket Planner",
+      "description": "Decomposes the selected architecture into an acyclic, requirement-traced ticket DAG with disjoint file ownership and explicit interface contracts.",
+      "path": "roles/ticket-planner.md",
+      "readOnly": true,
+      "independent": false
+    },
+    {
+      "id": "preview-designer",
+      "name": "Secondnature Preview Designer",
+      "description": "Builds isolated, visibly labeled, zero-comment interactive UI previews or non-visual demos and packages revision-locked proposals before coding begins.",
+      "path": "roles/preview-designer.md",
+      "readOnly": false,
+      "independent": false
+    },
+    {
+      "id": "discipline-lead",
+      "name": "Secondnature Discipline Lead",
+      "description": "Activates only required engineering disciplines, coordinates shared interfaces, and dispatches ticket leases within deterministic structural limits.",
+      "path": "roles/discipline-lead.md",
+      "readOnly": false,
+      "independent": false
+    },
+    {
+      "id": "specialist",
+      "name": "Secondnature Specialist",
+      "description": "Implements clean, maintainable, zero-comment production code within claimed ownedPaths without premature early-stage unit-test suites.",
+      "path": "roles/specialist.md",
+      "readOnly": false,
+      "independent": false
+    },
+    {
+      "id": "ticket-qa",
+      "name": "Secondnature Ticket QA",
+      "description": "Independent per-ticket reviewer (author != reviewer) validating approved intent, interface contracts, build integrity, and zero-comment craft under bounded retries.",
+      "path": "roles/ticket-qa.md",
+      "readOnly": true,
+      "independent": true
+    },
+    {
+      "id": "integrator",
+      "name": "Secondnature Integrator",
+      "description": "Assembles accepted tickets into the real deliverable, verifies full build integrity, transitions tickets to INTEGRATED, and records deliveryManifest.",
+      "path": "roles/integrator.md",
+      "readOnly": false,
+      "independent": false
+    },
+    {
+      "id": "e2e-tester",
+      "name": "Secondnature End-of-Phase Tester",
+      "description": "Independent end-of-initial-phase tester authoring only high-value, zero-comment E2E, integration, and regression tests traced to approved requirements.",
+      "path": "roles/e2e-tester.md",
+      "readOnly": false,
+      "independent": true
+    },
+    {
+      "id": "final-review-maintainer",
+      "name": "Secondnature Maintainer Reviewer",
+      "description": "Independent Final Review A executing the verbatim owner Maintainer Review prompt plus product fidelity, engineering economy, and usability checks.",
+      "path": "roles/final-review-maintainer.md",
+      "readOnly": true,
+      "independent": true
+    },
+    {
+      "id": "final-review-edge-cases",
+      "name": "Secondnature Edge Case Reviewer",
+      "description": "Independent Final Review B executing the verbatim owner Edge Case Discovery prompt with preconditions, execution traces, and reproducible vs theoretical evidence.",
+      "path": "roles/final-review-edge-cases.md",
+      "readOnly": true,
+      "independent": true
+    },
+    {
+      "id": "visual-ux-inspector",
+      "name": "Secondnature Visual UX Inspector",
+      "description": "Independent running-app Visual UX/UI inspector verifying all 7 measurable rubric dimensions or honestly recording UNVERIFIED_VISUAL when no graphical surface exists.",
+      "path": "roles/visual-ux-inspector.md",
+      "readOnly": true,
+      "independent": true
+    }
+  ],
+  "rubrics": [
+    {
+      "id": "visual-ux-rubric",
+      "path": "rubrics/visual-ux-rubric.md"
+    }
+  ],
+  "templates": [
+    {
+      "id": "secondnature-config",
+      "path": "templates/SECONDNATURE.md"
+    },
+    {
+      "id": "preview-shell",
+      "path": "templates/preview-shell.html"
+    }
+  ]
+}

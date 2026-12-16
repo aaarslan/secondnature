@@ -1,0 +1,493 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  AGENT_MANAGED_MARKER,
+  BuildOptions,
+  BuildResult,
+  CodexCompatPluginManifest,
+  MARKETPLACE_DEFAULT_DISPLAY_NAME,
+  MARKETPLACE_DEFAULT_NAME,
+  MCP_SCHEMA_URL,
+  MarketplaceCatalog,
+  McpConfigFile,
+  MethodologyManifest,
+  MethodologyRoleEntry,
+  PLUGIN_CATEGORY,
+  PLUGIN_DESCRIPTION,
+  PLUGIN_DISPLAY_NAME,
+  PLUGIN_LICENSE,
+  PLUGIN_NAME,
+  PLUGIN_SCHEMA_URL,
+  PLUGIN_SHORT_DESCRIPTION,
+  PluginManifest
+} from './types.js';
+import { atomicWriteFile, readJsonFile, validatePluginBundle } from './validation.js';
+
+const STDIO_RUNTIME_ROOT_PACKAGES = [
+  '@modelcontextprotocol/sdk',
+  'zod',
+  'zod-to-json-schema',
+  'ajv',
+  'ajv-formats'
+];
+
+const SKIPPED_DEP_DIRS = new Set(['test', 'tests', '__tests__', 'docs', '.github']);
+
+interface PackageJsonLite {
+  name?: string;
+  version?: string;
+  dependencies?: Record<string, string>;
+}
+
+export function findCodexPluginPackageRoot(): string {
+  let current = path.dirname(fileURLToPath(import.meta.url));
+  for (let depth = 0; depth < 10; depth += 1) {
+    const pkgPath = path.join(current, 'package.json');
+    if (fs.existsSync(pkgPath)) {
+      const pkg = readJsonFile<PackageJsonLite>(pkgPath);
+      if (pkg.name === '@secondnature/codex-plugin') {
+        return current;
+      }
+    }
+    const parent = path.dirname(current);
+    if (parent === current) {
+      break;
+    }
+    current = parent;
+  }
+  throw new Error('Unable to locate @secondnature/codex-plugin package root');
+}
+
+export function getDefaultBundleOutputDir(): string {
+  return path.join(findCodexPluginPackageRoot(), 'dist', 'bundle');
+}
+
+export function getDefaultBundlePluginDir(): string {
+  return path.join(getDefaultBundleOutputDir(), PLUGIN_NAME);
+}
+
+function escapeTomlBasicString(value: string): string {
+  return value
+    .replaceAll('\\', '\\\\')
+    .replaceAll('"', '\\"')
+    .replaceAll('\r', '\\r')
+    .replaceAll('\n', '\\n')
+    .replaceAll('\t', '\\t');
+}
+
+function escapeTomlMultilineString(value: string): string {
+  let escaped = value.replace(/\r\n/g, '\n').trim();
+  escaped = escaped.replaceAll('\\', '\\\\');
+  while (escaped.includes('"""')) {
+    escaped = escaped.replace('"""', '\\"\\"\\"');
+  }
+  if (escaped.endsWith('"')) {
+    escaped = `${escaped.slice(0, -1)}\\"`;
+  }
+  return escaped;
+}
+
+function rewriteAgentTemplateLinks(roleMarkdown: string): string {
+  return roleMarkdown.replace(/\(\.\.\/(roles|rubrics|templates)\//g, '(skills/secondnature/references/$1/');
+}
+
+function renderRoleAgentToml(role: MethodologyRoleEntry, roleMarkdown: string): string {
+  const agentName = `${PLUGIN_NAME}-${role.id}`;
+  const lines: string[] = [
+    `name = "${escapeTomlBasicString(agentName)}"`,
+    `description = "${escapeTomlBasicString(role.description)}"`
+  ];
+  if (role.readOnly) {
+    lines.push('sandbox_mode = "read-only"');
+  }
+  const normalizedBody = rewriteAgentTemplateLinks(roleMarkdown.trim());
+  const instructionsBody = `${AGENT_MANAGED_MARKER}\n\n${normalizedBody}`;
+  lines.push(`developer_instructions = """\n${escapeTomlMultilineString(instructionsBody)}\n"""`);
+  return `${lines.join('\n')}\n`;
+}
+
+function resolveNodePackageDir(startDir: string, packageName: string): string {
+  let current = path.resolve(startDir);
+  for (let depth = 0; depth < 12; depth += 1) {
+    const candidate = path.join(current, 'node_modules', packageName);
+    if (fs.existsSync(path.join(candidate, 'package.json'))) {
+      return fs.realpathSync(candidate);
+    }
+    const parent = path.dirname(current);
+    if (parent === current) {
+      break;
+    }
+    current = parent;
+  }
+  throw new Error(`Unable to resolve runtime dependency "${packageName}" from ${startDir}`);
+}
+
+function copyFilteredPackage(sourceDir: string, targetDir: string, isMcpSdk: boolean): void {
+  const walk = (src: string, dst: string, relBase: string): void => {
+    fs.mkdirSync(dst, { recursive: true });
+    const entries = fs.readdirSync(src, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      const srcPath = path.join(src, entry.name);
+      const dstPath = path.join(dst, entry.name);
+      const rel = relBase ? `${relBase}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        if (SKIPPED_DEP_DIRS.has(entry.name)) {
+          continue;
+        }
+        if (isMcpSdk && (rel === 'dist/cjs' || rel === 'src')) {
+          continue;
+        }
+        walk(srcPath, dstPath, rel);
+      } else if (entry.isFile()) {
+        if (
+          entry.name.endsWith('.d.ts') ||
+          entry.name.endsWith('.d.mts') ||
+          entry.name.endsWith('.d.cts') ||
+          entry.name.endsWith('.map')
+        ) {
+          continue;
+        }
+        if (entry.name.endsWith('.ts') && !entry.name.endsWith('.d.ts')) {
+          continue;
+        }
+        fs.copyFileSync(srcPath, dstPath);
+      }
+    }
+  };
+  walk(sourceDir, targetDir, '');
+}
+
+function stageCoreServer(coreDir: string, serverDir: string, version: string): string[] {
+  const coreDistDir = path.join(coreDir, 'dist');
+  const coreCliPath = path.join(coreDistDir, 'cli.js');
+  if (!fs.existsSync(coreCliPath)) {
+    throw new Error(
+      `Missing compiled secondnature-core entrypoint at ${coreCliPath}. Run "npm --workspace=@secondnature/core run build" first.`
+    );
+  }
+
+  const targetDistDir = path.join(serverDir, 'dist');
+  fs.mkdirSync(targetDistDir, { recursive: true });
+  for (const entry of fs.readdirSync(coreDistDir, { withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.endsWith('.js')) {
+      continue;
+    }
+    const src = path.join(coreDistDir, entry.name);
+    const dst = path.join(targetDistDir, entry.name);
+    fs.copyFileSync(src, dst);
+    if (entry.name === 'cli.js') {
+      fs.chmodSync(dst, 0o755);
+    }
+  }
+
+  const serverPackageJson = {
+    name: 'secondnature-core-runtime',
+    version,
+    private: true,
+    type: 'module'
+  };
+  fs.writeFileSync(
+    path.join(serverDir, 'package.json'),
+    `${JSON.stringify(serverPackageJson, null, 2)}\n`,
+    'utf8'
+  );
+
+  const queue: string[] = [...STDIO_RUNTIME_ROOT_PACKAGES];
+  const bundled = new Set<string>();
+  const targetNodeModules = path.join(serverDir, 'node_modules');
+  fs.mkdirSync(targetNodeModules, { recursive: true });
+
+  while (queue.length > 0) {
+    const pkgName = queue.shift();
+    if (!pkgName || bundled.has(pkgName)) {
+      continue;
+    }
+    const resolvedDir = resolveNodePackageDir(coreDir, pkgName);
+    bundled.add(pkgName);
+    const destDir = path.join(targetNodeModules, pkgName);
+    copyFilteredPackage(resolvedDir, destDir, pkgName === '@modelcontextprotocol/sdk');
+
+    if (pkgName !== '@modelcontextprotocol/sdk') {
+      const pkgMeta = readJsonFile<PackageJsonLite>(path.join(resolvedDir, 'package.json'));
+      for (const depName of Object.keys(pkgMeta.dependencies ?? {})) {
+        if (!bundled.has(depName)) {
+          queue.push(depName);
+        }
+      }
+    }
+  }
+
+  return [...bundled].sort();
+}
+
+function copyDirectoryTree(srcDir: string, dstDir: string): void {
+  fs.mkdirSync(dstDir, { recursive: true });
+  const entries = fs.readdirSync(srcDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+  for (const entry of entries) {
+    const srcPath = path.join(srcDir, entry.name);
+    const dstPath = path.join(dstDir, entry.name);
+    if (entry.isDirectory()) {
+      copyDirectoryTree(srcPath, dstPath);
+    } else if (entry.isFile()) {
+      fs.copyFileSync(srcPath, dstPath);
+    }
+  }
+}
+
+function measureDirectoryBytes(rootDir: string): number {
+  let total = 0;
+  const walk = (dir: string): void => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(fullPath);
+      } else if (entry.isFile()) {
+        total += fs.statSync(fullPath).size;
+      }
+    }
+  };
+  walk(rootDir);
+  return total;
+}
+
+function createRootManifest(version: string): PluginManifest {
+  return {
+    $schema: PLUGIN_SCHEMA_URL,
+    name: PLUGIN_NAME,
+    version,
+    description: PLUGIN_DESCRIPTION,
+    license: PLUGIN_LICENSE,
+    keywords: ['engineering', 'workflow', 'planning', 'qa', 'review', 'mcp', 'secondnature'],
+    skills: './skills/',
+    mcpServers: './mcp.json',
+    extensions: {
+      'com.openai': {
+        interface: {
+          displayName: PLUGIN_DISPLAY_NAME,
+          shortDescription: PLUGIN_SHORT_DESCRIPTION,
+          category: PLUGIN_CATEGORY
+        }
+      }
+    }
+  };
+}
+
+function createCompatManifest(version: string): CodexCompatPluginManifest {
+  return {
+    name: PLUGIN_NAME,
+    version,
+    description: PLUGIN_DESCRIPTION,
+    license: PLUGIN_LICENSE,
+    skills: './skills/',
+    mcpServers: './mcp.json',
+    interface: {
+      displayName: PLUGIN_DISPLAY_NAME,
+      shortDescription: PLUGIN_SHORT_DESCRIPTION,
+      category: PLUGIN_CATEGORY
+    }
+  };
+}
+
+function createMcpConfig(): McpConfigFile {
+  return {
+    $schema: MCP_SCHEMA_URL,
+    mcpServers: {
+      [PLUGIN_NAME]: {
+        type: 'stdio',
+        command: 'node',
+        args: ['${PLUGIN_ROOT}/server/dist/cli.js'],
+        cwd: '${PLUGIN_ROOT}'
+      }
+    }
+  };
+}
+
+function createBundleMarketplaceCatalog(): MarketplaceCatalog {
+  return {
+    name: MARKETPLACE_DEFAULT_NAME,
+    interface: {
+      displayName: MARKETPLACE_DEFAULT_DISPLAY_NAME
+    },
+    plugins: [
+      {
+        name: PLUGIN_NAME,
+        source: {
+          source: 'local',
+          path: `./${PLUGIN_NAME}`
+        },
+        policy: {
+          installation: 'AVAILABLE',
+          authentication: 'ON_INSTALL'
+        },
+        category: PLUGIN_CATEGORY
+      }
+    ]
+  };
+}
+
+export function buildCodexBundle(options: BuildOptions = {}): BuildResult {
+  const packageRoot = findCodexPluginPackageRoot();
+  const repoRoot = path.resolve(packageRoot, '..', '..');
+  const pkgMeta = readJsonFile<PackageJsonLite>(path.join(packageRoot, 'package.json'));
+
+  const coreDir = path.resolve(options.coreDir ?? path.join(repoRoot, 'packages', 'core'));
+  const methodologyDir = path.resolve(options.methodologyDir ?? path.join(repoRoot, 'packages', 'methodology'));
+  const outputDir = path.resolve(options.outputDir ?? getDefaultBundleOutputDir());
+  const version = options.version ?? pkgMeta.version ?? '0.1.0';
+
+  const manifestPath = path.join(methodologyDir, 'manifest.json');
+  if (!fs.existsSync(manifestPath)) {
+    throw new Error(`Missing methodology manifest at ${manifestPath}`);
+  }
+  const methodologyManifest = readJsonFile<MethodologyManifest>(manifestPath);
+
+  fs.mkdirSync(outputDir, { recursive: true });
+  const stagingRoot = path.join(
+    outputDir,
+    `.staging-${process.pid}-${crypto.randomBytes(6).toString('hex')}`
+  );
+  const stagedPluginDir = path.join(stagingRoot, PLUGIN_NAME);
+  const finalPluginDir = path.join(outputDir, PLUGIN_NAME);
+  const marketplacePath = path.join(outputDir, '.agents', 'plugins', 'marketplace.json');
+
+  try {
+    fs.mkdirSync(stagedPluginDir, { recursive: true });
+
+    fs.writeFileSync(
+      path.join(stagedPluginDir, 'plugin.json'),
+      `${JSON.stringify(createRootManifest(version), null, 2)}\n`,
+      'utf8'
+    );
+
+    const compatDir = path.join(stagedPluginDir, '.codex-plugin');
+    fs.mkdirSync(compatDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(compatDir, 'plugin.json'),
+      `${JSON.stringify(createCompatManifest(version), null, 2)}\n`,
+      'utf8'
+    );
+
+    fs.writeFileSync(
+      path.join(stagedPluginDir, 'mcp.json'),
+      `${JSON.stringify(createMcpConfig(), null, 2)}\n`,
+      'utf8'
+    );
+
+    const licenseSrc = path.join(repoRoot, 'LICENSE');
+    if (fs.existsSync(licenseSrc)) {
+      fs.copyFileSync(licenseSrc, path.join(stagedPluginDir, 'LICENSE'));
+    }
+
+    const skillsTargetDir = path.join(stagedPluginDir, 'skills');
+    fs.mkdirSync(skillsTargetDir, { recursive: true });
+    const stagedSkills: string[] = [];
+    for (const skill of methodologyManifest.skills) {
+      const skillFileSrc = path.resolve(methodologyDir, skill.path);
+      if (!fs.existsSync(skillFileSrc)) {
+        throw new Error(`Methodology manifest skill file missing: ${skillFileSrc}`);
+      }
+      const skillSrcDir = path.dirname(skillFileSrc);
+      const skillDstDir = path.join(skillsTargetDir, skill.name);
+      copyDirectoryTree(skillSrcDir, skillDstDir);
+      stagedSkills.push(skill.name);
+    }
+
+    const referencesRoot = path.join(skillsTargetDir, PLUGIN_NAME, 'references');
+    const rolesRefDir = path.join(referencesRoot, 'roles');
+    const rubricsRefDir = path.join(referencesRoot, 'rubrics');
+    const templatesRefDir = path.join(referencesRoot, 'templates');
+    fs.mkdirSync(rolesRefDir, { recursive: true });
+    fs.mkdirSync(rubricsRefDir, { recursive: true });
+    fs.mkdirSync(templatesRefDir, { recursive: true });
+
+    const stagedRoles: string[] = [];
+    const stagedRubrics: string[] = [];
+    const stagedTemplates: string[] = [];
+
+    const agentTemplatesDir = path.join(stagedPluginDir, 'agent-templates');
+    fs.mkdirSync(agentTemplatesDir, { recursive: true });
+    const generatedAgents: string[] = [];
+
+    for (const role of methodologyManifest.roles) {
+      const roleSrc = path.resolve(methodologyDir, role.path);
+      if (!fs.existsSync(roleSrc)) {
+        throw new Error(`Methodology manifest role file missing: ${roleSrc}`);
+      }
+      const basename = path.basename(roleSrc);
+      fs.copyFileSync(roleSrc, path.join(rolesRefDir, basename));
+      stagedRoles.push(basename);
+
+      if (role.id !== 'orchestrator') {
+        const roleContent = fs.readFileSync(roleSrc, 'utf8');
+        const tomlFilename = `${PLUGIN_NAME}-${role.id}.toml`;
+        fs.writeFileSync(
+          path.join(agentTemplatesDir, tomlFilename),
+          renderRoleAgentToml(role, roleContent),
+          'utf8'
+        );
+        generatedAgents.push(tomlFilename);
+      }
+    }
+
+    for (const rubric of methodologyManifest.rubrics) {
+      const rubricSrc = path.resolve(methodologyDir, rubric.path);
+      if (!fs.existsSync(rubricSrc)) {
+        throw new Error(`Methodology manifest rubric file missing: ${rubricSrc}`);
+      }
+      const basename = path.basename(rubricSrc);
+      fs.copyFileSync(rubricSrc, path.join(rubricsRefDir, basename));
+      stagedRubrics.push(basename);
+    }
+
+    for (const template of methodologyManifest.templates) {
+      const templateSrc = path.resolve(methodologyDir, template.path);
+      if (!fs.existsSync(templateSrc)) {
+        throw new Error(`Methodology manifest template file missing: ${templateSrc}`);
+      }
+      const basename = path.basename(templateSrc);
+      fs.copyFileSync(templateSrc, path.join(templatesRefDir, basename));
+      stagedTemplates.push(basename);
+    }
+
+    const bundledPackages = stageCoreServer(coreDir, path.join(stagedPluginDir, 'server'), version);
+
+    const validation = validatePluginBundle(stagedPluginDir);
+    if (!validation.valid) {
+      throw new Error(`Assembled bundle failed validation:\n- ${validation.issues.join('\n- ')}`);
+    }
+
+    if (fs.existsSync(finalPluginDir)) {
+      fs.rmSync(finalPluginDir, { recursive: true, force: true });
+    }
+    fs.renameSync(stagedPluginDir, finalPluginDir);
+
+    atomicWriteFile(
+      marketplacePath,
+      `${JSON.stringify(createBundleMarketplaceCatalog(), null, 2)}\n`
+    );
+
+    const bundleSizeBytes = measureDirectoryBytes(finalPluginDir);
+
+    return {
+      version,
+      outputDir,
+      pluginDir: finalPluginDir,
+      marketplacePath,
+      skills: stagedSkills.sort(),
+      stagedReferences: {
+        roles: stagedRoles.sort(),
+        rubrics: stagedRubrics.sort(),
+        templates: stagedTemplates.sort()
+      },
+      agentTemplates: generatedAgents.sort(),
+      bundledPackages,
+      bundleSizeBytes
+    };
+  } finally {
+    if (fs.existsSync(stagingRoot)) {
+      fs.rmSync(stagingRoot, { recursive: true, force: true });
+    }
+  }
+}

@@ -1,0 +1,738 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light" data-viewport="desktop">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Secondnature Isolated Interactive Preview</title>
+  <style>
+    :root {
+      --bg-page: #f4f6f9;
+      --bg-chrome: #ffffff;
+      --bg-surface: #ffffff;
+      --bg-subtle: #eef2f7;
+      --bg-banner: #fef7e0;
+      --border-banner: #d9a404;
+      --text-banner: #5c4300;
+      --border: #d5dce6;
+      --border-strong: #64748b;
+      --text-primary: #0f172a;
+      --text-secondary: #475569;
+      --text-muted: #526074;
+      --accent: #1d4ed8;
+      --accent-hover: #1e40af;
+      --accent-text: #ffffff;
+      --accent-soft: #e8f0fe;
+      --danger-bg: #fef2f2;
+      --danger-border: #dc2626;
+      --danger-text: #991b1b;
+      --success-bg: #ecfdf5;
+      --success-border: #059669;
+      --success-text: #065f46;
+      --focus-ring: #1d4ed8;
+      --shadow-frame: 0 12px 32px rgba(15, 23, 42, 0.08);
+      --radius-sm: 6px;
+      --radius-md: 10px;
+      --radius-lg: 14px;
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    html[data-theme="dark"] {
+      --bg-page: #0b1120;
+      --bg-chrome: #111827;
+      --bg-surface: #151f32;
+      --bg-subtle: #1e293b;
+      --bg-banner: #3b2d06;
+      --border-banner: #eab308;
+      --text-banner: #fef08a;
+      --border: #334155;
+      --border-strong: #64748b;
+      --text-primary: #f8fafc;
+      --text-secondary: #cbd5e1;
+      --text-muted: #94a3b8;
+      --accent: #60a5fa;
+      --accent-hover: #93c5fd;
+      --accent-text: #0b1120;
+      --accent-soft: #1e3a5f;
+      --danger-bg: #450a0a;
+      --danger-border: #f87171;
+      --danger-text: #fecaca;
+      --success-bg: #052e16;
+      --success-border: #34d399;
+      --success-text: #a7f3d0;
+      --focus-ring: #93c5fd;
+      --shadow-frame: 0 16px 40px rgba(0, 0, 0, 0.45);
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: var(--font-sans);
+      font-size: 15px;
+      line-height: 1.5;
+      color: var(--text-primary);
+      background: var(--bg-page);
+      display: flex;
+      flex-direction: column;
+    }
+
+    :focus-visible {
+      outline: 3px solid var(--focus-ring);
+      outline-offset: 2px;
+    }
+
+    .preview-banner {
+      background: var(--bg-banner);
+      color: var(--text-banner);
+      border-bottom: 1px solid var(--border-banner);
+      padding: 8px 16px;
+      font-size: 13px;
+      font-weight: 600;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .preview-banner-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      letter-spacing: 0.02em;
+      text-transform: uppercase;
+      font-size: 12px;
+    }
+
+    .preview-banner-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--border-banner);
+      flex-shrink: 0;
+    }
+
+    .preview-toolbar {
+      background: var(--bg-chrome);
+      border-bottom: 1px solid var(--border);
+      padding: 10px 16px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+
+    .toolbar-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .toolbar-label {
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-muted);
+      margin-right: 2px;
+    }
+
+    .segmented {
+      display: inline-flex;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 2px;
+      gap: 2px;
+    }
+
+    .segmented button {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      color: var(--text-secondary);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      padding: 6px 11px;
+      border-radius: 4px;
+      cursor: pointer;
+      transition: background 0.14s ease, color 0.14s ease;
+    }
+
+    .segmented button:hover {
+      color: var(--text-primary);
+    }
+
+    .segmented button[aria-pressed="true"] {
+      background: var(--accent);
+      color: var(--accent-text);
+    }
+
+    .stage {
+      flex: 1;
+      padding: 24px 16px 40px;
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+    }
+
+    .viewport-frame {
+      width: 100%;
+      max-width: 1200px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-frame);
+      overflow: hidden;
+      transition: max-width 0.2s ease;
+    }
+
+    html[data-viewport="tablet"] .viewport-frame {
+      max-width: 834px;
+    }
+
+    html[data-viewport="mobile"] .viewport-frame {
+      max-width: 390px;
+    }
+
+    .app-header {
+      padding: 20px 24px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .app-title-block h1 {
+      margin: 0;
+      font-size: 20px;
+      line-height: 1.25;
+      letter-spacing: -0.01em;
+    }
+
+    .app-title-block p {
+      margin: 4px 0 0;
+      font-size: 14px;
+      color: var(--text-secondary);
+    }
+
+    .btn {
+      appearance: none;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-surface);
+      color: var(--text-primary);
+      font-family: inherit;
+      font-size: 14px;
+      font-weight: 600;
+      padding: 8px 14px;
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+      transition: background 0.14s ease, border-color 0.14s ease;
+    }
+
+    .btn:hover {
+      background: var(--bg-subtle);
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: var(--accent-text);
+    }
+
+    .btn-primary:hover {
+      background: var(--accent-hover);
+      border-color: var(--accent-hover);
+    }
+
+    .app-main {
+      padding: 24px;
+    }
+
+    .state-panel {
+      display: none;
+    }
+
+    .state-panel.is-active {
+      display: block;
+    }
+
+    .controls-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 18px;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .search-input {
+      flex: 1 1 240px;
+      min-width: 0;
+      padding: 9px 12px;
+      font-family: inherit;
+      font-size: 14px;
+      color: var(--text-primary);
+      background: var(--bg-surface);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-sm);
+    }
+
+    .card-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+      gap: 14px;
+    }
+
+    .item-card {
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 16px;
+      background: var(--bg-surface);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .item-card h2 {
+      margin: 0;
+      font-size: 15px;
+      line-height: 1.35;
+      overflow-wrap: anywhere;
+    }
+
+    .item-card p {
+      margin: 0;
+      font-size: 14px;
+      color: var(--text-secondary);
+      overflow-wrap: anywhere;
+    }
+
+    .item-meta {
+      margin-top: auto;
+      padding-top: 8px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--text-muted);
+      font-family: var(--font-mono);
+    }
+
+    .pill {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      font-family: var(--font-sans);
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+
+    .status-box {
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 32px 24px;
+      text-align: center;
+      max-width: 480px;
+      margin: 16px auto;
+      background: var(--bg-subtle);
+    }
+
+    .status-box h2 {
+      margin: 0 0 8px;
+      font-size: 18px;
+    }
+
+    .status-box p {
+      margin: 0 0 18px;
+      color: var(--text-secondary);
+      font-size: 14px;
+    }
+
+    .status-box.is-error {
+      background: var(--danger-bg);
+      border-color: var(--danger-border);
+      color: var(--danger-text);
+    }
+
+    .status-box.is-error p {
+      color: var(--danger-text);
+    }
+
+    .skeleton-list {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+      gap: 14px;
+    }
+
+    .skeleton-card {
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .skeleton-bar {
+      height: 14px;
+      border-radius: 4px;
+      background: var(--bg-subtle);
+      animation: pulse 1.4s ease-in-out infinite;
+    }
+
+    .skeleton-bar.short {
+      width: 58%;
+    }
+
+    .skeleton-bar.wide {
+      width: 92%;
+    }
+
+    .feedback-toast {
+      margin-top: 16px;
+      padding: 10px 14px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--success-border);
+      background: var(--success-bg);
+      color: var(--success-text);
+      font-size: 14px;
+      font-weight: 600;
+      display: none;
+    }
+
+    .feedback-toast.is-visible {
+      display: block;
+    }
+
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+
+    @keyframes pulse {
+      0%, 100% {
+        opacity: 1;
+      }
+      50% {
+        opacity: 0.45;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation: none !important;
+        transition: none !important;
+      }
+    }
+
+    @media (max-width: 640px) {
+      .app-header, .app-main {
+        padding: 16px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="preview-banner" role="region" aria-label="Isolated preview notice">
+    <span class="preview-banner-badge">
+      <span class="preview-banner-dot" aria-hidden="true"></span>
+      Isolated Preview &middot; Simulated Data
+    </span>
+    <span>Interactive prototype isolated from production source code and real user data.</span>
+  </div>
+
+  <nav class="preview-toolbar" aria-label="Preview inspection controls">
+    <div class="toolbar-group" role="group" aria-label="Viewport size">
+      <span class="toolbar-label">Viewport</span>
+      <div class="segmented">
+        <button type="button" data-viewport-btn="desktop" aria-pressed="true">Desktop</button>
+        <button type="button" data-viewport-btn="tablet" aria-pressed="false">Tablet</button>
+        <button type="button" data-viewport-btn="mobile" aria-pressed="false">Mobile</button>
+      </div>
+    </div>
+
+    <div class="toolbar-group" role="group" aria-label="UI state">
+      <span class="toolbar-label">State</span>
+      <div class="segmented">
+        <button type="button" data-state-btn="populated" aria-pressed="true">Populated</button>
+        <button type="button" data-state-btn="empty" aria-pressed="false">Empty</button>
+        <button type="button" data-state-btn="loading" aria-pressed="false">Loading</button>
+        <button type="button" data-state-btn="error" aria-pressed="false">Error</button>
+      </div>
+    </div>
+
+    <div class="toolbar-group" role="group" aria-label="Color theme">
+      <span class="toolbar-label">Theme</span>
+      <div class="segmented">
+        <button type="button" data-theme-btn="light" aria-pressed="true">Light</button>
+        <button type="button" data-theme-btn="dark" aria-pressed="false">Dark</button>
+      </div>
+    </div>
+  </nav>
+
+  <div class="stage">
+    <div class="viewport-frame">
+      <header class="app-header">
+        <div class="app-title-block">
+          <h1 id="preview-product-title">Starter Interactive Workspace</h1>
+          <p id="preview-product-subtitle">Replace this starter shell with domain journeys, controls, and realistic data before approval.</p>
+        </div>
+        <button type="button" class="btn btn-primary" id="primary-action-btn">Add Sample Entry</button>
+      </header>
+
+      <main class="app-main" id="preview-main">
+        <section class="state-panel is-active" id="panel-populated" aria-label="Populated view">
+          <div class="controls-row">
+            <label class="sr-only" for="filter-input">Filter preview entries</label>
+            <input id="filter-input" class="search-input" type="search" placeholder="Filter realistic entries by title or tag...">
+            <span id="entry-count" class="toolbar-label">3 entries</span>
+          </div>
+          <div class="card-grid" id="entry-grid"></div>
+          <div id="action-feedback" class="feedback-toast" role="status" aria-live="polite"></div>
+        </section>
+
+        <section class="state-panel" id="panel-empty" aria-label="Empty view">
+          <div class="status-box">
+            <h2>No entries saved yet</h2>
+            <p>Create your first item to verify the onboarding journey and populate the workspace.</p>
+            <button type="button" class="btn btn-primary" id="empty-cta-btn">Create First Entry</button>
+          </div>
+        </section>
+
+        <section class="state-panel" id="panel-loading" aria-label="Loading view" aria-busy="true">
+          <p class="toolbar-label" style="margin-top: 0; margin-bottom: 14px;">Loading workspace records...</p>
+          <div class="skeleton-list" aria-hidden="true">
+            <div class="skeleton-card">
+              <div class="skeleton-bar short"></div>
+              <div class="skeleton-bar wide"></div>
+              <div class="skeleton-bar short"></div>
+            </div>
+            <div class="skeleton-card">
+              <div class="skeleton-bar short"></div>
+              <div class="skeleton-bar wide"></div>
+              <div class="skeleton-bar short"></div>
+            </div>
+            <div class="skeleton-card">
+              <div class="skeleton-bar short"></div>
+              <div class="skeleton-bar wide"></div>
+              <div class="skeleton-bar short"></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="state-panel" id="panel-error" aria-label="Error and recovery view">
+          <div class="status-box is-error" role="alert">
+            <h2>Could not load workspace data</h2>
+            <p>Simulated storage read timeout (E_PREVIEW_SIMULATED). Your local records were not modified.</p>
+            <button type="button" class="btn btn-primary" id="retry-recovery-btn">Retry Connection</button>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <div id="live-announcer" class="sr-only" role="status" aria-live="polite"></div>
+
+  <script>
+    (function () {
+      const root = document.documentElement;
+      const announcer = document.getElementById('live-announcer');
+      const grid = document.getElementById('entry-grid');
+      const countEl = document.getElementById('entry-count');
+      const filterInput = document.getElementById('filter-input');
+      const feedbackEl = document.getElementById('action-feedback');
+
+      const simulatedEntries = [
+        {
+          id: 'SIM-101',
+          title: 'Quarterly Cashflow Reconciliation Checklist (2026-Q4)',
+          summary: 'Tracks invoice imports, exception resolution, and export audit totals across three accounts.',
+          tag: 'Finance',
+          updated: '2m ago'
+        },
+        {
+          id: 'SIM-102',
+          title: 'Offline Field Inspection Sync Queue with Long Unbroken Identifier Verification_2026_12_16_NorthWing',
+          summary: 'Verifies edge-length wrapping and keyboard focus visibility when labels exceed typical card widths.',
+          tag: 'Edge Case',
+          updated: '18m ago'
+        },
+        {
+          id: 'SIM-103',
+          title: 'Design System Contrast & Focus Audit',
+          summary: 'Confirms WCAG 2.2 AA foreground ratios across both light and dark surface tokens.',
+          tag: 'Accessibility',
+          updated: '1h ago'
+        }
+      ];
+
+      let nextId = 104;
+
+      function announce(message) {
+        announcer.textContent = '';
+        window.requestAnimationFrame(function () {
+          announcer.textContent = message;
+        });
+      }
+
+      function showToast(message) {
+        feedbackEl.textContent = message;
+        feedbackEl.classList.add('is-visible');
+      }
+
+      function renderEntries(query) {
+        const normalized = (query || '').trim().toLowerCase();
+        const visible = simulatedEntries.filter(function (entry) {
+          if (!normalized) {
+            return true;
+          }
+          return (
+            entry.title.toLowerCase().includes(normalized) ||
+            entry.summary.toLowerCase().includes(normalized) ||
+            entry.tag.toLowerCase().includes(normalized)
+          );
+        });
+
+        grid.innerHTML = '';
+        countEl.textContent = visible.length + (visible.length === 1 ? ' entry' : ' entries');
+
+        if (visible.length === 0) {
+          const emptyMatch = document.createElement('div');
+          emptyMatch.className = 'status-box';
+          emptyMatch.style.gridColumn = '1 / -1';
+          emptyMatch.innerHTML = '<h2>No matching entries</h2><p>Clear your filter to inspect all simulated items.</p>';
+          grid.appendChild(emptyMatch);
+          return;
+        }
+
+        visible.forEach(function (entry) {
+          const card = document.createElement('article');
+          card.className = 'item-card';
+
+          const title = document.createElement('h2');
+          title.textContent = entry.title;
+
+          const summary = document.createElement('p');
+          summary.textContent = entry.summary;
+
+          const meta = document.createElement('div');
+          meta.className = 'item-meta';
+
+          const pill = document.createElement('span');
+          pill.className = 'pill';
+          pill.textContent = entry.tag;
+
+          const stamp = document.createElement('span');
+          stamp.textContent = entry.id + ' · ' + entry.updated;
+
+          meta.appendChild(pill);
+          meta.appendChild(stamp);
+          card.appendChild(title);
+          card.appendChild(summary);
+          card.appendChild(meta);
+          grid.appendChild(card);
+        });
+      }
+
+      function setViewport(viewport) {
+        root.setAttribute('data-viewport', viewport);
+        document.querySelectorAll('[data-viewport-btn]').forEach(function (btn) {
+          btn.setAttribute('aria-pressed', String(btn.getAttribute('data-viewport-btn') === viewport));
+        });
+        announce('Viewport switched to ' + viewport);
+      }
+
+      function setTheme(theme) {
+        root.setAttribute('data-theme', theme);
+        document.querySelectorAll('[data-theme-btn]').forEach(function (btn) {
+          btn.setAttribute('aria-pressed', String(btn.getAttribute('data-theme-btn') === theme));
+        });
+        announce('Theme switched to ' + theme);
+      }
+
+      function setUiState(stateName) {
+        document.querySelectorAll('[data-state-btn]').forEach(function (btn) {
+          btn.setAttribute('aria-pressed', String(btn.getAttribute('data-state-btn') === stateName));
+        });
+        ['populated', 'empty', 'loading', 'error'].forEach(function (key) {
+          const panel = document.getElementById('panel-' + key);
+          if (panel) {
+            panel.classList.toggle('is-active', key === stateName);
+          }
+        });
+        announce('Preview state switched to ' + stateName);
+      }
+
+      function addSimulatedEntry() {
+        const entryId = 'SIM-' + String(nextId++);
+        simulatedEntries.unshift({
+          id: entryId,
+          title: 'Simulated Preview Entry ' + entryId,
+          summary: 'Added inside the isolated preview shell to test interactive creation feedback.',
+          tag: 'Simulated',
+          updated: 'just now'
+        });
+        filterInput.value = '';
+        setUiState('populated');
+        renderEntries('');
+        showToast('Added ' + entryId + ' in simulated preview state.');
+      }
+
+      document.querySelectorAll('[data-viewport-btn]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          setViewport(btn.getAttribute('data-viewport-btn'));
+        });
+      });
+
+      document.querySelectorAll('[data-theme-btn]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          setTheme(btn.getAttribute('data-theme-btn'));
+        });
+      });
+
+      document.querySelectorAll('[data-state-btn]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          setUiState(btn.getAttribute('data-state-btn'));
+        });
+      });
+
+      filterInput.addEventListener('input', function () {
+        renderEntries(filterInput.value);
+      });
+
+      document.getElementById('primary-action-btn').addEventListener('click', addSimulatedEntry);
+      document.getElementById('empty-cta-btn').addEventListener('click', addSimulatedEntry);
+      document.getElementById('retry-recovery-btn').addEventListener('click', function () {
+        setUiState('populated');
+        showToast('Recovered cleanly from simulated error state.');
+      });
+
+      renderEntries('');
+    })();
+  </script>
+</body>
+</html>

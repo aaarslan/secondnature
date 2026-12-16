@@ -1,0 +1,390 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { sha256Hex } from './hygiene.js';
+import { ProjectState, SecondnatureError } from './types.js';
+
+const LOCK_TIMEOUT_MS = 5000;
+const LOCK_STALE_MS = 30000;
+const LOCK_RETRY_MS = 25;
+
+export interface ProjectPaths {
+  projectDir: string;
+  briefPath: string;
+  decisionsPath: string;
+  planPath: string;
+  tasksPath: string;
+  lockPath: string;
+  previewsDir: string;
+}
+
+export function resolveDataRoot(overrideRoot?: string): string {
+  if (overrideRoot && overrideRoot.trim().length > 0) {
+    return path.resolve(overrideRoot);
+  }
+  if (process.env.SECONDNATURE_DATA_DIR && process.env.SECONDNATURE_DATA_DIR.trim().length > 0) {
+    return path.resolve(process.env.SECONDNATURE_DATA_DIR);
+  }
+  if (process.env.PLUGIN_DATA && process.env.PLUGIN_DATA.trim().length > 0) {
+    return path.resolve(process.env.PLUGIN_DATA);
+  }
+  return path.join(os.homedir(), '.local', 'share', 'secondnature');
+}
+
+export function computeProjectId(workspacePath: string): string {
+  const real = fs.existsSync(workspacePath)
+    ? fs.realpathSync(workspacePath)
+    : path.resolve(workspacePath);
+  return sha256Hex(real).slice(0, 16);
+}
+
+export function getProjectPaths(workspacePath: string, dataRoot?: string): ProjectPaths {
+  const root = resolveDataRoot(dataRoot);
+  const projectId = computeProjectId(workspacePath);
+  const projectDir = path.join(root, 'projects', projectId);
+  return {
+    projectDir,
+    briefPath: path.join(projectDir, 'brief.md'),
+    decisionsPath: path.join(projectDir, 'decisions.md'),
+    planPath: path.join(projectDir, 'plan.md'),
+    tasksPath: path.join(projectDir, 'tasks.json'),
+    lockPath: path.join(projectDir, '.lock'),
+    previewsDir: path.join(projectDir, 'previews')
+  };
+}
+
+export function atomicWriteFile(filePath: string, content: string): void {
+  const dir = path.dirname(filePath);
+  fs.mkdirSync(dir, { recursive: true });
+  const tempPath = path.join(
+    dir,
+    `.${path.basename(filePath)}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2)}.tmp`
+  );
+  let fd: number | undefined;
+  try {
+    fd = fs.openSync(tempPath, 'w', 0o600);
+    fs.writeSync(fd, content, 0, 'utf8');
+    fs.fsyncSync(fd);
+    fs.closeSync(fd);
+    fd = undefined;
+    fs.renameSync(tempPath, filePath);
+  } catch (error) {
+    if (fd !== undefined) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        undefined;
+      }
+    }
+    try {
+      if (fs.existsSync(tempPath)) {
+        fs.unlinkSync(tempPath);
+      }
+    } catch {
+      undefined;
+    }
+    throw error;
+  }
+}
+
+function isProcessAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) {
+    return false;
+  }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    const err = error as NodeJS.ErrnoException;
+    return err.code === 'EPERM';
+  }
+}
+
+function tryClearStaleLock(lockPath: string): boolean {
+  try {
+    const stat = fs.statSync(lockPath);
+    const ageMs = Date.now() - stat.mtimeMs;
+    const raw = fs.readFileSync(lockPath, 'utf8');
+    let holderPid = -1;
+    try {
+      const parsed = JSON.parse(raw) as { pid?: number };
+      if (typeof parsed.pid === 'number') {
+        holderPid = parsed.pid;
+      }
+    } catch {
+      undefined;
+    }
+    if (ageMs > LOCK_STALE_MS || (holderPid > 0 && !isProcessAlive(holderPid))) {
+      fs.unlinkSync(lockPath);
+      return true;
+    }
+  } catch {
+    return true;
+  }
+  return false;
+}
+
+function sleepSync(ms: number): void {
+  const view = new Int32Array(new SharedArrayBuffer(4));
+  Atomics.wait(view, 0, 0, ms);
+}
+
+export function withProjectLock<T>(paths: ProjectPaths, fn: () => T): T {
+  fs.mkdirSync(paths.projectDir, { recursive: true });
+  const deadline = Date.now() + LOCK_TIMEOUT_MS;
+  let acquired = false;
+
+  while (Date.now() < deadline) {
+    try {
+      const fd = fs.openSync(paths.lockPath, 'wx', 0o600);
+      fs.writeSync(
+        fd,
+        JSON.stringify({ pid: process.pid, acquiredAt: new Date().toISOString() }),
+        0,
+        'utf8'
+      );
+      fs.closeSync(fd);
+      acquired = true;
+      break;
+    } catch (error) {
+      const err = error as NodeJS.ErrnoException;
+      if (err.code !== 'EEXIST') {
+        throw error;
+      }
+      if (!tryClearStaleLock(paths.lockPath)) {
+        sleepSync(LOCK_RETRY_MS);
+      }
+    }
+  }
+
+  if (!acquired) {
+    throw new SecondnatureError(
+      'LOCK_TIMEOUT',
+      'Timed out waiting for exclusive Secondnature project state lock.',
+      { lockPath: paths.lockPath }
+    );
+  }
+
+  try {
+    return fn();
+  } finally {
+    try {
+      fs.unlinkSync(paths.lockPath);
+    } catch {
+      undefined;
+    }
+  }
+}
+
+export function renderBriefMarkdown(state: ProjectState): string {
+  const lines: string[] = [
+    '# Project Brief',
+    '',
+    `- Project ID: \`${state.projectId}\``,
+    `- Workspace: \`${state.workspacePath}\``,
+    `- Assignment: \`${state.assignmentType}\``,
+    `- Phase: \`${state.phase}\``,
+    `- UI Product: \`${state.hasUi ? 'yes' : 'no'}\``,
+    '',
+    '## Original Request (Verbatim)',
+    '',
+    '```text',
+    state.originalRequest,
+    '```',
+    '',
+    '## Requirements',
+    ''
+  ];
+
+  if (state.requirements.length === 0) {
+    lines.push('_None recorded yet._');
+  } else {
+    for (const req of state.requirements) {
+      lines.push(`### ${req.id} [${req.status}, rev ${req.revision}]`);
+      lines.push(req.text);
+      if (req.acceptanceCriteria.length > 0) {
+        lines.push('');
+        lines.push('Acceptance criteria:');
+        for (const criterion of req.acceptanceCriteria) {
+          lines.push(`- ${criterion}`);
+        }
+      }
+      lines.push('');
+    }
+  }
+
+  lines.push('## Open Questions', '');
+  if (state.openQuestions.length === 0) {
+    lines.push('_None._', '');
+  } else {
+    for (const q of state.openQuestions) {
+      lines.push(`- ${q}`);
+    }
+    lines.push('');
+  }
+
+  lines.push('## Approved Amendments', '');
+  if (state.amendments.length === 0) {
+    lines.push('_None._', '');
+  } else {
+    for (const am of state.amendments) {
+      lines.push(`- **${am.id}** (${am.createdAt}): ${am.summary}`);
+      lines.push(`  - Verbatim: ${am.verbatimText}`);
+    }
+    lines.push('');
+  }
+
+  return `${lines.join('\n').trimEnd()}\n`;
+}
+
+export function renderDecisionsMarkdown(state: ProjectState): string {
+  const lines: string[] = [
+    '# Research & Decisions',
+    '',
+    '## Research Findings',
+    ''
+  ];
+
+  if (state.research.length === 0) {
+    lines.push('_No research recorded yet._', '');
+  } else {
+    for (const finding of state.research) {
+      lines.push(`### ${finding.id}: ${finding.topic}`);
+      lines.push(finding.conclusion);
+      if (finding.sources.length > 0) {
+        lines.push('');
+        lines.push('Sources:');
+        for (const src of finding.sources) {
+          const label = src.title ? `${src.title} (${src.url})` : src.url;
+          lines.push(`- ${label} — retrieved ${src.retrievedAt}`);
+        }
+      }
+      if (finding.alternatives.length > 0) {
+        lines.push('');
+        lines.push(`Alternatives: ${finding.alternatives.join('; ')}`);
+      }
+      if (finding.constraints.length > 0) {
+        lines.push('');
+        lines.push(`Constraints: ${finding.constraints.join('; ')}`);
+      }
+      lines.push('');
+    }
+  }
+
+  lines.push('## Recorded Decisions', '');
+  if (state.decisions.length === 0) {
+    lines.push('_No decisions recorded yet._', '');
+  } else {
+    for (const dec of state.decisions) {
+      lines.push(`### ${dec.id}: ${dec.question}`);
+      lines.push(`- Chosen: ${dec.chosen} (decided by: ${dec.decidedBy})`);
+      lines.push(`- Recommended: ${dec.recommendation}`);
+      if (dec.alternatives.length > 0) {
+        lines.push(`- Alternatives: ${dec.alternatives.join('; ')}`);
+      }
+      lines.push(`- Consequences: ${dec.consequences}`);
+      lines.push(`- Recorded: ${dec.createdAt}`);
+      lines.push('');
+    }
+  }
+
+  return `${lines.join('\n').trimEnd()}\n`;
+}
+
+export function renderPlanMarkdown(state: ProjectState): string {
+  const bothSealed = Boolean(state.sealedPlans.A && state.sealedPlans.B);
+  const lines: string[] = [
+    '# Architecture Plan',
+    '',
+    `- Plan A submitted: \`${state.sealedPlans.A ? 'yes' : 'no'}\``,
+    `- Plan B submitted: \`${state.sealedPlans.B ? 'yes' : 'no'}\``,
+    `- Critic review complete: \`${state.planReview ? 'yes' : 'no'}\``,
+    ''
+  ];
+
+  if (!bothSealed && (state.sealedPlans.A || state.sealedPlans.B)) {
+    lines.push('_Independent plan contents remain sealed until both Planner A and Planner B submit._', '');
+  }
+
+  if (state.planReview) {
+    lines.push(
+      `## Selected Plan: ${state.planReview.selectedTitle}`,
+      '',
+      `- Decision: \`${state.planReview.decision}\``,
+      `- Critic worker: \`${state.planReview.reviewerWorkerId}\``,
+      `- Reviewed at: ${state.planReview.reviewedAt}`,
+      '',
+      '### Architecture',
+      '',
+      state.planReview.selectedArchitecture,
+      '',
+      '### Rationale',
+      '',
+      state.planReview.rationale,
+      ''
+    );
+
+    if (state.planReview.tradeOffs.length > 0) {
+      lines.push('### Key Trade-offs', '');
+      for (const tradeOff of state.planReview.tradeOffs) {
+        lines.push(`- ${tradeOff}`);
+      }
+      lines.push('');
+    }
+  }
+
+  if (state.preview) {
+    lines.push(
+      '## Preview',
+      '',
+      `- Kind: \`${state.preview.kind}\``,
+      `- Location: \`${state.preview.location}\``,
+      `- Isolated from production: \`${state.preview.isolatedFromProduction}\``,
+      `- Simulations labeled: \`${state.preview.simulationsLabeled}\``,
+      `- Content hash: \`${state.preview.contentHash}\``,
+      '',
+      state.preview.summary,
+      ''
+    );
+  }
+
+  const latestProposal = state.proposals[state.proposals.length - 1];
+  if (latestProposal) {
+    lines.push(
+      `## Proposal Revision ${latestProposal.revision}`,
+      '',
+      `- Hash: \`${latestProposal.proposalHash}\``,
+      `- Approved: \`${latestProposal.approvedAt ? latestProposal.approvedAt : 'no'}\``,
+      `- Invalidated: \`${latestProposal.invalidatedReason ?? 'no'}\``,
+      '',
+      latestProposal.scopeSummary,
+      ''
+    );
+  }
+
+  return `${lines.join('\n').trimEnd()}\n`;
+}
+
+export function loadProjectState(paths: ProjectPaths): ProjectState | undefined {
+  if (!fs.existsSync(paths.tasksPath)) {
+    return undefined;
+  }
+  const raw = fs.readFileSync(paths.tasksPath, 'utf8');
+  try {
+    return JSON.parse(raw) as ProjectState;
+  } catch (error) {
+    throw new SecondnatureError(
+      'CORRUPT_STATE',
+      'Failed to parse Secondnature tasks.json state file.',
+      { tasksPath: paths.tasksPath, cause: error instanceof Error ? error.message : String(error) }
+    );
+  }
+}
+
+export function saveProjectState(paths: ProjectPaths, state: ProjectState): void {
+  state.updatedAt = new Date().toISOString();
+  atomicWriteFile(paths.tasksPath, `${JSON.stringify(state, null, 2)}\n`);
+  atomicWriteFile(paths.briefPath, renderBriefMarkdown(state));
+  atomicWriteFile(paths.decisionsPath, renderDecisionsMarkdown(state));
+  atomicWriteFile(paths.planPath, renderPlanMarkdown(state));
+}

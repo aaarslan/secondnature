@@ -1,0 +1,41 @@
+---
+name: secondnature-review
+description: Standalone Secondnature independent code, edge-case, hygiene, and visual UX review service — runs both verbatim owner final review prompts in isolated reviewer contexts without modifying repository files.
+---
+
+# Secondnature Independent Review Service
+
+Use this skill when the user asks for an independent engineering review, pre-merge audit, edge-case hunt, or craft/hygiene check of existing work. Strictly honor review-only scope: **never edit files or apply fixes** unless the user subsequently authorizes edits.
+
+## Verbatim Independent Review Prompts
+
+Both independent reviewers MUST evaluate the target revision directly against these exact owner-supplied questions:
+
+### Review A — Independent Maintainer Review
+> If you were the reviewer and long-term maintainer of this repository, would you approve and merge this PR? Independently evaluate the implementation against the original requirements and the existing codebase. Identify any reasons you would hesitate to merge it, explain their practical implications, and support your findings with evidence from the code.
+
+### Review B — Evidence-Based Edge Case Discovery
+> Identify any edge cases, failure modes, or unintended behaviors that the implementation may have overlooked. For every finding, provide concrete evidence that a real user or system can encounter it. Trace the execution path, establish the necessary preconditions, and demonstrate the observable consequences. Clearly distinguish reproducible defects from theoretical concerns.
+
+## Workflow
+
+1. **Initialize or Attach (`sn_project_init` / `sn_project_status`):**
+   - If reviewing an existing Secondnature project, inspect current state via `sn_project_status`.
+   - Otherwise initialize read-only tracking via `sn_project_init` with `workspacePath`, verbatim `originalRequest`, `assignmentType: "review"`, and `hasUi`.
+   - When recording structured verdicts via `secondnature-core`, lock the reviewed revision identity first via `sn_verify_delivery` (`action: "record_manifest"`).
+2. **Launch Two Independent Reviewers in Parallel:**
+   - Assign strictly distinct `reviewerWorkerId` values (neither may be an implementing author, and neither sees the other's report prior to submission):
+     - Reviewer A following [final-review-maintainer.md](../secondnature/references/roles/final-review-maintainer.md) -> `sn_verify_delivery` (`action: "record_review"`, `reviewType: "maintainer"`).
+     - Reviewer B following [final-review-edge-cases.md](../secondnature/references/roles/final-review-edge-cases.md) -> `sn_verify_delivery` (`action: "record_review"`, `reviewType: "edge_cases"`).
+   - Both reviewers explicitly verify **product fidelity** (alignment with original requirements and zero drift), **engineering economy** (minimal dependencies, zero stray comments under [SECONDNATURE.md](../secondnature/references/templates/SECONDNATURE.md) `commentPolicy`, zero low-value test bloat, clean removal of dead code), and **real-world usability**.
+3. **Static Hygiene & Drift Check:**
+   - Verify changed source files against the active `commentPolicy` (default `none`), check for duplicate `.git` clones or workspace storage bloat, and verify unrelated uncommitted work was not disturbed.
+4. **Running-App Visual UX Check (UI Targets Only):**
+   - If the target has a UI and a graphical surface is available, run [visual-ux-inspector.md](../secondnature/references/roles/visual-ux-inspector.md) against all 7 dimensions in [visual-ux-rubric.md](../secondnature/references/rubrics/visual-ux-rubric.md) (`sn_verify_delivery`, `action: "record_visual_qa"`).
+   - If no graphical surface is available, disclose `UNVERIFIED_VISUAL` honestly.
+5. **Present Consolidated Independent Report:**
+   - Deliver a clear verdict (`approve` or `block`) organized by:
+     - Blocking defects (with file/line evidence, preconditions, execution path, and observable consequences)
+     - Non-blocking findings and hygiene/craft notes
+     - Theoretical concerns (strictly separated from reproducible defects)
+     - Unverified surfaces or open risks

@@ -1,0 +1,19 @@
+{
+  "name": "secondnature",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "build": "npm --workspace=@secondnature/core run build && npm --workspace=@secondnature/codex-plugin run build",
+    "package:codex": "npm --workspace=@secondnature/core run build && npm --workspace=@secondnature/codex-plugin run package",
+    "typecheck": "npm --workspace=@secondnature/core run typecheck && npm --workspace=@secondnature/codex-plugin run typecheck",
+    "test": "npm --workspace=@secondnature/core run test && npm --workspace=@secondnature/codex-plugin run test"
+  }
+}

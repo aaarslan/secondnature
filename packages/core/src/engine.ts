@@ -1,0 +1,2071 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { loadProjectConfig, mergeStructuralLimits } from './config.js';
+import {
+  captureGitBaseline,
+  measureWorkspaceFootprint,
+  normalizeRepoPath,
+  pathsOverlap,
+  runHygieneScan,
+  sha256Hex
+} from './hygiene.js';
+import {
+  computeProjectId,
+  getProjectPaths,
+  loadProjectState,
+  ProjectPaths,
+  saveProjectState,
+  withProjectLock
+} from './storage.js';
+import {
+  AssignmentType,
+  DecisionRecord,
+  DeliveryManifest,
+  EndOfPhaseTestEvidence,
+  FinalReviewEvidence,
+  HygieneReport,
+  PlanDecision,
+  PlanReview,
+  PreviewArtifact,
+  ProjectPhase,
+  ProjectState,
+  ProposalRecord,
+  RequirementRecord,
+  ResearchSource,
+  SealedPlan,
+  SecondnatureError,
+  StructuralLimits,
+  TicketRecord,
+  TicketStatus,
+  VisualQaEvidence,
+  VisualRubric
+} from './types.js';
+
+export interface ProjectInitInput {
+  workspacePath: string;
+  originalRequest: string;
+  assignmentType?: AssignmentType;
+  hasUi?: boolean;
+  initialRequirements?: Array<{
+    id?: string;
+    text: string;
+    acceptanceCriteria?: string[];
+  }>;
+  limitOverrides?: Partial<StructuralLimits>;
+  dataRoot?: string;
+}
+
+export interface ProjectStatusInput {
+  workspacePath: string;
+  reconcileExpiredLeases?: boolean;
+  releaseLeaseId?: string;
+  pausePhase?: 'PAUSED_USER' | 'STOPPED_LIMIT' | 'BLOCKED_PERMISSION';
+  resume?: boolean;
+  dataRoot?: string;
+}
+
+export interface RecordResearchInput {
+  workspacePath: string;
+  topic: string;
+  conclusion: string;
+  sources: Array<{ url: string; title?: string; retrievedAt?: string }>;
+  alternatives?: string[];
+  constraints?: string[];
+  dataRoot?: string;
+}
+
+export interface UpdateBriefInput {
+  workspacePath: string;
+  mode: 'clarify' | 'amend';
+  requirements?: Array<{
+    id: string;
+    text: string;
+    status?: 'active' | 'amended' | 'removed';
+    acceptanceCriteria?: string[];
+  }>;
+  decisions?: Array<{
+    question: string;
+    recommendation: string;
+    chosen: string;
+    alternatives?: string[];
+    consequences: string;
+    decidedBy: 'user' | 'engineering';
+  }>;
+  openQuestions?: string[];
+  amendment?: {
+    summary: string;
+    verbatimText: string;
+    affectedRequirementIds: string[];
+  };
+  dataRoot?: string;
+}
+
+export interface PlanSubmitInput {
+  workspacePath: string;
+  slot: 'A' | 'B';
+  workerId: string;
+  title: string;
+  summary: string;
+  architecture: string;
+  tradeOffs: string[];
+  risks: string[];
+  dependencies: string[];
+  dataRoot?: string;
+}
+
+export interface PlanFinalizeInput {
+  workspacePath: string;
+  action: 'unlock' | 'record_review';
+  reviewerWorkerId: string;
+  decision?: PlanDecision;
+  selectedTitle?: string;
+  selectedArchitecture?: string;
+  rationale?: string;
+  criteriaAssessment?: Record<string, string>;
+  tradeOffs?: string[];
+  dataRoot?: string;
+}
+
+export interface TicketUpsertItem {
+  id: string;
+  title: string;
+  description: string;
+  discipline: string;
+  requirementIds: string[];
+  isTechnicalDependency?: boolean;
+  technicalJustification?: string;
+  dependencies?: string[];
+  ownedPaths: string[];
+  interfaces?: string[];
+  acceptanceCriteria: string[];
+  withdraw?: boolean;
+}
+
+export interface TicketUpsertInput {
+  workspacePath: string;
+  tickets: TicketUpsertItem[];
+  dataRoot?: string;
+}
+
+export interface ProposalCreateInput {
+  workspacePath: string;
+  scopeSummary: string;
+  exclusions: string[];
+  risks: string[];
+  preview: {
+    kind: 'interactive_ui' | 'nonvisual_demo';
+    location: string;
+    summary: string;
+    journeys: string[];
+    simulationsLabeled: boolean;
+    isolatedFromProduction: boolean;
+    contentHash?: string;
+  };
+  dataRoot?: string;
+}
+
+export interface ProposalApproveInput {
+  workspacePath: string;
+  proposalHash: string;
+  approved: boolean;
+  approvalNote?: string;
+  dataRoot?: string;
+}
+
+export interface TicketClaimInput {
+  workspacePath: string;
+  ticketId: string;
+  workerId: string;
+  role: 'specialist' | 'qa' | 'integrator';
+  parentLeaseId?: string;
+  dataRoot?: string;
+}
+
+export interface TicketTransitionInput {
+  workspacePath: string;
+  ticketId: string;
+  leaseId?: string;
+  workerId: string;
+  targetStatus: 'IN_QA' | 'ACCEPTED' | 'REJECTED' | 'INTEGRATED' | 'REOPENED';
+  summary?: string;
+  evidence?: string;
+  failureSignature?: string;
+  dataRoot?: string;
+}
+
+export interface VerifyDeliveryInput {
+  workspacePath: string;
+  action: 'record_manifest' | 'record_tests' | 'record_review' | 'record_visual_qa' | 'evaluate';
+  manifest?: {
+    revisionId: string;
+    gitHead?: string;
+    changedFiles: string[];
+    artifactPaths: string[];
+    environment: string;
+  };
+  tests?: {
+    testerWorkerId: string;
+    revisionId: string;
+    summary: string;
+    suites: Array<{
+      name: string;
+      kind: 'e2e' | 'integration' | 'regression';
+      requirementIds: string[];
+      passed: boolean;
+      details: string;
+    }>;
+  };
+  review?: {
+    reviewType: 'maintainer' | 'edge_cases';
+    reviewerWorkerId: string;
+    revisionId: string;
+    verdict: 'approve' | 'block';
+    productFidelityChecked: boolean;
+    engineeringEconomyChecked: boolean;
+    usabilityChecked: boolean;
+    findings: Array<{
+      severity: 'blocking' | 'non_blocking' | 'theoretical';
+      summary: string;
+      evidence: string;
+      preconditions?: string;
+      executionPath?: string;
+      resolved: boolean;
+    }>;
+  };
+  visualQa?: {
+    reviewerWorkerId: string;
+    revisionId: string;
+    surface: string;
+    applicable: boolean;
+    rubric: VisualRubric;
+    findings: string[];
+  };
+  hygieneFiles?: string[];
+  dataRoot?: string;
+}
+
+function canonicalHash(value: unknown): string {
+  return sha256Hex(JSON.stringify(value));
+}
+
+function assertWorkspaceDir(workspacePath: string): string {
+  const resolved = path.resolve(workspacePath);
+  if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
+    throw new SecondnatureError('INVALID_WORKSPACE', 'Workspace path does not exist or is not a directory.', {
+      workspacePath: resolved
+    });
+  }
+  return fs.realpathSync(resolved);
+}
+
+function requireState(paths: ProjectPaths): ProjectState {
+  const state = loadProjectState(paths);
+  if (!state) {
+    throw new SecondnatureError(
+      'PROJECT_NOT_INITIALIZED',
+      'No Secondnature project found for this workspace. Call sn_project_init first.',
+      { tasksPath: paths.tasksPath }
+    );
+  }
+  return state;
+}
+
+function computeBriefHash(state: ProjectState): string {
+  return canonicalHash({
+    originalRequest: state.originalRequest,
+    requirements: state.requirements.map((r) => ({
+      id: r.id,
+      text: r.text,
+      status: r.status,
+      revision: r.revision,
+      acceptanceCriteria: r.acceptanceCriteria
+    })),
+    decisions: state.decisions.map((d) => ({
+      id: d.id,
+      question: d.question,
+      chosen: d.chosen,
+      decidedBy: d.decidedBy
+    })),
+    research: state.research.map((f) => ({
+      id: f.id,
+      topic: f.topic,
+      conclusion: f.conclusion
+    }))
+  });
+}
+
+function computeTicketsHash(tickets: TicketRecord[]): string {
+  const active = tickets
+    .filter((t) => t.status !== 'WITHDRAWN')
+    .map((t) => ({
+      id: t.id,
+      title: t.title,
+      discipline: t.discipline,
+      requirementIds: [...t.requirementIds].sort(),
+      isTechnicalDependency: t.isTechnicalDependency,
+      dependencies: [...t.dependencies].sort(),
+      ownedPaths: [...t.ownedPaths].sort(),
+      interfaces: [...t.interfaces].sort(),
+      acceptanceCriteria: t.acceptanceCriteria
+    }))
+    .sort((a, b) => a.id.localeCompare(b.id));
+  return canonicalHash(active);
+}
+
+function isDependencySatisfied(status: TicketStatus): boolean {
+  return status === 'ACCEPTED' || status === 'INTEGRATED' || status === 'VERIFIED';
+}
+
+function refreshReadyTickets(state: ProjectState): void {
+  const byId = new Map<string, TicketRecord>();
+  for (const ticket of state.tickets) {
+    byId.set(ticket.id, ticket);
+  }
+  for (const ticket of state.tickets) {
+    if (ticket.status !== 'PENDING') {
+      continue;
+    }
+    const depsReady = ticket.dependencies.every((depId) => {
+      const dep = byId.get(depId);
+      return dep !== undefined && isDependencySatisfied(dep.status);
+    });
+    if (depsReady) {
+      ticket.status = 'READY';
+    }
+  }
+}
+
+function detectDependencyCycles(tickets: TicketRecord[]): string[] | undefined {
+  const active = new Map<string, TicketRecord>();
+  for (const t of tickets) {
+    if (t.status !== 'WITHDRAWN') {
+      active.set(t.id, t);
+    }
+  }
+
+  const visiting = new Set<string>();
+  const visited = new Set<string>();
+
+  function dfs(id: string, stack: string[]): string[] | undefined {
+    if (visiting.has(id)) {
+      const idx = stack.indexOf(id);
+      return [...stack.slice(idx), id];
+    }
+    if (visited.has(id)) {
+      return undefined;
+    }
+    visiting.add(id);
+    const ticket = active.get(id);
+    if (ticket) {
+      for (const dep of ticket.dependencies) {
+        const cycle = dfs(dep, [...stack, id]);
+        if (cycle) {
+          return cycle;
+        }
+      }
+    }
+    visiting.delete(id);
+    visited.add(id);
+    return undefined;
+  }
+
+  for (const id of active.keys()) {
+    const cycle = dfs(id, []);
+    if (cycle) {
+      return cycle;
+    }
+  }
+  return undefined;
+}
+
+function findAffectedTicketsTransitively(tickets: TicketRecord[], requirementIds: Set<string>): Set<string> {
+  const affected = new Set<string>();
+  for (const t of tickets) {
+    if (t.status === 'WITHDRAWN') {
+      continue;
+    }
+    if (t.requirementIds.some((reqId) => requirementIds.has(reqId))) {
+      affected.add(t.id);
+    }
+  }
+
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const t of tickets) {
+      if (t.status === 'WITHDRAWN' || affected.has(t.id)) {
+        continue;
+      }
+      if (t.dependencies.some((depId) => affected.has(depId))) {
+        affected.add(t.id);
+        changed = true;
+      }
+    }
+  }
+  return affected;
+}
+
+function activeLeases(state: ProjectState): Array<{ ticketId: string; lease: NonNullable<TicketRecord['activeLease']>; expired: boolean }> {
+  const now = Date.now();
+  const result: Array<{ ticketId: string; lease: NonNullable<TicketRecord['activeLease']>; expired: boolean }> = [];
+  for (const ticket of state.tickets) {
+    if (ticket.activeLease) {
+      const expiresAtMs = Date.parse(ticket.activeLease.expiresAt);
+      result.push({
+        ticketId: ticket.id,
+        lease: ticket.activeLease,
+        expired: Number.isFinite(expiresAtMs) && expiresAtMs <= now
+      });
+    }
+  }
+  return result;
+}
+
+function getLatestProposal(state: ProjectState): ProposalRecord | undefined {
+  return state.proposals[state.proposals.length - 1];
+}
+
+function hashFileOrDirectory(targetPath: string, maxMb: number): { hash: string; sizeMb: number } {
+  const stat = fs.statSync(targetPath);
+  let totalBytes = 0;
+  const parts: string[] = [];
+
+  function walk(current: string, base: string): void {
+    const st = fs.statSync(current);
+    if (st.isFile()) {
+      totalBytes += st.size;
+      const rel = path.relative(base, current) || path.basename(current);
+      parts.push(`${rel}:${sha256Hex(fs.readFileSync(current))}`);
+      return;
+    }
+    if (st.isDirectory()) {
+      const entries = fs.readdirSync(current).sort();
+      for (const name of entries) {
+        walk(path.join(current, name), base);
+      }
+    }
+  }
+
+  if (stat.isFile()) {
+    walk(targetPath, path.dirname(targetPath));
+  } else {
+    walk(targetPath, targetPath);
+  }
+
+  const sizeMb = Math.round((totalBytes / (1024 * 1024)) * 100) / 100;
+  if (sizeMb > maxMb) {
+    throw new SecondnatureError('PREVIEW_TOO_LARGE', 'Preview artifact exceeds configured size limit.', {
+      sizeMb,
+      maxPreviewMb: maxMb,
+      targetPath
+    });
+  }
+  return { hash: sha256Hex(parts.join('\n')), sizeMb };
+}
+
+function buildCompactStatus(state: ProjectState, paths: ProjectPaths): Record<string, unknown> {
+  const leases = activeLeases(state);
+  const expired = leases.filter((l) => l.expired);
+  const counts: Record<string, number> = {};
+  for (const t of state.tickets) {
+    counts[t.status] = (counts[t.status] ?? 0) + 1;
+  }
+  const latestProposal = getLatestProposal(state);
+  const footprint = measureWorkspaceFootprint(state.workspacePath);
+  const diskDeltaMb = Math.max(0, Math.round((footprint.diskUsageMb - state.baseline.diskUsageMb) * 100) / 100);
+
+  return {
+    projectId: state.projectId,
+    workspacePath: state.workspacePath,
+    assignmentType: state.assignmentType,
+    hasUi: state.hasUi,
+    phase: state.phase,
+    originalRequest: state.originalRequest,
+    briefHash: computeBriefHash(state),
+    config: {
+      sourcePath: state.config.sourcePath ?? null,
+      commentPolicy: state.config.commentPolicy,
+      testingTiming: state.config.testingTiming,
+      structuralLimits: state.config.structuralLimits
+    },
+    requirementsCount: state.requirements.filter((r) => r.status === 'active').length,
+    openQuestionsCount: state.openQuestions.length,
+    researchCount: state.research.length,
+    decisionsCount: state.decisions.length,
+    plans: {
+      slotASubmitted: Boolean(state.sealedPlans.A),
+      slotBSubmitted: Boolean(state.sealedPlans.B),
+      criticReviewed: Boolean(state.planReview),
+      selectedTitle: state.planReview?.selectedTitle ?? null
+    },
+    proposal: latestProposal
+      ? {
+          revision: latestProposal.revision,
+          proposalHash: latestProposal.proposalHash,
+          approved: Boolean(latestProposal.approvedAt) && !latestProposal.invalidatedReason,
+          approvedAt: latestProposal.approvedAt ?? null,
+          invalidatedReason: latestProposal.invalidatedReason ?? null
+        }
+      : null,
+    tickets: {
+      total: state.tickets.length,
+      byStatus: counts,
+      escalatedIds: state.tickets.filter((t) => t.status === 'ESCALATED').map((t) => t.id),
+      readyIds: state.tickets.filter((t) => t.status === 'READY').map((t) => t.id)
+    },
+    leases: {
+      activeCount: leases.length,
+      maxConcurrentWorkers: state.config.structuralLimits.maxConcurrentWorkers,
+      expiredCount: expired.length,
+      items: leases.map((l) => ({
+        leaseId: l.lease.leaseId,
+        ticketId: l.ticketId,
+        workerId: l.lease.workerId,
+        role: l.lease.role,
+        depth: l.lease.depth,
+        expired: l.expired
+      }))
+    },
+    storage: {
+      baselineDiskMb: state.baseline.diskUsageMb,
+      diskDeltaMb,
+      maxDiskGrowthMb: state.config.structuralLimits.maxDiskGrowthMb,
+      duplicateRepoDirs: footprint.duplicateRepoDirs,
+      recordsDir: paths.projectDir
+    },
+    verification: {
+      deliveryRevision: state.deliveryManifest?.revisionId ?? null,
+      testsRecorded: Boolean(state.endOfPhaseTests),
+      testsPassed: state.endOfPhaseTests?.passed ?? false,
+      maintainerReviewRecorded: Boolean(state.finalReviews.maintainer),
+      edgeCasesReviewRecorded: Boolean(state.finalReviews.edge_cases),
+      visualQaPassed: state.visualQa?.passed ?? false
+    }
+  };
+}
+
+export function projectInit(input: ProjectInitInput): Record<string, unknown> {
+  const workspacePath = assertWorkspaceDir(input.workspacePath);
+  const paths = getProjectPaths(workspacePath, input.dataRoot);
+
+  return withProjectLock(paths, () => {
+    const existing = loadProjectState(paths);
+    if (existing) {
+      existing.config = loadProjectConfig(workspacePath);
+      if (input.limitOverrides) {
+        existing.config.structuralLimits = mergeStructuralLimits(
+          existing.config.structuralLimits,
+          input.limitOverrides
+        );
+      }
+      saveProjectState(paths, existing);
+      return {
+        existing: true,
+        status: buildCompactStatus(existing, paths),
+        recordPaths: {
+          brief: paths.briefPath,
+          decisions: paths.decisionsPath,
+          plan: paths.planPath,
+          tasks: paths.tasksPath
+        }
+      };
+    }
+
+    const request = input.originalRequest;
+    if (!request || request.trim().length === 0) {
+      throw new SecondnatureError('EMPTY_REQUEST', 'originalRequest must be a non-empty string.');
+    }
+
+    const config = loadProjectConfig(workspacePath);
+    if (input.limitOverrides) {
+      config.structuralLimits = mergeStructuralLimits(config.structuralLimits, input.limitOverrides);
+    }
+
+    const now = new Date().toISOString();
+    const requirements: RequirementRecord[] = (input.initialRequirements ?? []).map((item, idx) => ({
+      id: item.id ?? `REQ-${String(idx + 1).padStart(2, '0')}`,
+      text: item.text,
+      status: 'active',
+      revision: 1,
+      source: 'original_request',
+      acceptanceCriteria: item.acceptanceCriteria ?? [],
+      createdAt: now,
+      updatedAt: now
+    }));
+
+    const state: ProjectState = {
+      schemaVersion: 1,
+      projectId: computeProjectId(workspacePath),
+      workspacePath,
+      assignmentType: input.assignmentType ?? 'full_build',
+      hasUi: input.hasUi ?? true,
+      phase: 'REQUESTED',
+      originalRequest: request,
+      createdAt: now,
+      updatedAt: now,
+      config,
+      baseline: captureGitBaseline(workspacePath),
+      requirements,
+      openQuestions: [],
+      amendments: [],
+      research: [],
+      decisions: [],
+      sealedPlans: {},
+      proposals: [],
+      tickets: [],
+      finalReviews: {},
+      totalWorkersClaimed: 0
+    };
+
+    saveProjectState(paths, state);
+    return {
+      existing: false,
+      status: buildCompactStatus(state, paths),
+      recordPaths: {
+        brief: paths.briefPath,
+        decisions: paths.decisionsPath,
+        plan: paths.planPath,
+        tasks: paths.tasksPath
+      }
+    };
+  });
+}
+
+export function projectStatus(input: ProjectStatusInput): Record<string, unknown> {
+  const workspacePath = assertWorkspaceDir(input.workspacePath);
+  const paths = getProjectPaths(workspacePath, input.dataRoot);
+
+  return withProjectLock(paths, () => {
+    const state = requireState(paths);
+    const releasedLeases: string[] = [];
+
+    if (input.reconcileExpiredLeases) {
+      for (const item of activeLeases(state)) {
+        if (item.expired) {
+          const ticket = state.tickets.find((t) => t.id === item.ticketId);
+          if (ticket && ticket.activeLease) {
+            releasedLeases.push(ticket.activeLease.leaseId);
+            ticket.activeLease = undefined;
+            if (ticket.status === 'IN_PROGRESS') {
+              ticket.status = 'REOPENED';
+            }
+          }
+        }
+      }
+    }
+
+    if (input.releaseLeaseId) {
+      for (const ticket of state.tickets) {
+        if (ticket.activeLease?.leaseId === input.releaseLeaseId) {
+          releasedLeases.push(ticket.activeLease.leaseId);
+          ticket.activeLease = undefined;
+          if (ticket.status === 'IN_PROGRESS') {
+            ticket.status = 'REOPENED';
+          }
+        }
+      }
+    }
+
+    if (input.pausePhase) {
+      state.phase = input.pausePhase;
+    } else if (input.resume) {
+      state.config = loadProjectConfig(workspacePath);
+      const latest = getLatestProposal(state);
+      if (latest?.invalidatedReason) {
+        state.phase = 'CHANGE_REVIEW';
+      } else if (latest && !latest.approvedAt) {
+        state.phase = 'AWAITING_APPROVAL';
+      } else if (latest && latest.approvedAt) {
+        const allIntegrated =
+          state.tickets.length > 0 &&
+          state.tickets
+            .filter((t) => t.status !== 'WITHDRAWN')
+            .every((t) => t.status === 'INTEGRATED' || t.status === 'VERIFIED');
+        state.phase = allIntegrated ? 'TESTING' : 'IMPLEMENTING';
+      } else if (state.planReview) {
+        state.phase = 'PLANNING';
+      } else if (state.research.length > 0) {
+        state.phase = 'CLARIFYING';
+      } else {
+        state.phase = 'REQUESTED';
+      }
+    }
+
+    if (releasedLeases.length > 0 || input.pausePhase || input.resume) {
+      saveProjectState(paths, state);
+    }
+
+    return {
+      releasedLeases,
+      status: buildCompactStatus(state, paths)
+    };
+  });
+}
+
+export function recordResearch(input: RecordResearchInput): Record<string, unknown> {
+  const workspacePath = assertWorkspaceDir(input.workspacePath);
+  const paths = getProjectPaths(workspacePath, input.dataRoot);
+
+  return withProjectLock(paths, () => {
+    const state = requireState(paths);
+    if (!input.sources || input.sources.length === 0) {
+      throw new SecondnatureError('MISSING_SOURCES', 'Research findings must cite at least one primary source.');
+    }
+
+    const now = new Date().toISOString();
+    const sources: ResearchSource[] = input.sources.map((s) => ({
+      url: s.url,
+      title: s.title,
+      retrievedAt: s.retrievedAt ?? now
+    }));
+
+    const id = `RES-${String(state.research.length + 1).padStart(2, '0')}`;
+    state.research.push({
+      id,
+      topic: input.topic,
+      conclusion: input.conclusion,
+      sources,
+      alternatives: input.alternatives ?? [],
+      constraints: input.constraints ?? [],
+      createdAt: now
+    });
+
+    if (state.phase === 'REQUESTED') {
+      state.phase = 'RESEARCHING';
+    }
+
+    saveProjectState(paths, state);
+    return {
+      findingId: id,
+      researchCount: state.research.length,
+      phase: state.phase,
+      briefHash: computeBriefHash(state)
+    };
+  });
+}
+
+export function updateBrief(input: UpdateBriefInput): Record<string, unknown> {
+  const workspacePath = assertWorkspaceDir(input.workspacePath);
+  const paths = getProjectPaths(workspacePath, input.dataRoot);
+
+  return withProjectLock(paths, () => {
+    const state = requireState(paths);
+    const now = new Date().toISOString();
+
+    if (input.mode === 'amend') {
+      if (!input.amendment || !input.amendment.summary.trim() || !input.amendment.verbatimText.trim()) {
+        throw new SecondnatureError(
+          'INVALID_AMENDMENT',
+          'Amendment mode requires amendment.summary and amendment.verbatimText.'
+        );
+      }
+    }
+
+    if (input.requirements) {
+      for (const req of input.requirements) {
+        const existing = state.requirements.find((r) => r.id === req.id);
+        if (existing) {
+          existing.text = req.text;
+          existing.status = req.status ?? (input.mode === 'amend' ? 'amended' : 'active');
+          if (existing.status === 'amended') {
+            existing.status = 'active';
+          }
+          existing.revision += 1;
+          existing.source = input.mode === 'amend' ? 'amendment' : 'clarification';
+          if (req.acceptanceCriteria) {
+            existing.acceptanceCriteria = req.acceptanceCriteria;
+          }
+          existing.updatedAt = now;
+        } else {
+          state.requirements.push({
+            id: req.id,
+            text: req.text,
+            status: req.status === 'removed' ? 'removed' : 'active',
+            revision: 1,
+            source: input.mode === 'amend' ? 'amendment' : 'clarification',
+            acceptanceCriteria: req.acceptanceCriteria ?? [],
+            createdAt: now,
+            updatedAt: now
+          });
+        }
+      }
+    }
+
+    if (input.decisions) {
+      for (const dec of input.decisions) {
+        const record: DecisionRecord = {
+          id: `DEC-${String(state.decisions.length + 1).padStart(2, '0')}`,
+          question: dec.question,
+          recommendation: dec.recommendation,
+          chosen: dec.chosen,
+          alternatives: dec.alternatives ?? [],
+          consequences: dec.consequences,
+          decidedBy: dec.decidedBy,
+          createdAt: now
+        };
+        state.decisions.push(record);
+      }
+    }
+
+    if (input.openQuestions !== undefined) {
+      state.openQuestions = input.openQuestions;
+    }
+
+    let affectedTicketIds: string[] = [];
+    let invalidatedProposalRevision: number | null = null;
+
+    if (input.mode === 'amend' && input.amendment) {
+      const affectedReqs = new Set(input.amendment.affectedRequirementIds);
+      const affectedTickets = findAffectedTicketsTransitively(state.tickets, affectedReqs);
+      affectedTicketIds = [...affectedTickets];
+
+      for (const ticket of state.tickets) {
+        if (affectedTickets.has(ticket.id)) {
+          ticket.revisionInvalidated = true;
+          ticket.activeLease = undefined;
+          if (
+            ticket.status === 'ACCEPTED' ||
+            ticket.status === 'INTEGRATED' ||
+            ticket.status === 'VERIFIED' ||
+            ticket.status === 'IN_PROGRESS' ||
+            ticket.status === 'IN_QA'
+          ) {
+            ticket.status = 'REOPENED';
+          }
+          ticket.updatedAt = now;
+        }
+      }
+
+      const latest = getLatestProposal(state);
+      if (latest && !latest.invalidatedReason) {
+        latest.invalidatedReason = `Amended: ${input.amendment.summary}`;
+        invalidatedProposalRevision = latest.revision;
+      }
+
+      state.deliveryManifest = undefined;
+      state.endOfPhaseTests = undefined;
+      state.finalReviews = {};
+      state.visualQa = undefined;
+      state.phase = 'CHANGE_REVIEW';
+
+      state.amendments.push({
+        id: `AMD-${String(state.amendments.length + 1).padStart(2, '0')}`,
+        summary: input.amendment.summary,
+        verbatimText: input.amendment.verbatimText,
+        affectedRequirementIds: [...affectedReqs],
+        affectedTicketIds,
+        createdAt: now
+      });
+    } else if (state.phase === 'REQUESTED' || state.phase === 'RESEARCHING') {
+      state.phase = 'CLARIFYING';
+    }
+
+    saveProjectState(paths, state);
+    return {
+      mode: input.mode,
+      phase: state.phase,
+      briefHash: computeBriefHash(state),
+      affectedTicketIds,
+      invalidatedProposalRevision
+    };
+  });
+}
+
+export function planSubmit(input: PlanSubmitInput): Record<string, unknown> {
+  const workspacePath = assertWorkspaceDir(input.workspacePath);
+  const paths = getProjectPaths(workspacePath, input.dataRoot);
+
+  return withProjectLock(paths, () => {
+    const state = requireState(paths);
+    const otherSlot = input.slot === 'A' ? 'B' : 'A';
+    const sibling = state.sealedPlans[otherSlot];
+
+    if (sibling && sibling.workerId === input.workerId) {
+      throw new SecondnatureError(
+        'PLANNER_NOT_INDEPENDENT',
+        'Planner A and Planner B must have distinct worker identities.',
+        { slot: input.slot, workerId: input.workerId }
+      );
+    }
+
+    const briefHash = computeBriefHash(state);
+    const plan: SealedPlan = {
+      slot: input.slot,
+      workerId: input.workerId,
+      briefHash,
+      title: input.title,
+      summary: input.summary,
+      architecture: input.architecture,
+      tradeOffs: input.tradeOffs,
+      risks: input.risks,
+      dependencies: input.dependencies,
+      submittedAt: new Date().toISOString()
+    };
+
+    state.sealedPlans[input.slot] = plan;
+    if (
+      state.phase === 'REQUESTED' ||
+      state.phase === 'RESEARCHING' ||
+      state.phase === 'CLARIFYING' ||
+      state.phase === 'CHANGE_REVIEW'
+    ) {
+      state.phase = 'PLANNING';
+    }
+
+    saveProjectState(paths, state);
+    const bothSubmitted = Boolean(state.sealedPlans.A && state.sealedPlans.B);
+    return {
+      slot: input.slot,
+      briefHash,
+      bothSubmitted,
+      sealed: !bothSubmitted
+    };
+  });
+}
+
+export function planFinalize(input: PlanFinalizeInput): Record<string, unknown> {
+  const workspacePath = assertWorkspaceDir(input.workspacePath);
+  const paths = getProjectPaths(workspacePath, input.dataRoot);
+
+  return withProjectLock(paths, () => {
+    const state = requireState(paths);
+    const currentBriefHash = computeBriefHash(state);
+    const planA = state.sealedPlans.A;
+    const planB = state.sealedPlans.B;
+
+    if (state.config.requireIndependentPlans) {
+      if (!planA || !planB) {
+        throw new SecondnatureError(
+          'PLANS_INCOMPLETE',
+          'Both Planner A and Planner B must submit sealed plans before Critic evaluation.',
+          { slotASubmitted: Boolean(planA), slotBSubmitted: Boolean(planB) }
+        );
+      }
+      if (planA.briefHash !== currentBriefHash || planB.briefHash !== currentBriefHash) {
+        throw new SecondnatureError(
+          'PLANS_STALE',
+          'One or both sealed plans were written against an older brief hash and must be refreshed.',
+          { currentBriefHash, planABriefHash: planA.briefHash, planBBriefHash: planB.briefHash }
+        );
+      }
+      if (input.reviewerWorkerId === planA.workerId || input.reviewerWorkerId === planB.workerId) {
+        throw new SecondnatureError(
+          'CRITIC_NOT_INDEPENDENT',
+          'The plan critic must be distinct from both Planner A and Planner B.',
+          { reviewerWorkerId: input.reviewerWorkerId }
+        );
+      }
+    }
+
+    if (input.action === 'unlock') {
+      return {
+        briefHash: currentBriefHash,
+        planA: planA ?? null,
+        planB: planB ?? null
+      };
+    }
+
+    if (
+      !input.decision ||
+      !input.selectedTitle ||
+      !input.selectedArchitecture ||
+      !input.rationale ||
+      !input.criteriaAssessment ||
+      Object.keys(input.criteriaAssessment).length === 0
+    ) {
+      throw new SecondnatureError(
+        'INCOMPLETE_PLAN_REVIEW',
+        'record_review requires decision, selectedTitle, selectedArchitecture, rationale, and criteriaAssessment.'
+      );
+    }
+
+    const review: PlanReview = {
+      reviewerWorkerId: input.reviewerWorkerId,
+      briefHash: currentBriefHash,
+      decision: input.decision,
+      selectedTitle: input.selectedTitle,
+      selectedArchitecture: input.selectedArchitecture,
+      rationale: input.rationale,
+      criteriaAssessment: input.criteriaAssessment,
+      tradeOffs: input.tradeOffs ?? [],
+      reviewedAt: new Date().toISOString()
+    };
+
+    if (input.decision === 'reject_both') {
+      state.sealedPlans = {};
+      state.planReview = review;
+      state.phase = 'PLANNING';
+    } else {
+      state.planReview = review;
+      state.phase = 'PLANNING';
+    }
+
+    saveProjectState(paths, state);
+    return {
+      decision: review.decision,
+      selectedTitle: review.selectedTitle,
+      briefHash: currentBriefHash,
+      requiresReplan: review.decision === 'reject_both'
+    };
+  });
+}
+
+export function ticketUpsert(input: TicketUpsertInput): Record<string, unknown> {
+  const workspacePath = assertWorkspaceDir(input.workspacePath);
+  const paths = getProjectPaths(workspacePath, input.dataRoot);
+
+  return withProjectLock(paths, () => {
+    const state = requireState(paths);
+    const now = new Date().toISOString();
+    const activeReqIds = new Set(
+      state.requirements.filter((r) => r.status === 'active').map((r) => r.id)
+    );
+
+    const nextTickets = state.tickets.map((t) => ({ ...t }));
+    const byId = new Map<string, TicketRecord>();
+    for (const t of nextTickets) {
+      byId.set(t.id, t);
+    }
+
+    for (const item of input.tickets) {
+      const existing = byId.get(item.id);
+      if (item.withdraw) {
+        if (existing) {
+          existing.status = 'WITHDRAWN';
+          existing.activeLease = undefined;
+          existing.updatedAt = now;
+        }
+        continue;
+      }
+
+      const validReqs = item.requirementIds.filter((id) => activeReqIds.has(id));
+      const invalidReqs = item.requirementIds.filter((id) => !activeReqIds.has(id));
+      if (invalidReqs.length > 0) {
+        throw new SecondnatureError('UNKNOWN_REQUIREMENT', 'Ticket references unknown or inactive requirement IDs.', {
+          ticketId: item.id,
+          invalidReqs
+        });
+      }
+
+      if (validReqs.length === 0 && !(item.isTechnicalDependency && item.technicalJustification?.trim())) {
+        throw new SecondnatureError(
+          'UNTRACED_TICKET',
+          'Every ticket must reference an active requirement ID or declare isTechnicalDependency with technicalJustification.',
+          { ticketId: item.id }
+        );
+      }
+
+      if (!item.ownedPaths || item.ownedPaths.length === 0) {
+        throw new SecondnatureError('MISSING_OWNED_PATHS', 'Every ticket must declare ownedPaths to prevent edit conflicts.', {
+          ticketId: item.id
+        });
+      }
+
+      const normalizedPaths = item.ownedPaths.map((p) => {
+        const normalized = normalizeRepoPath(workspacePath, p);
+        if (normalized.startsWith('..')) {
+          throw new SecondnatureError('PATH_OUTSIDE_WORKSPACE', 'ownedPaths cannot escape the project workspace.', {
+            ticketId: item.id,
+            path: p
+          });
+        }
+        return normalized;
+      });
+
+      if (existing) {
+        existing.title = item.title;
+        existing.description = item.description;
+        existing.discipline = item.discipline;
+        existing.requirementIds = validReqs;
+        existing.isTechnicalDependency = Boolean(item.isTechnicalDependency);
+        existing.technicalJustification = item.technicalJustification;
+        existing.dependencies = item.dependencies ?? [];
+        existing.ownedPaths = normalizedPaths;
+        existing.interfaces = item.interfaces ?? [];
+        existing.acceptanceCriteria = item.acceptanceCriteria;
+        if (existing.status === 'WITHDRAWN') {
+          existing.status = 'PENDING';
+        }
+        existing.updatedAt = now;
+      } else {
+        const created: TicketRecord = {
+          id: item.id,
+          title: item.title,
+          description: item.description,
+          discipline: item.discipline,
+          requirementIds: validReqs,
+          isTechnicalDependency: Boolean(item.isTechnicalDependency),
+          technicalJustification: item.technicalJustification,
+          dependencies: item.dependencies ?? [],
+          ownedPaths: normalizedPaths,
+          interfaces: item.interfaces ?? [],
+          acceptanceCriteria: item.acceptanceCriteria,
+          status: 'PENDING',
+          authorWorkerIds: [],
+          attemptCount: 0,
+          failureFingerprints: [],
+          findings: [],
+          revisionInvalidated: false,
+          createdAt: now,
+          updatedAt: now
+        };
+        nextTickets.push(created);
+        byId.set(created.id, created);
+      }
+    }
+
+    for (const ticket of nextTickets) {
+      if (ticket.status === 'WITHDRAWN') {
+        continue;
+      }
+      for (const depId of ticket.dependencies) {
+        const dep = byId.get(depId);
+        if (!dep || dep.status === 'WITHDRAWN') {
+          throw new SecondnatureError('MISSING_DEPENDENCY', 'Ticket depends on a missing or withdrawn ticket.', {
+            ticketId: ticket.id,
+            dependencyId: depId
+          });
+        }
+      }
+    }
+
+    const cycle = detectDependencyCycles(nextTickets);
+    if (cycle) {
+      throw new SecondnatureError('DEPENDENCY_CYCLE', 'Ticket dependency graph contains a cycle.', {
+        cycle
+      });
+    }
+
+    state.tickets = nextTickets;
+    refreshReadyTickets(state);
+    saveProjectState(paths, state);
+
+    return {
+      totalTickets: state.tickets.filter((t) => t.status !== 'WITHDRAWN').length,
+      readyTickets: state.tickets.filter((t) => t.status === 'READY').map((t) => t.id),
+      ticketsHash: computeTicketsHash(state.tickets)
+    };
+  });
+}
+
+export function proposalCreate(input: ProposalCreateInput): Record<string, unknown> {
+  const workspacePath = assertWorkspaceDir(input.workspacePath);
+  const paths = getProjectPaths(workspacePath, input.dataRoot);
+
+  return withProjectLock(paths, () => {
+    const state = requireState(paths);
+    if (state.assignmentType === 'full_build' && (!state.planReview || state.planReview.decision === 'reject_both')) {
+      throw new SecondnatureError(
+        'PLAN_REVIEW_REQUIRED',
+        'A finalized Critic plan review is required before creating a build proposal.'
+      );
+    }
+
+    const activeReqs = state.requirements.filter((r) => r.status === 'active');
+    const activeTickets = state.tickets.filter((t) => t.status !== 'WITHDRAWN');
+    if (activeTickets.length === 0) {
+      throw new SecondnatureError('NO_TICKETS', 'At least one active ticket is required before creating a proposal.');
+    }
+
+    const coveredReqs = new Set<string>();
+    for (const t of activeTickets) {
+      for (const reqId of t.requirementIds) {
+        coveredReqs.add(reqId);
+      }
+    }
+    const uncoveredReqs = activeReqs.filter((r) => !coveredReqs.has(r.id)).map((r) => r.id);
+    if (uncoveredReqs.length > 0) {
+      throw new SecondnatureError(
+        'UNCOVERED_REQUIREMENTS',
+        'Every active requirement must be covered by at least one ticket before proposal creation.',
+        { uncoveredReqs }
+      );
+    }
+
+    if (state.hasUi && state.config.requireVisualPreview) {
+      if (input.preview.kind !== 'interactive_ui') {
+        throw new SecondnatureError(
+          'VISUAL_PREVIEW_REQUIRED',
+          'UI products require an interactive_ui preview before approval.'
+        );
+      }
+      if (!input.preview.isolatedFromProduction) {
+        throw new SecondnatureError(
+          'PREVIEW_NOT_ISOLATED',
+          'Preview must be isolated from production code and data.'
+        );
+      }
+      if (!input.preview.simulationsLabeled) {
+        throw new SecondnatureError(
+          'SIMULATIONS_UNLABELED',
+          'Preview simulations must be visibly labeled.'
+        );
+      }
+    }
+
+    let contentHash = input.preview.contentHash;
+    const candidatePath = path.isAbsolute(input.preview.location)
+      ? input.preview.location
+      : path.resolve(workspacePath, input.preview.location);
+    if (fs.existsSync(candidatePath)) {
+      const checked = hashFileOrDirectory(candidatePath, state.config.structuralLimits.maxPreviewMb);
+      contentHash = contentHash ?? checked.hash;
+    } else if (!contentHash) {
+      contentHash = sha256Hex(`${input.preview.location}:${input.preview.summary}`);
+    }
+
+    const now = new Date().toISOString();
+    const preview: PreviewArtifact = {
+      kind: input.preview.kind,
+      location: input.preview.location,
+      summary: input.preview.summary,
+      journeys: input.preview.journeys,
+      simulationsLabeled: input.preview.simulationsLabeled,
+      isolatedFromProduction: input.preview.isolatedFromProduction,
+      contentHash,
+      createdAt: now
+    };
+
+    const briefHash = computeBriefHash(state);
+    const planHash = canonicalHash(state.planReview ?? null);
+    const previewHash = canonicalHash(preview);
+    const ticketsHash = computeTicketsHash(state.tickets);
+    const proposalHash = canonicalHash({
+      briefHash,
+      planHash,
+      previewHash,
+      ticketsHash,
+      scopeSummary: input.scopeSummary,
+      exclusions: input.exclusions,
+      risks: input.risks,
+      structuralLimits: state.config.structuralLimits
+    });
+
+    const revision = state.proposals.length + 1;
+    const proposal: ProposalRecord = {
+      revision,
+      proposalHash,
+      briefHash,
+      planHash,
+      previewHash,
+      ticketsHash,
+      scopeSummary: input.scopeSummary,
+      exclusions: input.exclusions,
+      risks: input.risks,
+      structuralLimits: { ...state.config.structuralLimits },
+      createdAt: now
+    };
+
+    state.preview = preview;
+    state.proposals.push(proposal);
+    state.phase = 'AWAITING_APPROVAL';
+    saveProjectState(paths, state);
+
+    return {
+      revision,
+      proposalHash,
+      briefHash,
+      ticketsHash,
+      phase: state.phase
+    };
+  });
+}
+
+export function proposalApprove(input: ProposalApproveInput): Record<string, unknown> {
+  const workspacePath = assertWorkspaceDir(input.workspacePath);
+  const paths = getProjectPaths(workspacePath, input.dataRoot);
+
+  return withProjectLock(paths, () => {
+    const state = requireState(paths);
+    const latest = getLatestProposal(state);
+    if (!latest) {
+      throw new SecondnatureError('NO_PROPOSAL', 'No proposal exists to approve.');
+    }
+    if (latest.invalidatedReason) {
+      throw new SecondnatureError('PROPOSAL_INVALIDATED', 'Latest proposal is invalidated; create a fresh proposal first.', {
+        invalidatedReason: latest.invalidatedReason
+      });
+    }
+    if (latest.proposalHash !== input.proposalHash) {
+      throw new SecondnatureError(
+        'STALE_PROPOSAL_HASH',
+        'Approval hash does not match the current proposal revision.',
+        { expected: latest.proposalHash, received: input.proposalHash }
+      );
+    }
+
+    if (!input.approved) {
+      latest.approvalNote = input.approvalNote ?? 'User declined or requested revisions.';
+      state.phase = 'AWAITING_APPROVAL';
+      saveProjectState(paths, state);
+      return {
+        approved: false,
+        revision: latest.revision,
+        phase: state.phase
+      };
+    }
+
+    latest.approvedAt = new Date().toISOString();
+    latest.approvalNote = input.approvalNote;
+    for (const ticket of state.tickets) {
+      ticket.revisionInvalidated = false;
+    }
+    refreshReadyTickets(state);
+    state.phase = 'IMPLEMENTING';
+    saveProjectState(paths, state);
+
+    return {
+      approved: true,
+      revision: latest.revision,
+      proposalHash: latest.proposalHash,
+      phase: state.phase,
+      readyTickets: state.tickets.filter((t) => t.status === 'READY' || t.status === 'REOPENED').map((t) => t.id)
+    };
+  });
+}
+
+export function ticketClaim(input: TicketClaimInput): Record<string, unknown> {
+  const workspacePath = assertWorkspaceDir(input.workspacePath);
+  const paths = getProjectPaths(workspacePath, input.dataRoot);
+
+  return withProjectLock(paths, () => {
+    const state = requireState(paths);
+
+    if (
+      state.phase === 'PAUSED_USER' ||
+      state.phase === 'STOPPED_LIMIT' ||
+      state.phase === 'CHANGE_REVIEW' ||
+      state.phase === 'BLOCKED_PERMISSION'
+    ) {
+      throw new SecondnatureError('PROJECT_PAUSED_OR_BLOCKED', `Cannot claim tickets while project is in phase ${state.phase}.`, {
+        phase: state.phase
+      });
+    }
+
+    const latestProposal = getLatestProposal(state);
+    if (!latestProposal || !latestProposal.approvedAt || latestProposal.invalidatedReason) {
+      throw new SecondnatureError(
+        'APPROVAL_REQUIRED',
+        'Implementation and verification tickets cannot be claimed without an active approved proposal.'
+      );
+    }
+
+    const ticket = state.tickets.find((t) => t.id === input.ticketId);
+    if (!ticket || ticket.status === 'WITHDRAWN') {
+      throw new SecondnatureError('TICKET_NOT_FOUND', 'Ticket does not exist or has been withdrawn.', {
+        ticketId: input.ticketId
+      });
+    }
+
+    const leases = activeLeases(state);
+    if (ticket.activeLease) {
+      const leaseInfo = leases.find((l) => l.ticketId === ticket.id);
+      if (leaseInfo?.expired) {
+        throw new SecondnatureError(
+          'EXPIRED_LEASE_NEEDS_RECONCILIATION',
+          'Ticket has an expired lease from an interrupted run. Reconcile via sn_project_status before claiming.',
+          { leaseId: ticket.activeLease.leaseId, ticketId: ticket.id }
+        );
+      }
+      throw new SecondnatureError('TICKET_ALREADY_LEASED', 'Ticket is already actively leased by another worker.', {
+        leaseId: ticket.activeLease.leaseId,
+        workerId: ticket.activeLease.workerId
+      });
+    }
+
+    let depth = 1;
+    if (input.parentLeaseId) {
+      const parent = leases.find((l) => l.lease.leaseId === input.parentLeaseId);
+      if (!parent) {
+        throw new SecondnatureError('PARENT_LEASE_NOT_FOUND', 'parentLeaseId is not currently active.', {
+          parentLeaseId: input.parentLeaseId
+        });
+      }
+      depth = parent.lease.depth + 1;
+    }
+
+    if (depth > state.config.structuralLimits.maxDelegationDepth) {
+      throw new SecondnatureError('DEPTH_LIMIT_EXCEEDED', 'Delegation depth exceeds configured structural limit.', {
+        depth,
+        maxDelegationDepth: state.config.structuralLimits.maxDelegationDepth
+      });
+    }
+
+    if (leases.length >= state.config.structuralLimits.maxConcurrentWorkers) {
+      throw new SecondnatureError(
+        'CONCURRENCY_LIMIT_EXCEEDED',
+        'Active concurrent worker limit reached.',
+        {
+          activeWorkers: leases.length,
+          maxConcurrentWorkers: state.config.structuralLimits.maxConcurrentWorkers
+        }
+      );
+    }
+
+    const footprint = measureWorkspaceFootprint(workspacePath);
+    const diskDeltaMb = Math.max(0, Math.round((footprint.diskUsageMb - state.baseline.diskUsageMb) * 100) / 100);
+    if (footprint.duplicateRepoDirs.length > 0) {
+      throw new SecondnatureError(
+        'DUPLICATE_REPO_DETECTED',
+        'Nested .git directory detected inside workspace. Remove duplicate clones before dispatching new work.',
+        { duplicateRepoDirs: footprint.duplicateRepoDirs }
+      );
+    }
+    if (diskDeltaMb > state.config.structuralLimits.maxDiskGrowthMb) {
+      throw new SecondnatureError(
+        'DISK_LIMIT_EXCEEDED',
+        'Workspace storage growth exceeds configured structural limit.',
+        { diskDeltaMb, maxDiskGrowthMb: state.config.structuralLimits.maxDiskGrowthMb }
+      );
+    }
+
+    if (input.role === 'specialist') {
+      if (ticket.status === 'ESCALATED') {
+        throw new SecondnatureError(
+          'TICKET_ESCALATED',
+          'Ticket hit its bounded correction limit and is escalated for human/lead intervention.',
+          { attemptCount: ticket.attemptCount }
+        );
+      }
+      if (ticket.status !== 'READY' && ticket.status !== 'REJECTED' && ticket.status !== 'REOPENED') {
+        throw new SecondnatureError(
+          'TICKET_NOT_CLAIMABLE',
+          `Specialist cannot claim ticket in status ${ticket.status}.`,
+          { status: ticket.status }
+        );
+      }
+
+      const byId = new Map(state.tickets.map((t) => [t.id, t]));
+      const unmetDeps = ticket.dependencies.filter((depId) => {
+        const dep = byId.get(depId);
+        return !dep || !isDependencySatisfied(dep.status);
+      });
+      if (unmetDeps.length > 0) {
+        throw new SecondnatureError('UNMET_DEPENDENCIES', 'Prerequisite tickets are not yet accepted.', {
+          unmetDeps
+        });
+      }
+
+      for (const active of leases) {
+        const other = byId.get(active.ticketId);
+        if (!other) {
+          continue;
+        }
+        for (const p1 of ticket.ownedPaths) {
+          for (const p2 of other.ownedPaths) {
+            if (pathsOverlap(p1, p2)) {
+              throw new SecondnatureError(
+                'OWNERSHIP_CONFLICT',
+                'Ticket ownedPaths overlap with another actively leased ticket.',
+                { conflictingTicketId: other.id, pathA: p1, pathB: p2 }
+              );
+            }
+          }
+        }
+      }
+
+      if (!ticket.authorWorkerIds.includes(input.workerId)) {
+        ticket.authorWorkerIds.push(input.workerId);
+      }
+      ticket.status = 'IN_PROGRESS';
+    } else if (input.role === 'qa') {
+      if (ticket.status !== 'IN_QA') {
+        throw new SecondnatureError('TICKET_NOT_IN_QA', `QA can only claim tickets in IN_QA (current: ${ticket.status}).`);
+      }
+      if (ticket.authorWorkerIds.includes(input.workerId)) {
+        throw new SecondnatureError(
+          'SELF_REVIEW_FORBIDDEN',
+          'An implementing author cannot claim independent QA on their own ticket.',
+          { ticketId: ticket.id, workerId: input.workerId }
+        );
+      }
+    } else if (input.role === 'integrator') {
+      if (ticket.status !== 'ACCEPTED') {
+        throw new SecondnatureError(
+          'TICKET_NOT_ACCEPTED',
+          `Integrator can only claim tickets in ACCEPTED status (current: ${ticket.status}).`
+        );
+      }
+    }
+
+    const nowMs = Date.now();
+    const lease = {
+      leaseId: `lease_${crypto.randomBytes(6).toString('hex')}`,
+      workerId: input.workerId,
+      role: input.role,
+      ticketId: ticket.id,
+      parentLeaseId: input.parentLeaseId,
+      depth,
+      claimedAt: new Date(nowMs).toISOString(),
+      expiresAt: new Date(nowMs + state.config.structuralLimits.leaseTtlSeconds * 1000).toISOString()
+    };
+
+    ticket.activeLease = lease;
+    ticket.updatedAt = lease.claimedAt;
+    state.totalWorkersClaimed += 1;
+    saveProjectState(paths, state);
+
+    return {
+      lease,
+      ticket: {
+        id: ticket.id,
+        title: ticket.title,
+        status: ticket.status,
+        ownedPaths: ticket.ownedPaths,
+        interfaces: ticket.interfaces,
+        acceptanceCriteria: ticket.acceptanceCriteria,
+        attemptCount: ticket.attemptCount,
+        maxCorrectionAttempts: state.config.structuralLimits.maxCorrectionAttempts
+      },
+      craftPolicy: {
+        commentPolicy: state.config.commentPolicy,
+        testingTiming: state.config.testingTiming
+      }
+    };
+  });
+}
+
+export function ticketTransition(input: TicketTransitionInput): Record<string, unknown> {
+  const workspacePath = assertWorkspaceDir(input.workspacePath);
+  const paths = getProjectPaths(workspacePath, input.dataRoot);
+
+  return withProjectLock(paths, () => {
+    const state = requireState(paths);
+    const ticket = state.tickets.find((t) => t.id === input.ticketId);
+    if (!ticket || ticket.status === 'WITHDRAWN') {
+      throw new SecondnatureError('TICKET_NOT_FOUND', 'Ticket does not exist or has been withdrawn.', {
+        ticketId: input.ticketId
+      });
+    }
+
+    const now = new Date().toISOString();
+
+    if (input.targetStatus === 'REOPENED') {
+      if (ticket.status !== 'INTEGRATED' && ticket.status !== 'VERIFIED' && ticket.status !== 'ACCEPTED') {
+        throw new SecondnatureError(
+          'INVALID_TRANSITION',
+          `Only ACCEPTED, INTEGRATED, or VERIFIED tickets can be reopened (current: ${ticket.status}).`
+        );
+      }
+      if (!input.summary || !input.evidence) {
+        throw new SecondnatureError('MISSING_EVIDENCE', 'Reopening a ticket requires summary and concrete evidence.');
+      }
+      const fingerprint = sha256Hex((input.failureSignature ?? input.summary).trim().toLowerCase());
+      const repeated = ticket.failureFingerprints.includes(fingerprint);
+      ticket.failureFingerprints.push(fingerprint);
+      ticket.attemptCount += 1;
+      ticket.findings.push({
+        id: `FND-${String(ticket.findings.length + 1).padStart(2, '0')}`,
+        reviewerWorkerId: input.workerId,
+        summary: input.summary,
+        evidence: input.evidence,
+        fingerprint,
+        createdAt: now
+      });
+      ticket.activeLease = undefined;
+      if (repeated || ticket.attemptCount >= state.config.structuralLimits.maxCorrectionAttempts) {
+        ticket.status = 'ESCALATED';
+      } else {
+        ticket.status = 'REOPENED';
+      }
+      state.deliveryManifest = undefined;
+      state.endOfPhaseTests = undefined;
+      state.finalReviews = {};
+      state.visualQa = undefined;
+      state.phase = 'IMPLEMENTING';
+      ticket.updatedAt = now;
+      saveProjectState(paths, state);
+      return {
+        ticketId: ticket.id,
+        status: ticket.status,
+        attemptCount: ticket.attemptCount,
+        escalated: ticket.status === 'ESCALATED',
+        reason: repeated ? 'repeated_identical_failure' : undefined
+      };
+    }
+
+    if (!ticket.activeLease || !input.leaseId || ticket.activeLease.leaseId !== input.leaseId) {
+      throw new SecondnatureError('INVALID_LEASE', 'Active leaseId matching this ticket is required for transition.', {
+        expectedLeaseId: ticket.activeLease?.leaseId ?? null,
+        receivedLeaseId: input.leaseId ?? null
+      });
+    }
+    if (ticket.activeLease.workerId !== input.workerId) {
+      throw new SecondnatureError('LEASE_WORKER_MISMATCH', 'workerId does not match the active lease holder.');
+    }
+
+    if (input.targetStatus === 'IN_QA') {
+      if (ticket.status !== 'IN_PROGRESS' || ticket.activeLease.role !== 'specialist') {
+        throw new SecondnatureError('INVALID_TRANSITION', 'Only an IN_PROGRESS specialist lease can submit to IN_QA.');
+      }
+      const hygiene = runHygieneScan(
+        workspacePath,
+        state.baseline,
+        state.config.commentPolicy,
+        state.config.structuralLimits.maxDiskGrowthMb,
+        ticket.ownedPaths,
+        true
+      );
+      ticket.status = 'IN_QA';
+      ticket.activeLease = undefined;
+      ticket.updatedAt = now;
+      saveProjectState(paths, state);
+      return {
+        ticketId: ticket.id,
+        status: ticket.status,
+        hygienePreview: hygiene
+      };
+    }
+
+    if (input.targetStatus === 'ACCEPTED') {
+      if (ticket.status !== 'IN_QA' || ticket.activeLease.role !== 'qa') {
+        throw new SecondnatureError('INVALID_TRANSITION', 'Only an IN_QA independent QA lease can accept a ticket.');
+      }
+      if (ticket.authorWorkerIds.includes(input.workerId)) {
+        throw new SecondnatureError(
+          'SELF_REVIEW_FORBIDDEN',
+          'Authors cannot accept their own ticket.'
+        );
+      }
+      const hygiene = runHygieneScan(
+        workspacePath,
+        state.baseline,
+        state.config.commentPolicy,
+        state.config.structuralLimits.maxDiskGrowthMb,
+        ticket.ownedPaths,
+        true
+      );
+      if (state.config.commentPolicy === 'none' && hygiene.commentViolations.length > 0) {
+        throw new SecondnatureError(
+          'COMMENT_VIOLATIONS_PRESENT',
+          'Cannot accept ticket while stray code comments remain in owned source files.',
+          { violations: hygiene.commentViolations.slice(0, 20) }
+        );
+      }
+      ticket.status = 'ACCEPTED';
+      ticket.lastQaWorkerId = input.workerId;
+      ticket.activeLease = undefined;
+      ticket.updatedAt = now;
+      refreshReadyTickets(state);
+      saveProjectState(paths, state);
+      return {
+        ticketId: ticket.id,
+        status: ticket.status,
+        newlyReadyTickets: state.tickets.filter((t) => t.status === 'READY').map((t) => t.id)
+      };
+    }
+
+    if (input.targetStatus === 'REJECTED') {
+      if (ticket.status !== 'IN_QA' || ticket.activeLease.role !== 'qa') {
+        throw new SecondnatureError('INVALID_TRANSITION', 'Only an IN_QA independent QA lease can reject a ticket.');
+      }
+      if (ticket.authorWorkerIds.includes(input.workerId)) {
+        throw new SecondnatureError('SELF_REVIEW_FORBIDDEN', 'Authors cannot perform QA on their own ticket.');
+      }
+      if (!input.summary || !input.evidence) {
+        throw new SecondnatureError('MISSING_EVIDENCE', 'QA rejection requires summary and concrete evidence.');
+      }
+
+      const fingerprint = sha256Hex((input.failureSignature ?? input.summary).trim().toLowerCase());
+      const repeated = ticket.failureFingerprints.includes(fingerprint);
+      ticket.failureFingerprints.push(fingerprint);
+      ticket.attemptCount += 1;
+      ticket.lastQaWorkerId = input.workerId;
+      ticket.findings.push({
+        id: `FND-${String(ticket.findings.length + 1).padStart(2, '0')}`,
+        reviewerWorkerId: input.workerId,
+        summary: input.summary,
+        evidence: input.evidence,
+        fingerprint,
+        createdAt: now
+      });
+      ticket.activeLease = undefined;
+
+      if (repeated || ticket.attemptCount >= state.config.structuralLimits.maxCorrectionAttempts) {
+        ticket.status = 'ESCALATED';
+      } else {
+        ticket.status = 'REJECTED';
+      }
+
+      ticket.updatedAt = now;
+      saveProjectState(paths, state);
+      return {
+        ticketId: ticket.id,
+        status: ticket.status,
+        attemptCount: ticket.attemptCount,
+        maxCorrectionAttempts: state.config.structuralLimits.maxCorrectionAttempts,
+        escalated: ticket.status === 'ESCALATED',
+        stopReason: repeated
+          ? 'repeated_identical_failure'
+          : ticket.status === 'ESCALATED'
+            ? 'max_correction_attempts_reached'
+            : null
+      };
+    }
+
+    if (input.targetStatus === 'INTEGRATED') {
+      if (ticket.status !== 'ACCEPTED' || ticket.activeLease.role !== 'integrator') {
+        throw new SecondnatureError(
+          'INVALID_TRANSITION',
+          'Only an ACCEPTED ticket leased by an integrator can transition to INTEGRATED.'
+        );
+      }
+      ticket.status = 'INTEGRATED';
+      ticket.activeLease = undefined;
+      ticket.updatedAt = now;
+
+      const allIntegrated = state.tickets
+        .filter((t) => t.status !== 'WITHDRAWN')
+        .every((t) => t.status === 'INTEGRATED' || t.status === 'VERIFIED');
+      if (allIntegrated) {
+        state.phase = 'TESTING';
+      } else {
+        state.phase = 'INTEGRATING';
+      }
+
+      saveProjectState(paths, state);
+      return {
+        ticketId: ticket.id,
+        status: ticket.status,
+        projectPhase: state.phase,
+        allTicketsIntegrated: allIntegrated
+      };
+    }
+
+    throw new SecondnatureError('UNSUPPORTED_TRANSITION', `Unsupported target status: ${input.targetStatus}`);
+  });
+}
+
+export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unknown> {
+  const workspacePath = assertWorkspaceDir(input.workspacePath);
+  const paths = getProjectPaths(workspacePath, input.dataRoot);
+
+  return withProjectLock(paths, () => {
+    const state = requireState(paths);
+    const now = new Date().toISOString();
+
+    if (input.action === 'record_manifest') {
+      if (!input.manifest) {
+        throw new SecondnatureError('MISSING_MANIFEST', 'manifest payload is required for record_manifest.');
+      }
+      const manifest: DeliveryManifest = {
+        revisionId: input.manifest.revisionId,
+        gitHead: input.manifest.gitHead,
+        changedFiles: input.manifest.changedFiles.map((f) => normalizeRepoPath(workspacePath, f)),
+        artifactPaths: input.manifest.artifactPaths,
+        environment: input.manifest.environment,
+        recordedAt: now
+      };
+      state.deliveryManifest = manifest;
+      if (state.phase === 'INTEGRATING' || state.phase === 'IMPLEMENTING') {
+        state.phase = 'TESTING';
+      }
+      saveProjectState(paths, state);
+      return {
+        recorded: 'manifest',
+        revisionId: manifest.revisionId,
+        phase: state.phase
+      };
+    }
+
+    if (input.action === 'record_tests') {
+      if (!input.tests) {
+        throw new SecondnatureError('MISSING_TESTS', 'tests payload is required for record_tests.');
+      }
+      if (!state.deliveryManifest || state.deliveryManifest.revisionId !== input.tests.revisionId) {
+        throw new SecondnatureError(
+          'REVISION_MISMATCH',
+          'End-of-phase tests must reference the currently recorded deliveryManifest revisionId.'
+        );
+      }
+      const allAuthors = new Set<string>();
+      for (const ticket of state.tickets) {
+        for (const author of ticket.authorWorkerIds) {
+          allAuthors.add(author);
+        }
+      }
+      if (allAuthors.has(input.tests.testerWorkerId)) {
+        throw new SecondnatureError(
+          'TESTER_NOT_INDEPENDENT',
+          'End-of-phase tester must be independent of the implementing authors.',
+          { testerWorkerId: input.tests.testerWorkerId }
+        );
+      }
+      if (input.tests.suites.length === 0) {
+        throw new SecondnatureError('EMPTY_TEST_SUITES', 'At least one high-value test suite is required.');
+      }
+      for (const suite of input.tests.suites) {
+        if (suite.requirementIds.length === 0) {
+          throw new SecondnatureError(
+            'LOW_VALUE_UNTRACED_TEST',
+            'Every end-of-phase test suite must explicitly declare the approved requirementIds it verifies.',
+            { suiteName: suite.name }
+          );
+        }
+      }
+      const passed = input.tests.suites.every((s) => s.passed);
+      const evidence: EndOfPhaseTestEvidence = {
+        testerWorkerId: input.tests.testerWorkerId,
+        revisionId: input.tests.revisionId,
+        summary: input.tests.summary,
+        suites: input.tests.suites,
+        passed,
+        recordedAt: now
+      };
+      state.endOfPhaseTests = evidence;
+      if (passed) {
+        state.phase = 'FINAL_REVIEW';
+      }
+      saveProjectState(paths, state);
+      return {
+        recorded: 'tests',
+        revisionId: evidence.revisionId,
+        passed,
+        phase: state.phase
+      };
+    }
+
+    if (input.action === 'record_review') {
+      if (!input.review) {
+        throw new SecondnatureError('MISSING_REVIEW', 'review payload is required for record_review.');
+      }
+      if (!state.deliveryManifest || state.deliveryManifest.revisionId !== input.review.revisionId) {
+        throw new SecondnatureError(
+          'REVISION_MISMATCH',
+          'Final review must reference the currently recorded deliveryManifest revisionId.'
+        );
+      }
+
+      const allAuthors = new Set<string>();
+      for (const ticket of state.tickets) {
+        for (const author of ticket.authorWorkerIds) {
+          allAuthors.add(author);
+        }
+      }
+      if (allAuthors.has(input.review.reviewerWorkerId)) {
+        throw new SecondnatureError(
+          'REVIEWER_NOT_INDEPENDENT',
+          'Final reviewer cannot be an implementing author from this build.',
+          { reviewerWorkerId: input.review.reviewerWorkerId }
+        );
+      }
+
+      const otherType = input.review.reviewType === 'maintainer' ? 'edge_cases' : 'maintainer';
+      const otherReview = state.finalReviews[otherType];
+      if (otherReview && otherReview.reviewerWorkerId === input.review.reviewerWorkerId) {
+        throw new SecondnatureError(
+          'REVIEWS_NOT_DISTINCT',
+          'Maintainer review and edge-case discovery review must be performed by two distinct independent reviewers.'
+        );
+      }
+
+      const evidence: FinalReviewEvidence = {
+        ...input.review,
+        recordedAt: now
+      };
+      state.finalReviews[input.review.reviewType] = evidence;
+
+      if (state.finalReviews.maintainer && state.finalReviews.edge_cases && state.hasUi) {
+        state.phase = 'VISUAL_QA';
+      }
+      saveProjectState(paths, state);
+      return {
+        recorded: 'review',
+        reviewType: evidence.reviewType,
+        verdict: evidence.verdict,
+        bothReviewsRecorded: Boolean(state.finalReviews.maintainer && state.finalReviews.edge_cases),
+        phase: state.phase
+      };
+    }
+
+    if (input.action === 'record_visual_qa') {
+      if (!input.visualQa) {
+        throw new SecondnatureError('MISSING_VISUAL_QA', 'visualQa payload is required for record_visual_qa.');
+      }
+      if (!state.deliveryManifest || state.deliveryManifest.revisionId !== input.visualQa.revisionId) {
+        throw new SecondnatureError(
+          'REVISION_MISMATCH',
+          'Visual QA must reference the currently recorded deliveryManifest revisionId.'
+        );
+      }
+      const rubric = input.visualQa.rubric;
+      const passed = !input.visualQa.applicable
+        ? true
+        : rubric.previewFidelity &&
+          rubric.visualHierarchyLayout &&
+          rubric.typographyContrast &&
+          rubric.realisticContentEdgeLengths &&
+          rubric.completeUiStates &&
+          rubric.responsiveKeyboardAccess &&
+          rubric.responsivenessPlatformFit;
+
+      const evidence: VisualQaEvidence = {
+        reviewerWorkerId: input.visualQa.reviewerWorkerId,
+        revisionId: input.visualQa.revisionId,
+        surface: input.visualQa.surface,
+        applicable: input.visualQa.applicable,
+        rubric,
+        findings: input.visualQa.findings,
+        passed,
+        recordedAt: now
+      };
+      state.visualQa = evidence;
+      saveProjectState(paths, state);
+      return {
+        recorded: 'visual_qa',
+        revisionId: evidence.revisionId,
+        passed
+      };
+    }
+
+    const unmetConditions: string[] = [];
+    const latestProposal = getLatestProposal(state);
+    if (!latestProposal || !latestProposal.approvedAt || latestProposal.invalidatedReason) {
+      unmetConditions.push('Active approved proposal is missing or invalidated.');
+    }
+
+    const nonWithdrawn = state.tickets.filter((t) => t.status !== 'WITHDRAWN');
+    const unfinished = nonWithdrawn.filter((t) => t.status !== 'INTEGRATED' && t.status !== 'VERIFIED');
+    if (nonWithdrawn.length === 0) {
+      unmetConditions.push('No tickets exist for this build.');
+    }
+    if (unfinished.length > 0) {
+      unmetConditions.push(
+        `Unfinished tickets remain: ${unfinished.map((t) => `${t.id}(${t.status})`).join(', ')}.`
+      );
+    }
+
+    const activeReqs = state.requirements.filter((r) => r.status === 'active');
+    const integratedReqs = new Set<string>();
+    for (const t of nonWithdrawn) {
+      if (t.status === 'INTEGRATED' || t.status === 'VERIFIED') {
+        for (const reqId of t.requirementIds) {
+          integratedReqs.add(reqId);
+        }
+      }
+    }
+    const missingReqTickets = activeReqs.filter((r) => !integratedReqs.has(r.id)).map((r) => r.id);
+    if (missingReqTickets.length > 0) {
+      unmetConditions.push(`Active requirements without integrated tickets: ${missingReqTickets.join(', ')}.`);
+    }
+
+    const leases = activeLeases(state);
+    if (leases.length > 0) {
+      unmetConditions.push(`Active worker leases still open: ${leases.map((l) => l.lease.leaseId).join(', ')}.`);
+    }
+
+    const manifest = state.deliveryManifest;
+    if (!manifest) {
+      unmetConditions.push('Delivery manifest has not been recorded.');
+    } else {
+      const tests = state.endOfPhaseTests;
+      if (!tests || tests.revisionId !== manifest.revisionId) {
+        unmetConditions.push('End-of-phase high-value tests have not been recorded for the delivered revision.');
+      } else {
+        if (!tests.passed) {
+          unmetConditions.push('End-of-phase tests did not pass.');
+        }
+        const testedReqs = new Set<string>();
+        for (const s of tests.suites) {
+          if (s.passed) {
+            for (const reqId of s.requirementIds) {
+              testedReqs.add(reqId);
+            }
+          }
+        }
+        const untestedReqs = activeReqs.filter((r) => !testedReqs.has(r.id)).map((r) => r.id);
+        if (untestedReqs.length > 0) {
+          unmetConditions.push(`Requirements lacking passing end-of-phase test evidence: ${untestedReqs.join(', ')}.`);
+        }
+      }
+
+      for (const reviewKey of ['maintainer', 'edge_cases'] as const) {
+        const review = state.finalReviews[reviewKey];
+        if (!review || review.revisionId !== manifest.revisionId) {
+          unmetConditions.push(`Independent final review (${reviewKey}) missing for delivered revision.`);
+        } else {
+          if (review.verdict !== 'approve') {
+            unmetConditions.push(`Independent final review (${reviewKey}) returned block verdict.`);
+          }
+          const openBlocking = review.findings.filter((f) => f.severity === 'blocking' && !f.resolved);
+          if (openBlocking.length > 0) {
+            unmetConditions.push(
+              `Independent final review (${reviewKey}) has ${openBlocking.length} unresolved blocking finding(s).`
+            );
+          }
+          if (!review.productFidelityChecked || !review.engineeringEconomyChecked || !review.usabilityChecked) {
+            unmetConditions.push(
+              `Independent final review (${reviewKey}) did not complete fidelity/economy/usability checks.`
+            );
+          }
+        }
+      }
+
+      if (state.hasUi) {
+        const visual = state.visualQa;
+        if (!visual || visual.revisionId !== manifest.revisionId) {
+          unmetConditions.push('Running-app Visual UX/UI inspection missing for delivered revision (UNVERIFIED_VISUAL).');
+        } else if (!visual.passed) {
+          const failedDims = Object.entries(visual.rubric)
+            .filter(([, ok]) => !ok)
+            .map(([dim]) => dim);
+          unmetConditions.push(`Visual UX/UI rubric failed dimensions: ${failedDims.join(', ')}.`);
+        }
+      }
+    }
+
+    const scanTargets = input.hygieneFiles ?? manifest?.changedFiles;
+    const hygieneReport: HygieneReport = runHygieneScan(
+      workspacePath,
+      state.baseline,
+      state.config.commentPolicy,
+      state.config.structuralLimits.maxDiskGrowthMb,
+      scanTargets,
+      !input.hygieneFiles
+    );
+    state.lastHygieneReport = hygieneReport;
+
+    if (state.config.commentPolicy === 'none' && hygieneReport.commentViolations.length > 0) {
+      unmetConditions.push(
+        `Stray code comments detected in ${hygieneReport.commentViolations.length} location(s) under zero-comment policy.`
+      );
+    }
+    if (hygieneReport.duplicateRepoDirs.length > 0) {
+      unmetConditions.push(
+        `Duplicate nested .git directories found: ${hygieneReport.duplicateRepoDirs.join(', ')}.`
+      );
+    }
+    if (hygieneReport.diskDeltaMb > state.config.structuralLimits.maxDiskGrowthMb) {
+      unmetConditions.push(
+        `Disk growth (${hygieneReport.diskDeltaMb} MB) exceeds limit (${state.config.structuralLimits.maxDiskGrowthMb} MB).`
+      );
+    }
+
+    if (unmetConditions.length === 0) {
+      for (const ticket of nonWithdrawn) {
+        ticket.status = 'VERIFIED';
+        ticket.updatedAt = now;
+      }
+      state.phase = 'VERIFIED';
+      saveProjectState(paths, state);
+      return {
+        verdict: 'VERIFIED',
+        phase: state.phase,
+        unmetConditions: [],
+        hygieneReport,
+        deliveryManifest: state.deliveryManifest
+      };
+    }
+
+    state.phase = 'UNVERIFIED';
+    saveProjectState(paths, state);
+    return {
+      verdict: 'OPEN',
+      phase: state.phase,
+      unmetConditions,
+      hygieneReport,
+      deliveryManifest: state.deliveryManifest ?? null
+    };
+  });
+}

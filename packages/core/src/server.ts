@@ -1,0 +1,471 @@
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import { z } from 'zod';
+import {
+  planFinalize,
+  planSubmit,
+  projectInit,
+  projectStatus,
+  proposalApprove,
+  proposalCreate,
+  recordResearch,
+  ticketClaim,
+  ticketTransition,
+  ticketUpsert,
+  updateBrief,
+  verifyDelivery
+} from './engine.js';
+import { SecondnatureError } from './types.js';
+
+export const SERVER_NAME = 'secondnature-core';
+export const SERVER_VERSION = '0.1.0';
+
+function okResult(payload: Record<string, unknown>): CallToolResult {
+  return {
+    content: [
+      {
+        type: 'text',
+        text: JSON.stringify({ ok: true, ...payload }, null, 2)
+      }
+    ]
+  };
+}
+
+function errorResult(error: unknown): CallToolResult {
+  if (error instanceof SecondnatureError) {
+    return {
+      isError: true,
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify(
+            {
+              ok: false,
+              error: {
+                code: error.code,
+                message: error.message,
+                details: error.details ?? null
+              }
+            },
+            null,
+            2
+          )
+        }
+      ]
+    };
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  return {
+    isError: true,
+    content: [
+      {
+        type: 'text',
+        text: JSON.stringify(
+          {
+            ok: false,
+            error: {
+              code: 'INTERNAL_ERROR',
+              message
+            }
+          },
+          null,
+          2
+        )
+      }
+    ]
+  };
+}
+
+function runSafely(fn: () => Record<string, unknown>): CallToolResult {
+  try {
+    return okResult(fn());
+  } catch (error) {
+    return errorResult(error);
+  }
+}
+
+const structuralLimitsOverrideSchema = z
+  .object({
+    maxConcurrentWorkers: z.number().int().positive().optional(),
+    maxDelegationDepth: z.number().int().positive().optional(),
+    maxCorrectionAttempts: z.number().int().positive().optional(),
+    maxDiskGrowthMb: z.number().int().positive().optional(),
+    maxPreviewMb: z.number().int().positive().optional(),
+    leaseTtlSeconds: z.number().int().positive().optional()
+  })
+  .optional();
+
+export function createSecondnatureServer(defaultDataRoot?: string): McpServer {
+  const server = new McpServer({
+    name: SERVER_NAME,
+    version: SERVER_VERSION
+  });
+
+  const withDefaultRoot = <T extends { dataRoot?: string }>(args: T): T => ({
+    ...args,
+    dataRoot: args.dataRoot ?? defaultDataRoot
+  });
+
+  server.registerTool(
+    'sn_project_init',
+    {
+      title: 'Initialize or attach Secondnature project',
+      description:
+        'Initialize private 4-record project state for a workspace, preserve the verbatim user request, load SECONDNATURE.md, and snapshot git/disk baseline.',
+      inputSchema: {
+        workspacePath: z.string().min(1),
+        originalRequest: z.string().min(1),
+        assignmentType: z.enum(['full_build', 'research', 'design', 'review', 'optimize']).optional(),
+        hasUi: z.boolean().optional(),
+        initialRequirements: z
+          .array(
+            z.object({
+              id: z.string().min(1).optional(),
+              text: z.string().min(1),
+              acceptanceCriteria: z.array(z.string()).optional()
+            })
+          )
+          .optional(),
+        limitOverrides: structuralLimitsOverrideSchema,
+        dataRoot: z.string().optional()
+      }
+    },
+    async (args) => runSafely(() => projectInit(withDefaultRoot(args)))
+  );
+
+  server.registerTool(
+    'sn_project_status',
+    {
+      title: 'Get compact project status and reconcile leases',
+      description:
+        'Return compact anti-drift summary, structural counters, lease status, and optionally reconcile expired leases or pause/resume the project.',
+      inputSchema: {
+        workspacePath: z.string().min(1),
+        reconcileExpiredLeases: z.boolean().optional(),
+        releaseLeaseId: z.string().min(1).optional(),
+        pausePhase: z.enum(['PAUSED_USER', 'STOPPED_LIMIT', 'BLOCKED_PERMISSION']).optional(),
+        resume: z.boolean().optional(),
+        dataRoot: z.string().optional()
+      }
+    },
+    async (args) => runSafely(() => projectStatus(withDefaultRoot(args)))
+  );
+
+  server.registerTool(
+    'sn_record_research',
+    {
+      title: 'Record primary-source research finding',
+      description:
+        'Persist a concise research conclusion with dated primary-source URLs, alternatives, and constraints into decisions.md.',
+      inputSchema: {
+        workspacePath: z.string().min(1),
+        topic: z.string().min(1),
+        conclusion: z.string().min(1),
+        sources: z
+          .array(
+            z.object({
+              url: z.string().min(1),
+              title: z.string().optional(),
+              retrievedAt: z.string().optional()
+            })
+          )
+          .min(1),
+        alternatives: z.array(z.string()).optional(),
+        constraints: z.array(z.string()).optional(),
+        dataRoot: z.string().optional()
+      }
+    },
+    async (args) => runSafely(() => recordResearch(withDefaultRoot(args)))
+  );
+
+  server.registerTool(
+    'sn_update_brief',
+    {
+      title: 'Update brief with clarifications or amendments',
+      description:
+        'Record clarified requirements and user decisions, or apply a formal amendment that invalidates affected downstream tickets and proposals.',
+      inputSchema: {
+        workspacePath: z.string().min(1),
+        mode: z.enum(['clarify', 'amend']),
+        requirements: z
+          .array(
+            z.object({
+              id: z.string().min(1),
+              text: z.string().min(1),
+              status: z.enum(['active', 'amended', 'removed']).optional(),
+              acceptanceCriteria: z.array(z.string()).optional()
+            })
+          )
+          .optional(),
+        decisions: z
+          .array(
+            z.object({
+              question: z.string().min(1),
+              recommendation: z.string().min(1),
+              chosen: z.string().min(1),
+              alternatives: z.array(z.string()).optional(),
+              consequences: z.string().min(1),
+              decidedBy: z.enum(['user', 'engineering'])
+            })
+          )
+          .optional(),
+        openQuestions: z.array(z.string()).optional(),
+        amendment: z
+          .object({
+            summary: z.string().min(1),
+            verbatimText: z.string().min(1),
+            affectedRequirementIds: z.array(z.string().min(1))
+          })
+          .optional(),
+        dataRoot: z.string().optional()
+      }
+    },
+    async (args) => runSafely(() => updateBrief(withDefaultRoot(args)))
+  );
+
+  server.registerTool(
+    'sn_plan_submit',
+    {
+      title: 'Submit sealed independent architecture plan',
+      description:
+        'Submit Planner A or Planner B into isolated sealed storage bound to the current briefHash without exposing sibling plan contents.',
+      inputSchema: {
+        workspacePath: z.string().min(1),
+        slot: z.enum(['A', 'B']),
+        workerId: z.string().min(1),
+        title: z.string().min(1),
+        summary: z.string().min(1),
+        architecture: z.string().min(1),
+        tradeOffs: z.array(z.string()),
+        risks: z.array(z.string()),
+        dependencies: z.array(z.string()),
+        dataRoot: z.string().optional()
+      }
+    },
+    async (args) => runSafely(() => planSubmit(withDefaultRoot(args)))
+  );
+
+  server.registerTool(
+    'sn_plan_finalize',
+    {
+      title: 'Unlock sealed plans or record Critic verdict',
+      description:
+        'Allow an independent Critic worker to unlock both sealed plans once submitted against the same briefHash, and record the final plan selection or rejection.',
+      inputSchema: {
+        workspacePath: z.string().min(1),
+        action: z.enum(['unlock', 'record_review']),
+        reviewerWorkerId: z.string().min(1),
+        decision: z.enum(['select_A', 'select_B', 'combine', 'reject_both']).optional(),
+        selectedTitle: z.string().min(1).optional(),
+        selectedArchitecture: z.string().min(1).optional(),
+        rationale: z.string().min(1).optional(),
+        criteriaAssessment: z.record(z.string()).optional(),
+        tradeOffs: z.array(z.string()).optional(),
+        dataRoot: z.string().optional()
+      }
+    },
+    async (args) => runSafely(() => planFinalize(withDefaultRoot(args)))
+  );
+
+  server.registerTool(
+    'sn_ticket_upsert',
+    {
+      title: 'Create or update dependency-ordered tickets',
+      description:
+        'Upsert project tickets with requirement traceability, disjoint ownedPaths, interface contracts, and DAG cycle validation.',
+      inputSchema: {
+        workspacePath: z.string().min(1),
+        tickets: z
+          .array(
+            z.object({
+              id: z.string().min(1),
+              title: z.string().min(1),
+              description: z.string().min(1),
+              discipline: z.string().min(1),
+              requirementIds: z.array(z.string()),
+              isTechnicalDependency: z.boolean().optional(),
+              technicalJustification: z.string().optional(),
+              dependencies: z.array(z.string()).optional(),
+              ownedPaths: z.array(z.string().min(1)),
+              interfaces: z.array(z.string()).optional(),
+              acceptanceCriteria: z.array(z.string()),
+              withdraw: z.boolean().optional()
+            })
+          )
+          .min(1),
+        dataRoot: z.string().optional()
+      }
+    },
+    async (args) => runSafely(() => ticketUpsert(withDefaultRoot(args)))
+  );
+
+  server.registerTool(
+    'sn_proposal_create',
+    {
+      title: 'Create revision-locked build proposal with preview',
+      description:
+        'Validate requirement coverage and isolated preview metadata, compute immutable proposalHash, and enter AWAITING_APPROVAL.',
+      inputSchema: {
+        workspacePath: z.string().min(1),
+        scopeSummary: z.string().min(1),
+        exclusions: z.array(z.string()),
+        risks: z.array(z.string()),
+        preview: z.object({
+          kind: z.enum(['interactive_ui', 'nonvisual_demo']),
+          location: z.string().min(1),
+          summary: z.string().min(1),
+          journeys: z.array(z.string()),
+          simulationsLabeled: z.boolean(),
+          isolatedFromProduction: z.boolean(),
+          contentHash: z.string().optional()
+        }),
+        dataRoot: z.string().optional()
+      }
+    },
+    async (args) => runSafely(() => proposalCreate(withDefaultRoot(args)))
+  );
+
+  server.registerTool(
+    'sn_proposal_approve',
+    {
+      title: 'Record user approval bound to exact proposalHash',
+      description:
+        'Approve or decline the current proposal revision using its exact proposalHash; explicit approval unlocks ticket claiming.',
+      inputSchema: {
+        workspacePath: z.string().min(1),
+        proposalHash: z.string().min(1),
+        approved: z.boolean(),
+        approvalNote: z.string().optional(),
+        dataRoot: z.string().optional()
+      }
+    },
+    async (args) => runSafely(() => proposalApprove(withDefaultRoot(args)))
+  );
+
+  server.registerTool(
+    'sn_ticket_claim',
+    {
+      title: 'Claim ticket lease with structural and ownership guards',
+      description:
+        'Atomically claim a specialist, independent QA, or integrator lease after validating proposal approval, DAG readiness, disjoint ownedPaths, concurrency, depth, and disk bounds.',
+      inputSchema: {
+        workspacePath: z.string().min(1),
+        ticketId: z.string().min(1),
+        workerId: z.string().min(1),
+        role: z.enum(['specialist', 'qa', 'integrator']),
+        parentLeaseId: z.string().min(1).optional(),
+        dataRoot: z.string().optional()
+      }
+    },
+    async (args) => runSafely(() => ticketClaim(withDefaultRoot(args)))
+  );
+
+  server.registerTool(
+    'sn_ticket_transition',
+    {
+      title: 'Transition ticket status with independent QA and retry bounds',
+      description:
+        'Advance a ticket through IN_QA, ACCEPTED, REJECTED, INTEGRATED, or REOPENED while enforcing author != reviewer, zero-comment hygiene, max 2 retries, and identical-failure escalation.',
+      inputSchema: {
+        workspacePath: z.string().min(1),
+        ticketId: z.string().min(1),
+        leaseId: z.string().min(1).optional(),
+        workerId: z.string().min(1),
+        targetStatus: z.enum(['IN_QA', 'ACCEPTED', 'REJECTED', 'INTEGRATED', 'REOPENED']),
+        summary: z.string().optional(),
+        evidence: z.string().optional(),
+        failureSignature: z.string().optional(),
+        dataRoot: z.string().optional()
+      }
+    },
+    async (args) => runSafely(() => ticketTransition(withDefaultRoot(args)))
+  );
+
+  server.registerTool(
+    'sn_verify_delivery',
+    {
+      title: 'Record verification evidence and evaluate final delivery gate',
+      description:
+        'Record delivery manifest, end-of-phase high-value test evidence, both independent final reviews, and visual UX/UI rubric results, or evaluate the authoritative VERIFIED/OPEN delivery gate.',
+      inputSchema: {
+        workspacePath: z.string().min(1),
+        action: z.enum([
+          'record_manifest',
+          'record_tests',
+          'record_review',
+          'record_visual_qa',
+          'evaluate'
+        ]),
+        manifest: z
+          .object({
+            revisionId: z.string().min(1),
+            gitHead: z.string().optional(),
+            changedFiles: z.array(z.string()),
+            artifactPaths: z.array(z.string()),
+            environment: z.string().min(1)
+          })
+          .optional(),
+        tests: z
+          .object({
+            testerWorkerId: z.string().min(1),
+            revisionId: z.string().min(1),
+            summary: z.string().min(1),
+            suites: z.array(
+              z.object({
+                name: z.string().min(1),
+                kind: z.enum(['e2e', 'integration', 'regression']),
+                requirementIds: z.array(z.string().min(1)),
+                passed: z.boolean(),
+                details: z.string().min(1)
+              })
+            )
+          })
+          .optional(),
+        review: z
+          .object({
+            reviewType: z.enum(['maintainer', 'edge_cases']),
+            reviewerWorkerId: z.string().min(1),
+            revisionId: z.string().min(1),
+            verdict: z.enum(['approve', 'block']),
+            productFidelityChecked: z.boolean(),
+            engineeringEconomyChecked: z.boolean(),
+            usabilityChecked: z.boolean(),
+            findings: z.array(
+              z.object({
+                severity: z.enum(['blocking', 'non_blocking', 'theoretical']),
+                summary: z.string().min(1),
+                evidence: z.string().min(1),
+                preconditions: z.string().optional(),
+                executionPath: z.string().optional(),
+                resolved: z.boolean()
+              })
+            )
+          })
+          .optional(),
+        visualQa: z
+          .object({
+            reviewerWorkerId: z.string().min(1),
+            revisionId: z.string().min(1),
+            surface: z.string().min(1),
+            applicable: z.boolean(),
+            rubric: z.object({
+              previewFidelity: z.boolean(),
+              visualHierarchyLayout: z.boolean(),
+              typographyContrast: z.boolean(),
+              realisticContentEdgeLengths: z.boolean(),
+              completeUiStates: z.boolean(),
+              responsiveKeyboardAccess: z.boolean(),
+              responsivenessPlatformFit: z.boolean()
+            }),
+            findings: z.array(z.string())
+          })
+          .optional(),
+        hygieneFiles: z.array(z.string()).optional(),
+        dataRoot: z.string().optional()
+      }
+    },
+    async (args) => runSafely(() => verifyDelivery(withDefaultRoot(args)))
+  );
+
+  return server;
+}

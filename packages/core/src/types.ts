@@ -1,0 +1,367 @@
+export type AssignmentType =
+  | 'full_build'
+  | 'research'
+  | 'design'
+  | 'review'
+  | 'optimize';
+
+export type ProjectPhase =
+  | 'REQUESTED'
+  | 'RESEARCHING'
+  | 'CLARIFYING'
+  | 'PLANNING'
+  | 'PREVIEW_READY'
+  | 'AWAITING_APPROVAL'
+  | 'IMPLEMENTING'
+  | 'INTEGRATING'
+  | 'TESTING'
+  | 'FINAL_REVIEW'
+  | 'VISUAL_QA'
+  | 'VERIFIED'
+  | 'DELIVERED'
+  | 'PAUSED_USER'
+  | 'CHANGE_REVIEW'
+  | 'STOPPED_LIMIT'
+  | 'BLOCKED_PERMISSION'
+  | 'RECOVERING'
+  | 'UNVERIFIED';
+
+export type TicketStatus =
+  | 'PENDING'
+  | 'READY'
+  | 'IN_PROGRESS'
+  | 'IN_QA'
+  | 'ACCEPTED'
+  | 'REJECTED'
+  | 'ESCALATED'
+  | 'INTEGRATED'
+  | 'REOPENED'
+  | 'VERIFIED'
+  | 'WITHDRAWN';
+
+export type CommentPolicy = 'none' | 'minimal' | 'allowed';
+
+export type TestingTiming = 'end_of_initial_phase' | 'continuous';
+
+export interface StructuralLimits {
+  maxConcurrentWorkers: number;
+  maxDelegationDepth: number;
+  maxCorrectionAttempts: number;
+  maxDiskGrowthMb: number;
+  maxPreviewMb: number;
+  leaseTtlSeconds: number;
+}
+
+export interface ProjectConfig {
+  sourcePath?: string;
+  commentPolicy: CommentPolicy;
+  testingTiming: TestingTiming;
+  requireIndependentPlans: boolean;
+  requireVisualPreview: boolean;
+  structuralLimits: StructuralLimits;
+  stackPreferences: string[];
+  rawNotes: string[];
+}
+
+export interface RequirementRecord {
+  id: string;
+  text: string;
+  status: 'active' | 'amended' | 'removed';
+  revision: number;
+  source: 'original_request' | 'clarification' | 'amendment';
+  acceptanceCriteria: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AmendmentRecord {
+  id: string;
+  summary: string;
+  verbatimText: string;
+  affectedRequirementIds: string[];
+  affectedTicketIds: string[];
+  createdAt: string;
+}
+
+export interface ResearchSource {
+  url: string;
+  title?: string;
+  retrievedAt: string;
+}
+
+export interface ResearchFinding {
+  id: string;
+  topic: string;
+  conclusion: string;
+  sources: ResearchSource[];
+  alternatives: string[];
+  constraints: string[];
+  createdAt: string;
+}
+
+export interface DecisionRecord {
+  id: string;
+  question: string;
+  recommendation: string;
+  chosen: string;
+  alternatives: string[];
+  consequences: string;
+  decidedBy: 'user' | 'engineering';
+  createdAt: string;
+}
+
+export interface SealedPlan {
+  slot: 'A' | 'B';
+  workerId: string;
+  briefHash: string;
+  title: string;
+  summary: string;
+  architecture: string;
+  tradeOffs: string[];
+  risks: string[];
+  dependencies: string[];
+  submittedAt: string;
+}
+
+export type PlanDecision = 'select_A' | 'select_B' | 'combine' | 'reject_both';
+
+export interface PlanReview {
+  reviewerWorkerId: string;
+  briefHash: string;
+  decision: PlanDecision;
+  selectedTitle: string;
+  selectedArchitecture: string;
+  rationale: string;
+  criteriaAssessment: Record<string, string>;
+  tradeOffs: string[];
+  reviewedAt: string;
+}
+
+export interface PreviewArtifact {
+  kind: 'interactive_ui' | 'nonvisual_demo';
+  location: string;
+  summary: string;
+  journeys: string[];
+  simulationsLabeled: boolean;
+  isolatedFromProduction: boolean;
+  contentHash: string;
+  createdAt: string;
+}
+
+export interface ProposalRecord {
+  revision: number;
+  proposalHash: string;
+  briefHash: string;
+  planHash: string;
+  previewHash: string;
+  ticketsHash: string;
+  scopeSummary: string;
+  exclusions: string[];
+  risks: string[];
+  structuralLimits: StructuralLimits;
+  createdAt: string;
+  approvedAt?: string;
+  approvalNote?: string;
+  invalidatedReason?: string;
+}
+
+export interface WorkerLease {
+  leaseId: string;
+  workerId: string;
+  role: string;
+  ticketId: string;
+  parentLeaseId?: string;
+  depth: number;
+  claimedAt: string;
+  expiresAt: string;
+}
+
+export interface TicketFinding {
+  id: string;
+  reviewerWorkerId: string;
+  summary: string;
+  evidence: string;
+  fingerprint: string;
+  createdAt: string;
+}
+
+export interface TicketRecord {
+  id: string;
+  title: string;
+  description: string;
+  discipline: string;
+  requirementIds: string[];
+  isTechnicalDependency: boolean;
+  technicalJustification?: string;
+  dependencies: string[];
+  ownedPaths: string[];
+  interfaces: string[];
+  acceptanceCriteria: string[];
+  status: TicketStatus;
+  activeLease?: WorkerLease;
+  authorWorkerIds: string[];
+  lastQaWorkerId?: string;
+  attemptCount: number;
+  failureFingerprints: string[];
+  findings: TicketFinding[];
+  revisionInvalidated: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface GitBaseline {
+  isGitRepo: boolean;
+  headCommit?: string;
+  dirtyFiles: Record<string, string>;
+  diskUsageMb: number;
+  capturedAt: string;
+}
+
+export interface DeliveryManifest {
+  revisionId: string;
+  gitHead?: string;
+  changedFiles: string[];
+  artifactPaths: string[];
+  environment: string;
+  recordedAt: string;
+}
+
+export interface TestSuiteEvidence {
+  name: string;
+  kind: 'e2e' | 'integration' | 'regression';
+  requirementIds: string[];
+  passed: boolean;
+  details: string;
+}
+
+export interface EndOfPhaseTestEvidence {
+  testerWorkerId: string;
+  revisionId: string;
+  summary: string;
+  suites: TestSuiteEvidence[];
+  passed: boolean;
+  recordedAt: string;
+}
+
+export interface ReviewFinding {
+  severity: 'blocking' | 'non_blocking' | 'theoretical';
+  summary: string;
+  evidence: string;
+  preconditions?: string;
+  executionPath?: string;
+  resolved: boolean;
+}
+
+export interface FinalReviewEvidence {
+  reviewType: 'maintainer' | 'edge_cases';
+  reviewerWorkerId: string;
+  revisionId: string;
+  verdict: 'approve' | 'block';
+  productFidelityChecked: boolean;
+  engineeringEconomyChecked: boolean;
+  usabilityChecked: boolean;
+  findings: ReviewFinding[];
+  recordedAt: string;
+}
+
+export interface VisualRubric {
+  previewFidelity: boolean;
+  visualHierarchyLayout: boolean;
+  typographyContrast: boolean;
+  realisticContentEdgeLengths: boolean;
+  completeUiStates: boolean;
+  responsiveKeyboardAccess: boolean;
+  responsivenessPlatformFit: boolean;
+}
+
+export interface VisualQaEvidence {
+  reviewerWorkerId: string;
+  revisionId: string;
+  surface: string;
+  applicable: boolean;
+  rubric: VisualRubric;
+  findings: string[];
+  passed: boolean;
+  recordedAt: string;
+}
+
+export interface CommentViolation {
+  file: string;
+  line: number;
+  snippet: string;
+}
+
+export interface HygieneReport {
+  scannedFiles: number;
+  commentViolations: CommentViolation[];
+  duplicateRepoDirs: string[];
+  diskDeltaMb: number;
+  passed: boolean;
+  scannedAt: string;
+}
+
+export interface ProjectState {
+  schemaVersion: 1;
+  projectId: string;
+  workspacePath: string;
+  assignmentType: AssignmentType;
+  hasUi: boolean;
+  phase: ProjectPhase;
+  originalRequest: string;
+  createdAt: string;
+  updatedAt: string;
+  config: ProjectConfig;
+  baseline: GitBaseline;
+  requirements: RequirementRecord[];
+  openQuestions: string[];
+  amendments: AmendmentRecord[];
+  research: ResearchFinding[];
+  decisions: DecisionRecord[];
+  sealedPlans: {
+    A?: SealedPlan;
+    B?: SealedPlan;
+  };
+  planReview?: PlanReview;
+  preview?: PreviewArtifact;
+  proposals: ProposalRecord[];
+  tickets: TicketRecord[];
+  deliveryManifest?: DeliveryManifest;
+  endOfPhaseTests?: EndOfPhaseTestEvidence;
+  finalReviews: {
+    maintainer?: FinalReviewEvidence;
+    edge_cases?: FinalReviewEvidence;
+  };
+  visualQa?: VisualQaEvidence;
+  lastHygieneReport?: HygieneReport;
+  totalWorkersClaimed: number;
+}
+
+export class SecondnatureError extends Error {
+  readonly code: string;
+  readonly details?: Record<string, unknown>;
+
+  constructor(code: string, message: string, details?: Record<string, unknown>) {
+    super(message);
+    this.name = 'SecondnatureError';
+    this.code = code;
+    this.details = details;
+  }
+}
+
+export const DEFAULT_STRUCTURAL_LIMITS: StructuralLimits = {
+  maxConcurrentWorkers: 3,
+  maxDelegationDepth: 2,
+  maxCorrectionAttempts: 2,
+  maxDiskGrowthMb: 512,
+  maxPreviewMb: 25,
+  leaseTtlSeconds: 1800
+};
+
+export const HARD_SAFETY_CEILINGS: StructuralLimits = {
+  maxConcurrentWorkers: 10,
+  maxDelegationDepth: 4,
+  maxCorrectionAttempts: 5,
+  maxDiskGrowthMb: 2048,
+  maxPreviewMb: 100,
+  leaseTtlSeconds: 7200
+};
