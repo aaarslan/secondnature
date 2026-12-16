@@ -239,7 +239,7 @@ function scanCStyleComments(content: string, relativePath: string, ext: string):
       continue;
     }
 
-    if (allowRegex && ch === '/' && next !== '/' && next !== '*' && canPrecedingCharStartRegex(prevNonSpace, prevWord)) {
+    if (allowRegex && ch === '/' && canPrecedingCharStartRegex(prevNonSpace, prevWord)) {
       let j = i + 1;
       let inClass = false;
       let closed = false;
@@ -468,14 +468,18 @@ function scanDashStyleComments(content: string, relativePath: string): CommentVi
   return violations;
 }
 
+function isScannableExtension(ext: string): boolean {
+  return (
+    C_STYLE_EXTENSIONS.has(ext) ||
+    HASH_STYLE_EXTENSIONS.has(ext) ||
+    HTML_STYLE_EXTENSIONS.has(ext) ||
+    DASH_STYLE_EXTENSIONS.has(ext)
+  );
+}
+
 export function scanFileForComments(filePath: string, relativePath: string): CommentViolation[] {
   const ext = path.extname(filePath).toLowerCase();
-  if (
-    !C_STYLE_EXTENSIONS.has(ext) &&
-    !HASH_STYLE_EXTENSIONS.has(ext) &&
-    !HTML_STYLE_EXTENSIONS.has(ext) &&
-    !DASH_STYLE_EXTENSIONS.has(ext)
-  ) {
+  if (!isScannableExtension(ext)) {
     return [];
   }
 
@@ -551,12 +555,7 @@ export function measureWorkspaceFootprint(workspacePath: string): {
           continue;
         }
         const ext = path.extname(entry.name).toLowerCase();
-        if (
-          C_STYLE_EXTENSIONS.has(ext) ||
-          HASH_STYLE_EXTENSIONS.has(ext) ||
-          HTML_STYLE_EXTENSIONS.has(ext) ||
-          DASH_STYLE_EXTENSIONS.has(ext)
-        ) {
+        if (isScannableExtension(ext)) {
           sourceFiles.push(relPath);
         }
       }

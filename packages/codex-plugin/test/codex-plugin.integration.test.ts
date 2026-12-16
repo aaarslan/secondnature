@@ -14,6 +14,9 @@ import {
   scanFileForComments
 } from '@secondnature/core';
 import {
+  PLUGIN_BRAND_COLOR,
+  PLUGIN_COMPOSER_ICON,
+  PLUGIN_LOGO,
   buildCodexBundle,
   installCodexPlugin,
   resolveMcpServerCommand,
@@ -119,18 +122,73 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
 
       const pluginJson = JSON.parse(
         fs.readFileSync(path.join(result.pluginDir, 'plugin.json'), 'utf8')
-      ) as Record<string, unknown>;
+      ) as {
+        $schema: string;
+        name: string;
+        license: string;
+        skills: string;
+        mcpServers: string;
+        extensions: {
+          'com.openai': {
+            interface: {
+              displayName: string;
+              shortDescription: string;
+              category: string;
+              brandColor: string;
+              composerIcon: string;
+              logo: string;
+            };
+          };
+        };
+      };
       assert.equal(pluginJson.$schema, 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json');
       assert.equal(pluginJson.name, 'secondnature');
       assert.equal(pluginJson.license, 'MIT');
       assert.equal(pluginJson.skills, './skills/');
       assert.equal(pluginJson.mcpServers, './mcp.json');
+      assert.equal(pluginJson.extensions['com.openai'].interface.brandColor, PLUGIN_BRAND_COLOR);
+      assert.equal(pluginJson.extensions['com.openai'].interface.composerIcon, PLUGIN_COMPOSER_ICON);
+      assert.equal(pluginJson.extensions['com.openai'].interface.logo, PLUGIN_LOGO);
 
       const compatJson = JSON.parse(
         fs.readFileSync(path.join(result.pluginDir, '.codex-plugin', 'plugin.json'), 'utf8')
-      ) as Record<string, unknown>;
+      ) as {
+        name: string;
+        version: string;
+        interface: {
+          brandColor: string;
+          composerIcon: string;
+          logo: string;
+        };
+      };
       assert.equal(compatJson.name, 'secondnature');
       assert.equal(compatJson.version, result.version);
+      assert.equal(compatJson.interface.brandColor, PLUGIN_BRAND_COLOR);
+      assert.equal(compatJson.interface.composerIcon, PLUGIN_COMPOSER_ICON);
+      assert.equal(compatJson.interface.logo, PLUGIN_LOGO);
+
+      const stagedIconSvgPath = path.join(result.pluginDir, 'assets', 'icon.svg');
+      const stagedLogoPngPath = path.join(result.pluginDir, 'assets', 'logo.png');
+      assert.equal(fs.existsSync(stagedIconSvgPath), true);
+      assert.equal(fs.existsSync(stagedLogoPngPath), true);
+      const sourceSvgBytes = fs.readFileSync(path.join(REPO_ROOT, 'assets', 'secondnature-icon.svg'));
+      const sourcePngBytes = fs.readFileSync(path.join(REPO_ROOT, 'assets', 'secondnature-icon.png'));
+      assert.ok(sourceSvgBytes.length > 0);
+      assert.ok(sourcePngBytes.length > 0);
+      assert.deepEqual(fs.readFileSync(stagedIconSvgPath), sourceSvgBytes);
+      assert.deepEqual(fs.readFileSync(stagedLogoPngPath), sourcePngBytes);
+
+      const stagedPreviewHtml = fs.readFileSync(
+        path.join(result.pluginDir, 'skills', 'secondnature', 'references', 'templates', 'preview-shell.html'),
+        'utf8'
+      );
+      assert.ok(stagedPreviewHtml.includes('<title>Secondnature — Isolated Preview</title>'));
+      const faviconMatch = stagedPreviewHtml.match(
+        /<link\s+rel="icon"\s+type="image\/svg\+xml"\s+href="data:image\/svg\+xml,([^"]+)"\s*>/
+      );
+      assert.ok(faviconMatch && faviconMatch[1], 'Expected Secondnature inline SVG favicon in staged preview-shell.html');
+      const expectedMinifiedSvg = sourceSvgBytes.toString('utf8').replace(/>\s+</g, '><').trim();
+      assert.equal(decodeURIComponent(faviconMatch[1]), expectedMinifiedSvg);
 
       const mcpJson = JSON.parse(
         fs.readFileSync(path.join(result.pluginDir, 'mcp.json'), 'utf8')
@@ -178,7 +236,20 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
       assert.equal(doctor.status, 'available');
       assert.deepEqual(doctor.issues, []);
       assert.ok(doctor.checks.every((check) => check.passed));
+      assert.ok(doctor.checks.some((check) => check.name === 'plugin-icons' && check.passed));
       assert.deepEqual(doctor.skills, EXPECTED_SKILLS);
+
+      fs.unlinkSync(stagedLogoPngPath);
+      const doctorMissingLogo = runDoctor({ pluginDir: result.pluginDir });
+      assert.equal(doctorMissingLogo.status, 'issues');
+      assert.ok(doctorMissingLogo.checks.some((check) => check.name === 'plugin-icons' && !check.passed));
+
+      const emptyAssetsDir = path.join(temp.dir, 'empty-assets');
+      fs.mkdirSync(emptyAssetsDir, { recursive: true });
+      assert.throws(
+        () => buildCodexBundle({ outputDir: path.join(temp.dir, 'missing-icon-bundle'), assetsDir: emptyAssetsDir }),
+        /Missing required plugin icon asset/
+      );
     } finally {
       temp.cleanup();
     }
@@ -819,13 +890,18 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
       [
         'packages/codex-plugin/src',
         'packages/codex-plugin/test',
-        'packages/methodology/templates/preview-shell.html'
+        'packages/methodology/templates/preview-shell.html',
+        'assets/secondnature-icon.svg'
       ],
       false
     );
     assert.equal(hygiene.passed, true, `Hygiene violations: ${JSON.stringify(hygiene.commentViolations)}`);
     assert.deepEqual(hygiene.commentViolations, []);
-    assert.ok(hygiene.scannedFiles >= 8);
+    assert.ok(hygiene.scannedFiles >= 9);
+    assert.deepEqual(
+      scanFileForComments(path.join(bundlePluginDir, 'assets', 'icon.svg'), 'assets/icon.svg'),
+      []
+    );
 
     const previewHtml = fs.readFileSync(
       path.join(REPO_ROOT, 'packages', 'methodology', 'templates', 'preview-shell.html'),

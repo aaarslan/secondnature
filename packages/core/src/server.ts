@@ -32,45 +32,23 @@ function okResult(payload: Record<string, unknown>): CallToolResult {
 }
 
 function errorResult(error: unknown): CallToolResult {
-  if (error instanceof SecondnatureError) {
-    return {
-      isError: true,
-      content: [
-        {
-          type: 'text',
-          text: JSON.stringify(
-            {
-              ok: false,
-              error: {
-                code: error.code,
-                message: error.message,
-                details: error.details ?? null
-              }
-            },
-            null,
-            2
-          )
+  const payload =
+    error instanceof SecondnatureError
+      ? {
+          code: error.code,
+          message: error.message,
+          details: error.details ?? null
         }
-      ]
-    };
-  }
-  const message = error instanceof Error ? error.message : String(error);
+      : {
+          code: 'INTERNAL_ERROR',
+          message: error instanceof Error ? error.message : String(error)
+        };
   return {
     isError: true,
     content: [
       {
         type: 'text',
-        text: JSON.stringify(
-          {
-            ok: false,
-            error: {
-              code: 'INTERNAL_ERROR',
-              message
-            }
-          },
-          null,
-          2
-        )
+        text: JSON.stringify({ ok: false, error: payload }, null, 2)
       }
     ]
   };

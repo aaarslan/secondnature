@@ -1,40 +1,235 @@
-# Secondnature
+<p align="center">
+  <img src="assets/secondnature-banner.jpg" alt="Secondnature — A professional software team inside your coding assistant" width="100%">
+</p>
 
-Build professional software with the AI coding assistant you already use.
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-4f46e5?style=flat-square" alt="MIT License"></a>
+  <img src="https://img.shields.io/badge/Node.js-%3E%3D22-0f172a?style=flat-square" alt="Node.js >= 22">
+  <img src="https://img.shields.io/badge/Codex_Plugin-Ready-10b981?style=flat-square" alt="Codex Plugin Ready">
+  <img src="https://img.shields.io/badge/Antigravity_App-Next-6366f1?style=flat-square" alt="Antigravity App Next">
+</p>
 
-Secondnature is a free, open-source plugin in design. A person brings an idea to **one conversation in one host**. Secondnature takes responsibility for research, engineering judgment, independent planning, design, implementation, integration, testing and refinement. The user makes consequential choices and approves what gets built. They never have to route work between assistants or buy a second subscription.
+**Secondnature** turns the AI coding assistant you already use into a disciplined software team — inside **one conversation, in one host, with zero context rot**. Bring an idea and Secondnature runs primary-source research, blind competing architecture plans, an isolated interactive preview with exact-hash approval, clean zero-comment implementation, independent QA, end-of-phase high-value testing, two independent final reviews, and live running-app visual inspection. Free, MIT-licensed, and forkable, with no Secondnature cloud service, no extra subscription, and no separate API key.
 
-Start with the [product requirements](PRODUCT.md), [approved architecture](ARCHITECTURE.md) and [working agreements](AGENTS.md). This is a clean restart using a **native host workflow plus a thin TypeScript local state and gatekeeper layer (`secondnature-core`)**, distributed as a forkable open-source local package first. There is no installable build here yet.
+---
 
-## Host decisions
+## Why Secondnature
 
-First-party documentation reviewed **15 December 2026**. Both targets have a documented path for native packaging, delegated work and visual feedback in one host. Neither has been tested with this design.
+Most AI coding sessions jump straight into code, drift from the original request, bloat the repo with narrating comments and brittle mock tests, and call a half-wired prototype "done." Secondnature replaces prompt-only guesswork with deterministic local guardrails (`secondnature-core`) and explicit engineering gates:
 
-### 1. Codex first
+| Typical AI Session | Secondnature |
+| --- | --- |
+| Starts editing files on the first vague prompt | **Interactive preview + exact-hash approval before coding** — UI work ships an isolated, clickable preview (non-UI ships a concrete I/O + failure demo) locked to a SHA-256 `proposalHash`. Implementation tickets cannot be claimed until you explicitly approve that exact revision. |
+| Single tunnel-vision plan | **Blind dual planning + independent Critic** — Planner A (simplicity & maintainability) and Planner B (product experience & extensibility) submit to sealed storage without seeing each other; a third-party Critic compares both across 8 criteria before anything is selected. |
+| Cluttered code full of narrating comments | **Zero code comments by default** — deterministic diff scanning fails delivery on stray comments (preserving only mandatory legal/compiler directives unless overridden in `SECONDNATURE.md`). |
+| Premature per-ticket unit tests that rot and stall builds | **Deferred end-of-phase high-value tests** — specialists build clean, settled interfaces first; once integrated, an independent tester authors real E2E journeys, boundary integration tests, failure/recovery checks, and focused regressions. |
+| Model rubber-stamps its own diff | **Independent QA + two verbatim final reviews** — `author != reviewer` is enforced on every ticket, followed by two isolated final reviewers running verbatim **Maintainer PR Review** and **Evidence-Based Edge-Case Discovery** prompts. |
+| Generic AI templates, broken states, or sterile boxes | **Live Visual UX/UI Inspection + AI Slop Audit** — inspects the actual running build against a 7-dimension rubric, the Shipped Product Test, and a 6-point AI Slop Audit across viewports, keyboard navigation, and light/dark themes. |
+| Context rot and markdown sprawl inside your repo | **Private 4-record anti-drift memory outside git** — `brief.md`, `decisions.md`, `plan.md`, and `tasks.json` live outside your repository so your git tree stays clean and every requirement traces to the delivered revision. |
 
-Design the complete experience for **local Codex in the ChatGPT desktop app**. [Plugins](https://learn.chatgpt.com/docs/plugins) can supply skills and tools. [Skills can request delegation](https://learn.chatgpt.com/docs/agent-configuration/subagents), and workers can return summaries. The [desktop browser](https://learn.chatgpt.com/docs/browser) can show local web previews and collect visual feedback. For native apps, verify the actual platform UI separately.
+---
 
-Evaluate Codex CLI separately for the same requirements. A terminal needs a real visual review path for UI work. Do not infer local workspace access or [local approval controls](https://learn.chatgpt.com/docs/agent-approvals-security) from plugin availability in hosted ChatGPT.
+## How It Works
 
-**Distribution affects architecture.** OpenAI currently excludes packages with [bundled lifecycle hooks](https://developers.openai.com/plugins/build/plugins) from its public directory. [Local MCP submissions](https://developers.openai.com/plugins/deploy/desktop-only) require partner approval. Secondnature prioritizes an independently installable, forkable open-source local distribution first so safeguards are never stripped for directory eligibility; public listing will be evaluated separately later.
+Heavy research, planning, implementation, QA, testing, review, and visual inspection run in clean subagent contexts. Your main conversation stays concise, plain-language, and free of raw log dumps.
 
-### 2. Google Antigravity App
+```mermaid
+flowchart LR
+    A["1. Intake & Research"] --> B["2. Clarify & Freeze Brief"]
+    B --> C["3. Blind Plans A & B + Critic"]
+    C --> D["4. Ticket DAG & Live Preview"]
+    D --> E{"5. Approve proposalHash"}
+    E -- "Revise slice" --> D
+    E -- "Approved" --> F["6. Clean Build + Ticket QA"]
+    F --> G["7. Integrate & End-of-Phase Tests"]
+    G --> H["8. Maintainer & Edge-Case Reviews"]
+    H --> I["9. Live Visual UX & Slop Audit"]
+    I --> J["10. VERIFIED Delivery"]
+```
 
-Include the local App as a secondary target. [Native plugins](https://antigravity.google/docs/plugins/) can bundle specialist agents. [Subagents](https://antigravity.google/docs/subagents/) can start with fresh context. Google documents [guided questions](https://antigravity.google/docs/commands/grill-me/), [reviewable plans](https://antigravity.google/docs/implementation-plan/), [interactive HTML previews](https://antigravity.google/docs/commands/generative-ui/) and [browser testing](https://antigravity.google/docs/browser/). Verify that a plugin can coordinate these features under the user's permissions and account. The CLI lacks the App's interactive widgets.
+| Stage | What Happens | Deterministic Gate (`secondnature-core`) |
+| --- | --- | --- |
+| **Intake & Research** | Preserves your verbatim request, loads `SECONDNATURE.md`, snapshots git/disk baseline, and audits repo conventions & primary docs read-only. | `sn_project_init`, `sn_record_research`, `sn_update_brief` |
+| **Dual Plans & Critic** | Two blind planners submit competing designs for the frozen `briefHash`; an independent Critic unlocks and evaluates both. | `sn_plan_submit`, `sn_plan_finalize` |
+| **Live Preview & Approval** | Right-sized dependency ticket graph + isolated interactive preview (or non-UI demo). Stops and waits for your explicit approval. | `sn_ticket_upsert`, `sn_proposal_create`, `sn_proposal_approve` |
+| **Build & Independent QA** | Dynamic specialist teams implement clean, comment-free code within disjoint file ownership; fresh QA verifies each ticket. | `sn_ticket_claim`, `sn_ticket_transition` (`author != reviewer`, bounded retries) |
+| **Integrate, Test, Review & Visual QA** | Batched integration -> end-of-phase high-value tests -> Maintainer + Edge-Case final reviews -> live Visual UX & AI Slop Audit -> `VERIFIED` delivery. | `sn_verify_delivery` (manifest, tests, reviews, visual rubric, hygiene scan) |
 
-Use [Gemini models within Antigravity](https://antigravity.google/docs/models/) where available. Google is [replacing Gemini CLI](https://geminicli.com/) and [directs consumer accounts to Antigravity](https://developers.google.com/gemini-code-assist/docs/deprecations/code-assist-individuals). The Gemini Apps documentation covers [custom Gems](https://support.google.com/gemini/answer/15146780?hl=en) and [remote code execution](https://support.google.com/gemini/answer/18789153?hl=en). It does not establish a native plugin path for running our specialist workers against a local repository. Keep Gemini Apps and Gemini CLI off the target list.
+---
 
-### Host boundaries and verification gates
+## Quick Start (Local Codex)
 
-Secondnature draws a clean line between host responsibilities and plugin responsibilities:
+### Prerequisites
 
-- **Host-owned:** OS file and command sandboxing, tool approval prompts, subagent execution and account-level usage or spending limits ([OpenAI allowances](https://learn.chatgpt.com/docs/pricing), [Google quotas and overages](https://antigravity.google/docs/plans/)). Plugins cannot hard-cap host token consumption directly, and token spend is not treated as a hard blocker to delivering polished software.
-- **Secondnature-owned:** Preserving verbatim user intent and preventing drift, compact durable project state, revision-bound approvals, structural limits (concurrency, delegation depth, max correction attempts, workspace storage bloat), independent planning/QA/review discipline and evidence tied to the delivered revision.
+- **Node.js >= 22.0.0** (pure ESM, zero native C++ addons)
+- **Local Codex** (`codex-cli` or Codex in the ChatGPT desktop app)
 
-Before claiming host support, test the actual installed distribution package to verify clean subagent delegation, planner and reviewer independence, revision-bound approval before implementation, interactive visual previews and running-app inspection, structural stop behavior and clean resume without repeating completed actions.
+### 1. Build and Package the Self-Contained Bundle
 
-## Current status
+```bash
+npm install && npm run build && npm run package:codex
+```
 
-Product requirements, host boundaries and the [lean architecture](ARCHITECTURE.md) are aligned and approved. Ready to start building (`secondnature-core` and the local Codex host verification spike).
+This compiles `@secondnature/core` and `@secondnature/codex-plugin`, assembles the self-contained plugin at `packages/codex-plugin/dist/bundle/secondnature/` (including root `plugin.json`, `.codex-plugin/plugin.json` compatibility manifest, `mcp.json` launching `secondnature-core`, all 5 skills, staged references, and optional agent templates), generates the local marketplace catalog at `packages/codex-plugin/dist/bundle/.agents/plugins/marketplace.json`, and validates every manifest, entrypoint, and link.
 
-[MIT license](LICENSE)
+### 2. Install and Activate in Codex
+
+Install into either your **personal marketplace** (all local projects) or a **repository marketplace** (scoped to one project). Both modes preserve unrelated plugins already listed in `marketplace.json`.
+
+#### Option A — Personal Marketplace (All Projects)
+
+```bash
+node packages/codex-plugin/dist/cli.js install --mode personal --marketplace-name secondnature --with-agents
+codex plugin add secondnature@secondnature
+```
+
+- Writes the bundle to `~/.agents/plugins/secondnature/` and registers it in `~/.agents/plugins/marketplace.json` (auto-discovered by Codex).
+- `--marketplace-name` defaults to `secondnature` and is persisted in `.secondnature-install.json` for future `upgrade`, `doctor`, and `uninstall` runs.
+- `--with-agents` explicitly opts in to installing Secondnature's `.codex/agents/secondnature-*.toml` subagent role templates. Secondnature never writes `.codex/agents/` silently and backs off without overwriting colliding non-Secondnature `.toml` files unless you pass `--force`.
+
+#### Option B — Repository Marketplace (Single Project)
+
+```bash
+node packages/codex-plugin/dist/cli.js install --mode repo --target-dir /path/to/your-repo --marketplace-name secondnature --with-agents
+codex plugin marketplace add /path/to/your-repo
+codex plugin add secondnature@secondnature
+```
+
+- Writes the bundle to `<repo>/.agents/plugins/secondnature/` and updates `<repo>/.agents/plugins/marketplace.json`.
+- Repository marketplaces are not auto-discovered by Codex and must be registered once with `codex plugin marketplace add <repo>`.
+- In the **ChatGPT / Codex desktop app**, restart or refresh the local plugin picker after activating.
+
+### 3. Verify, Upgrade, and Uninstall
+
+#### Health Check (`doctor`)
+
+```bash
+node packages/codex-plugin/dist/cli.js doctor --mode personal
+node packages/codex-plugin/dist/cli.js doctor --mode repo --target-dir /path/to/your-repo
+node packages/codex-plugin/dist/cli.js doctor --plugin-dir packages/codex-plugin/dist/bundle/secondnature
+```
+
+Reports `available`, `unavailable`, or `issues` across Node.js runtime, manifests, `mcp.json`, bundled `secondnature-core` server, skills, staged references, relative links, portable paths, optional agent templates, and marketplace registration.
+
+#### Upgrade (Preserves Project State)
+
+```bash
+npm run package:codex
+node packages/codex-plugin/dist/cli.js upgrade --mode personal
+codex plugin remove secondnature@secondnature && codex plugin add secondnature@secondnature
+```
+
+`upgrade` atomically replaces only Secondnature-owned plugin files and managed agent templates while keeping unrelated marketplace entries, `SECONDNATURE.md`, and private project records untouched. Because Codex caches installed plugin runtimes by version under `$CODEX_HOME/plugins/cache/`, run `codex plugin remove && codex plugin add` after an in-place upgrade to refresh the cache.
+
+#### Clean Uninstall
+
+```bash
+node packages/codex-plugin/dist/cli.js uninstall --mode personal
+codex plugin remove secondnature@secondnature
+```
+
+Pass `--with-agents` (or `--remove-agents`) to also delete Secondnature-owned `.codex/agents/secondnature-*.toml` files. Uninstalling strictly preserves private project records (`brief.md`, `decisions.md`, `plan.md`, `tasks.json`), `SECONDNATURE.md`, unrelated marketplace entries, and unrelated custom agents.
+
+---
+
+## Skills
+
+Secondnature ships five progressive-disclosure skills so only the current phase's instructions load into context:
+
+| Skill | Purpose | Edits Production Code? |
+| --- | --- | --- |
+| `secondnature` | Full end-to-end engineering workflow — discovery, blind competing plans, isolated interactive preview, `proposalHash` approval gate, clean zero-comment build, independent QA, integration, end-of-phase high-value testing, dual verbatim final reviews, live Visual UX inspection, and `VERIFIED` delivery. | Only after explicit `proposalHash` approval |
+| `secondnature-research` | Standalone discovery, workspace/prerequisite audit, and primary-source stack comparison recorded concisely into `decisions.md`. | No (strictly read-only) |
+| `secondnature-design` | Standalone blind architecture comparison and isolated interactive UI preview (or non-visual demo) before any build commitment. | No (isolated preview only) |
+| `secondnature-review` | Standalone independent pre-merge audit running both verbatim owner final review prompts (Maintainer + Edge-Case Discovery), static hygiene scan, and running-app Visual QA. | No (strictly read-only) |
+| `secondnature-optimize` | Standalone bounded optimization and dead-code removal enforcing a pre-edit contract (user benefit, reproducible baseline, measurable target, protected behaviors, single hypothesis, max 2 attempts). | Only after contract is recorded |
+
+---
+
+## Customize with `SECONDNATURE.md`
+
+Secondnature works out of the box with high-craft defaults. To tailor conventions, stack preferences, or structural bounds, drop an optional `SECONDNATURE.md` at `<workspace>/SECONDNATURE.md`, `<workspace>/.secondnature.md`, or `~/.config/secondnature/SECONDNATURE.md` (first match wins; see [packages/methodology/templates/SECONDNATURE.md](packages/methodology/templates/SECONDNATURE.md) for the full template):
+
+```markdown
+# SECONDNATURE.md
+
+## Code Craft
+- Comments in generated code: none
+- Testing timing: end of initial implementation phase
+- Prefer native platform tooling, existing repository conventions, and minimal dependencies
+
+## Workflow & Autonomy
+- Independent plans: always require
+- Interactive visual preview: always require
+- Make routine reversible technical choices autonomously and record them in decisions.md
+
+## Structural Limits
+- Max concurrent workers: 3
+- Max delegation depth: 2
+- Max correction attempts: 2
+- Max project reopens: 6
+- Max disk growth MB: 512
+- Max preview MB: 25
+- Lease TTL seconds: 1800
+```
+
+**Precedence:** Host/OS permissions -> Explicit user request & approved requirements -> Hard structural safety ceilings -> `SECONDNATURE.md` preferences -> Built-in defaults. A specification sheet can tune craft style and bounded limits within safety ceilings, never grant missing host permissions, bypass approval, or mark an unperformed check complete.
+
+---
+
+## Architecture & Honest Host Boundaries
+
+Secondnature splits into **three lean layers** (detailed in [ARCHITECTURE.md](ARCHITECTURE.md)):
+
+1. **Layer 1 — Host Native Capabilities (Codex / Antigravity):** Conversation UI, subagent execution, OS file/command sandboxing, permission prompts, interactive preview/browser surfaces, and account billing/quotas.
+2. **Layer 2 — `secondnature-core` (TypeScript / Node.js >= 22 stdio MCP):** 12 focused `sn_*` tools managing deterministic state transitions, revision-bound approvals, sealed plan slots, file ownership locks, bounded retries, crash recovery, and static comment/bloat hygiene.
+3. **Layer 3 — Engineering Methodology & Craft:** Five progressive-disclosure skills, 14 specialist role prompts, the 7-dimension Visual UX/UI Rubric + AI Slop Audit, neutral interactive preview shell, and `SECONDNATURE.md` configuration.
+
+### Private 4-Record State (Outside Your Git Tree)
+
+Project memory is stored atomically outside your repository (`$SECONDNATURE_DATA_DIR/projects/<repo-id>/`, `$PLUGIN_DATA/projects/<repo-id>/`, or `~/.local/share/secondnature/projects/<repo-id>/`) so Secondnature never clutters git status:
+
+| Record | Contents |
+| --- | --- |
+| `brief.md` | Verbatim original request, approved requirements, amendments, and acceptance criteria. |
+| `decisions.md` | Dated primary-source research conclusions, clarified user choices, and engineering decisions. |
+| `plan.md` | Critic comparison, chosen architecture, scope/exclusions, and isolated preview reference. |
+| `tasks.json` | Current phase, `proposalHash`, dependency ticket graph, worker leases, ownership locks, per-issue retries, reviews, delivery manifest, and verification evidence. |
+
+### Enforcement Split
+
+| Boundary | Enforced By | What It Covers |
+| --- | --- | --- |
+| **Workflow & craft guardrails** | `secondnature-core` (deterministic) | Verbatim intent capture, `proposalHash` approval lock before claiming implementation tickets, sealed Planner A/B slots, disjoint `ownedPaths` locks, `author != reviewer`, concurrency/depth/per-issue retry/reopen/disk caps, crash-recovery lease reconciliation, and automated comment/bloat hygiene scanning. |
+| **OS safety, execution & spend** | Host (Codex / Antigravity) & OS | OS sandboxing, filesystem/network/command approval prompts, subagent isolation, graphical browser surfaces, and account quotas/billing. Secondnature never enables overages, provisions paid services, or alters billing. |
+
+### Verified Local Codex Findings (`codex-cli 0.177.4 / 0.178.0`)
+
+Phases 1–4 are implemented and verified live on local Codex (`codex-cli 0.177.4 / 0.178.0`). Four observed host behaviors are explicitly accounted for in the plugin design:
+
+- **MCP tool annotations under `approval_policy="never"`:** Because every `sn_*` tool declares explicit MCP annotations (`destructiveHint: false`, `openWorldHint: false`), all 12 tools execute directly under `codex exec -s workspace-write -c 'approval_policy="never"'` without requiring `--approve-for-me`.
+- **`--approve-for-me` implies `workspace-write`:** In non-interactive `codex exec`, do not pass `--approve-for-me` alongside `-s workspace-write` — Codex rejects the combination because `--approve-for-me` selects `workspace-write` automatically.
+- **Read-only subagent TOML inheritance:** Under a `workspace-write` parent session, custom `.codex/agents/*.toml` files declaring `sandbox_mode = "read-only"` inherit `workspace-write` rather than receiving OS-level read-only enforcement. Read-only roles therefore combine prompt discipline with workspace diff checks.
+- **Blind Planner A/B isolation via metadata-only replies:** Because `collaboration.list_agents` exposes a completed subagent's final reply verbatim in `agent_status.completed`, planners write all architectural content exclusively into private sealed storage via `sn_plan_submit`, never call `list_agents` or `send_message`, and return only `{ "slot": "A"|"B", "briefHash": "...", "sealed": true }` in their final message.
+- **Headless vs. graphical Visual QA:** In headless/terminal runs without a graphical inspection surface, visual acceptance remains explicitly marked `UNVERIFIED_VISUAL` rather than fabricating a pass; ChatGPT desktop browser surface qualification is tracked alongside the next host milestone.
+
+### Host Decisions
+
+1. **Local Codex first (primary — implemented & verified on CLI):** Full workflow built for local Codex using an independently installable, MIT-licensed local/repository marketplace first so safeguards are never stripped for public directory eligibility. ChatGPT desktop visual surface qualification and Codex CLI browser-fallback polish follow in the roadmap.
+2. **Google Antigravity App second (next — Phase 5):** Independent native Antigravity plugin bundle (`mcp_config.json`, `skills/`, `agents/` with explicit tool allowlists for blind planners, native `ask_question`, Generative UI / browser previews, and Gemini models) sharing the exact same `secondnature-core` engine and methodology. Users stay cleanly in one host. Gemini Apps and deprecated Gemini CLI stay off the target list.
+
+See [PRODUCT.md](PRODUCT.md) for full product requirements, [ARCHITECTURE.md](ARCHITECTURE.md) for the complete technical reference, and [AGENTS.md](AGENTS.md) for repository working agreements.
+
+---
+
+## Forking & License
+
+Secondnature requires zero original-publisher infrastructure. To fork, customize, and install your own build:
+
+```bash
+npm run typecheck && npm run build && npm run package:codex && npm test
+```
+
+Edit methodology skills, roles, rubrics, or templates under `packages/methodology/`, or adjust engine rules under `packages/core/`, then install or upgrade directly into your personal or team repository marketplace.
+
+Released under the [MIT License](LICENSE).

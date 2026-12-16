@@ -14,10 +14,13 @@ import {
   McpConfigFile,
   MethodologyManifest,
   MethodologyRoleEntry,
+  PLUGIN_BRAND_COLOR,
   PLUGIN_CATEGORY,
+  PLUGIN_COMPOSER_ICON,
   PLUGIN_DESCRIPTION,
   PLUGIN_DISPLAY_NAME,
   PLUGIN_LICENSE,
+  PLUGIN_LOGO,
   PLUGIN_NAME,
   PLUGIN_SCHEMA_URL,
   PLUGIN_SHORT_DESCRIPTION,
@@ -142,14 +145,11 @@ function copyFilteredPackage(sourceDir: string, targetDir: string, isMcpSdk: boo
         walk(srcPath, dstPath, rel);
       } else if (entry.isFile()) {
         if (
-          entry.name.endsWith('.d.ts') ||
+          entry.name.endsWith('.ts') ||
           entry.name.endsWith('.d.mts') ||
           entry.name.endsWith('.d.cts') ||
           entry.name.endsWith('.map')
         ) {
-          continue;
-        }
-        if (entry.name.endsWith('.ts') && !entry.name.endsWith('.d.ts')) {
           continue;
         }
         fs.copyFileSync(srcPath, dstPath);
@@ -252,6 +252,26 @@ function measureDirectoryBytes(rootDir: string): number {
   return total;
 }
 
+function stagePluginIcons(assetsDir: string, stagedPluginDir: string): void {
+  const iconMappings: Array<{ sourceName: string; targetRelPath: string }> = [
+    { sourceName: 'secondnature-icon.svg', targetRelPath: PLUGIN_COMPOSER_ICON },
+    { sourceName: 'secondnature-icon.png', targetRelPath: PLUGIN_LOGO }
+  ];
+
+  for (const mapping of iconMappings) {
+    const srcPath = path.join(assetsDir, mapping.sourceName);
+    if (!fs.existsSync(srcPath) || !fs.statSync(srcPath).isFile()) {
+      throw new Error(`Missing required plugin icon asset at ${srcPath}`);
+    }
+    if (fs.statSync(srcPath).size === 0) {
+      throw new Error(`Required plugin icon asset is empty at ${srcPath}`);
+    }
+    const dstPath = path.resolve(stagedPluginDir, mapping.targetRelPath);
+    fs.mkdirSync(path.dirname(dstPath), { recursive: true });
+    fs.copyFileSync(srcPath, dstPath);
+  }
+}
+
 function createRootManifest(version: string): PluginManifest {
   return {
     $schema: PLUGIN_SCHEMA_URL,
@@ -267,7 +287,10 @@ function createRootManifest(version: string): PluginManifest {
         interface: {
           displayName: PLUGIN_DISPLAY_NAME,
           shortDescription: PLUGIN_SHORT_DESCRIPTION,
-          category: PLUGIN_CATEGORY
+          category: PLUGIN_CATEGORY,
+          brandColor: PLUGIN_BRAND_COLOR,
+          composerIcon: PLUGIN_COMPOSER_ICON,
+          logo: PLUGIN_LOGO
         }
       }
     }
@@ -285,7 +308,10 @@ function createCompatManifest(version: string): CodexCompatPluginManifest {
     interface: {
       displayName: PLUGIN_DISPLAY_NAME,
       shortDescription: PLUGIN_SHORT_DESCRIPTION,
-      category: PLUGIN_CATEGORY
+      category: PLUGIN_CATEGORY,
+      brandColor: PLUGIN_BRAND_COLOR,
+      composerIcon: PLUGIN_COMPOSER_ICON,
+      logo: PLUGIN_LOGO
     }
   };
 }
@@ -337,6 +363,7 @@ export function buildCodexBundle(options: BuildOptions = {}): BuildResult {
 
   const coreDir = path.resolve(options.coreDir ?? path.join(repoRoot, 'packages', 'core'));
   const methodologyDir = path.resolve(options.methodologyDir ?? path.join(repoRoot, 'packages', 'methodology'));
+  const assetsDir = path.resolve(options.assetsDir ?? path.join(repoRoot, 'assets'));
   const outputDir = path.resolve(options.outputDir ?? getDefaultBundleOutputDir());
   const version = options.version ?? pkgMeta.version ?? '0.1.0';
   const marketplaceName = normalizeMarketplaceName(options.marketplaceName) ?? MARKETPLACE_DEFAULT_NAME;
@@ -383,6 +410,8 @@ export function buildCodexBundle(options: BuildOptions = {}): BuildResult {
     if (fs.existsSync(licenseSrc)) {
       fs.copyFileSync(licenseSrc, path.join(stagedPluginDir, 'LICENSE'));
     }
+
+    stagePluginIcons(assetsDir, stagedPluginDir);
 
     const skillsTargetDir = path.join(stagedPluginDir, 'skills');
     fs.mkdirSync(skillsTargetDir, { recursive: true });
@@ -462,9 +491,7 @@ export function buildCodexBundle(options: BuildOptions = {}): BuildResult {
       throw new Error(`Assembled bundle failed validation:\n- ${validation.issues.join('\n- ')}`);
     }
 
-    if (fs.existsSync(finalPluginDir)) {
-      fs.rmSync(finalPluginDir, { recursive: true, force: true });
-    }
+    fs.rmSync(finalPluginDir, { recursive: true, force: true });
     fs.renameSync(stagedPluginDir, finalPluginDir);
 
     atomicWriteFile(
@@ -491,8 +518,6 @@ export function buildCodexBundle(options: BuildOptions = {}): BuildResult {
       bundleSizeBytes
     };
   } finally {
-    if (fs.existsSync(stagingRoot)) {
-      fs.rmSync(stagingRoot, { recursive: true, force: true });
-    }
+    fs.rmSync(stagingRoot, { recursive: true, force: true });
   }
 }

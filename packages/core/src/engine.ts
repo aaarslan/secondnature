@@ -29,7 +29,6 @@ import {
   PlanDecision,
   PlanReview,
   PreviewArtifact,
-  ProjectPhase,
   ProjectState,
   ProposalRecord,
   RequirementRecord,
@@ -774,10 +773,7 @@ export function updateBrief(input: UpdateBriefInput): Record<string, unknown> {
         const existing = state.requirements.find((r) => r.id === req.id);
         if (existing) {
           existing.text = req.text;
-          existing.status = req.status ?? (input.mode === 'amend' ? 'amended' : 'active');
-          if (existing.status === 'amended') {
-            existing.status = 'active';
-          }
+          existing.status = req.status === 'removed' ? 'removed' : 'active';
           existing.revision += 1;
           existing.source = input.mode === 'amend' ? 'amendment' : 'clarification';
           if (req.acceptanceCriteria) {
@@ -1001,12 +997,9 @@ export function planFinalize(input: PlanFinalizeInput): Record<string, unknown> 
 
     if (input.decision === 'reject_both') {
       state.sealedPlans = {};
-      state.planReview = review;
-      state.phase = 'PLANNING';
-    } else {
-      state.planReview = review;
-      state.phase = 'PLANNING';
     }
+    state.planReview = review;
+    state.phase = 'PLANNING';
 
     saveProjectState(paths, state);
     return {
@@ -1549,6 +1542,15 @@ type EscalationReason =
   | 'max_correction_attempts_reached'
   | 'max_project_reopens_reached';
 
+interface RecordedTicketFailure {
+  status: TicketStatus;
+  escalated: boolean;
+  issueKey: string;
+  perIssueAttempts: number;
+  maxProjectReopens: number;
+  escalationReason: EscalationReason | null;
+}
+
 function recordTicketFailure(
   state: ProjectState,
   ticket: TicketRecord,
@@ -1559,14 +1561,7 @@ function recordTicketFailure(
   nonEscalatedStatus: 'REOPENED' | 'REJECTED',
   issueId?: string,
   failureSignature?: string
-): {
-  status: TicketStatus;
-  escalated: boolean;
-  issueKey: string;
-  perIssueAttempts: number;
-  maxProjectReopens: number;
-  escalationReason: EscalationReason | null;
-} {
+): RecordedTicketFailure {
   const issueKey = (issueId?.trim() || failureSignature?.trim() || summary.trim()).toLowerCase();
   const fingerprint = sha256Hex((failureSignature?.trim() || summary.trim()).toLowerCase());
   ticket.issueAttempts = ticket.issueAttempts ?? {};
@@ -1616,6 +1611,36 @@ function recordTicketFailure(
   };
 }
 
+function buildFailureResponse(
+  state: ProjectState,
+  ticket: TicketRecord,
+  failure: RecordedTicketFailure
+): Record<string, unknown> {
+  return {
+    ticketId: ticket.id,
+    status: failure.status,
+    issueKey: failure.issueKey,
+    perIssueAttempts: failure.perIssueAttempts,
+    attemptCount: ticket.attemptCount,
+    maxCorrectionAttempts: state.config.structuralLimits.maxCorrectionAttempts,
+    totalProjectReopens: state.totalProjectReopens,
+    maxProjectReopens: failure.maxProjectReopens,
+    escalated: failure.escalated,
+    stopReason: failure.escalationReason,
+    reason: failure.escalationReason ?? undefined
+  };
+}
+
+function collectAuthorWorkerIds(state: ProjectState): Set<string> {
+  const authors = new Set<string>();
+  for (const ticket of state.tickets) {
+    for (const author of ticket.authorWorkerIds) {
+      authors.add(author);
+    }
+  }
+  return authors;
+}
+
 export function ticketTransition(input: TicketTransitionInput): Record<string, unknown> {
   const workspacePath = assertWorkspaceDir(input.workspacePath);
   const paths = getProjectPaths(workspacePath, input.dataRoot);
@@ -1659,19 +1684,7 @@ export function ticketTransition(input: TicketTransitionInput): Record<string, u
       state.phase = 'IMPLEMENTING';
       ticket.updatedAt = now;
       saveProjectState(paths, state);
-      return {
-        ticketId: ticket.id,
-        status: failure.status,
-        issueKey: failure.issueKey,
-        perIssueAttempts: failure.perIssueAttempts,
-        attemptCount: ticket.attemptCount,
-        maxCorrectionAttempts: state.config.structuralLimits.maxCorrectionAttempts,
-        totalProjectReopens: state.totalProjectReopens,
-        maxProjectReopens: failure.maxProjectReopens,
-        escalated: failure.escalated,
-        stopReason: failure.escalationReason,
-        reason: failure.escalationReason ?? undefined
-      };
+      return buildFailureResponse(state, ticket, failure);
     }
 
     if (!ticket.activeLease || !input.leaseId || ticket.activeLease.leaseId !== input.leaseId) {
@@ -1771,19 +1784,7 @@ export function ticketTransition(input: TicketTransitionInput): Record<string, u
 
       ticket.updatedAt = now;
       saveProjectState(paths, state);
-      return {
-        ticketId: ticket.id,
-        status: failure.status,
-        issueKey: failure.issueKey,
-        perIssueAttempts: failure.perIssueAttempts,
-        attemptCount: ticket.attemptCount,
-        maxCorrectionAttempts: state.config.structuralLimits.maxCorrectionAttempts,
-        totalProjectReopens: state.totalProjectReopens,
-        maxProjectReopens: failure.maxProjectReopens,
-        escalated: failure.escalated,
-        stopReason: failure.escalationReason,
-        reason: failure.escalationReason ?? undefined
-      };
+      return buildFailureResponse(state, ticket, failure);
     }
 
     if (input.targetStatus === 'INTEGRATED') {
@@ -1800,11 +1801,7 @@ export function ticketTransition(input: TicketTransitionInput): Record<string, u
       const allIntegrated = state.tickets
         .filter((t) => t.status !== 'WITHDRAWN')
         .every((t) => t.status === 'INTEGRATED' || t.status === 'VERIFIED');
-      if (allIntegrated) {
-        state.phase = 'TESTING';
-      } else {
-        state.phase = 'INTEGRATING';
-      }
+      state.phase = allIntegrated ? 'TESTING' : 'INTEGRATING';
 
       saveProjectState(paths, state);
       return {
@@ -1861,13 +1858,7 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
           'End-of-phase tests must reference the currently recorded deliveryManifest revisionId.'
         );
       }
-      const allAuthors = new Set<string>();
-      for (const ticket of state.tickets) {
-        for (const author of ticket.authorWorkerIds) {
-          allAuthors.add(author);
-        }
-      }
-      if (allAuthors.has(input.tests.testerWorkerId)) {
+      if (collectAuthorWorkerIds(state).has(input.tests.testerWorkerId)) {
         throw new SecondnatureError(
           'TESTER_NOT_INDEPENDENT',
           'End-of-phase tester must be independent of the implementing authors.',
@@ -1919,13 +1910,7 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
         );
       }
 
-      const allAuthors = new Set<string>();
-      for (const ticket of state.tickets) {
-        for (const author of ticket.authorWorkerIds) {
-          allAuthors.add(author);
-        }
-      }
-      if (allAuthors.has(input.review.reviewerWorkerId)) {
+      if (collectAuthorWorkerIds(state).has(input.review.reviewerWorkerId)) {
         throw new SecondnatureError(
           'REVIEWER_NOT_INDEPENDENT',
           'Final reviewer cannot be an implementing author from this build.',

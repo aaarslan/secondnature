@@ -72,17 +72,13 @@ export function atomicWriteFile(filePath: string, content: string): void {
     if (fd !== undefined) {
       try {
         fs.closeSync(fd);
-      } catch {
-        undefined;
-      }
+      } catch {}
     }
     try {
       if (fs.existsSync(tempPath)) {
         fs.unlinkSync(tempPath);
       }
-    } catch {
-      undefined;
-    }
+    } catch {}
     throw error;
   }
 }
@@ -111,9 +107,7 @@ function tryClearStaleLock(lockPath: string): boolean {
       if (typeof parsed.pid === 'number') {
         holderPid = parsed.pid;
       }
-    } catch {
-      undefined;
-    }
+    } catch {}
     if (ageMs > LOCK_STALE_MS || (holderPid > 0 && !isProcessAlive(holderPid))) {
       fs.unlinkSync(lockPath);
       return true;
@@ -170,9 +164,7 @@ export function withProjectLock<T>(paths: ProjectPaths, fn: () => T): T {
   } finally {
     try {
       fs.unlinkSync(paths.lockPath);
-    } catch {
-      undefined;
-    }
+    } catch {}
   }
 }
 
@@ -354,7 +346,7 @@ export function renderPlanMarkdown(state: ProjectState): string {
       `## Proposal Revision ${latestProposal.revision}`,
       '',
       `- Hash: \`${latestProposal.proposalHash}\``,
-      `- Approved: \`${latestProposal.approvedAt ? latestProposal.approvedAt : 'no'}\``,
+      `- Approved: \`${latestProposal.approvedAt || 'no'}\``,
       `- Invalidated: \`${latestProposal.invalidatedReason ?? 'no'}\``,
       '',
       latestProposal.scopeSummary,

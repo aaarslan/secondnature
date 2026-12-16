@@ -17,7 +17,6 @@ import {
   projectStatus,
   proposalApprove,
   proposalCreate,
-  recordResearch,
   runHygieneScan,
   saveProjectState,
   scanFileForComments,
@@ -25,8 +24,7 @@ import {
   ticketClaim,
   ticketTransition,
   ticketUpsert,
-  updateBrief,
-  verifyDelivery
+  updateBrief
 } from '../src/index.js';
 
 function makeTempDirs(): { workspace: string; dataRoot: string; cleanup: () => void } {

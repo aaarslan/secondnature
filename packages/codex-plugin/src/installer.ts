@@ -34,6 +34,9 @@ import {
   validatePluginBundle
 } from './validation.js';
 
+const SECONDNATURE_AGENT_NAME_PATTERN = new RegExp(`^name\\s*=\\s*"${PLUGIN_NAME}-[^"]+"\\s*$`, 'm');
+const PLUGIN_PREFIX_PATTERN = new RegExp(`^${PLUGIN_NAME}-`);
+
 interface InstallLayout {
   mode: InstallMode;
   targetDir: string;
@@ -99,22 +102,18 @@ function replacePluginDirectoryAtomically(sourceBundleDir: string, targetPluginD
       movedExistingToBackup = true;
     }
     fs.renameSync(stagingDir, resolvedTarget);
-    if (movedExistingToBackup && fs.existsSync(backupDir)) {
+    if (movedExistingToBackup) {
       fs.rmSync(backupDir, { recursive: true, force: true });
     }
   } catch (error) {
     if (movedExistingToBackup && !fs.existsSync(resolvedTarget) && fs.existsSync(backupDir)) {
       try {
         fs.renameSync(backupDir, resolvedTarget);
-      } catch {
-        void 0;
-      }
+      } catch {}
     }
     throw error;
   } finally {
-    if (fs.existsSync(stagingDir)) {
-      fs.rmSync(stagingDir, { recursive: true, force: true });
-    }
+    fs.rmSync(stagingDir, { recursive: true, force: true });
   }
 }
 
@@ -157,7 +156,7 @@ function getMarketplaceCatalogName(catalog?: MarketplaceCatalog): string | undef
     return undefined;
   }
   const trimmed = catalog.name.trim();
-  return trimmed ? trimmed : undefined;
+  return trimmed || undefined;
 }
 
 function assertMarketplaceNameCompatible(
@@ -274,9 +273,7 @@ function removeEmptyDirectoryIfUnused(dirPath: string): void {
     if (entries.length === 0) {
       fs.rmdirSync(dirPath);
     }
-  } catch {
-    void 0;
-  }
+  } catch {}
 }
 
 function removeMarketplaceEntry(
@@ -310,8 +307,6 @@ function removeMarketplaceEntry(
 
   if (remaining.length === 0 && isSecondnatureCatalog) {
     fs.unlinkSync(layout.marketplacePath);
-    removeEmptyDirectoryIfUnused(layout.agentsPluginsDir);
-    removeEmptyDirectoryIfUnused(path.dirname(layout.agentsPluginsDir));
     return { updated: true, removedFile: true, preservedPlugins: [] };
   }
 
@@ -338,7 +333,7 @@ function isSecondnatureOwnedAgentFile(
     return true;
   }
   const hasMarker = content.includes(AGENT_MANAGED_MARKER);
-  const hasSecondnatureName = new RegExp(`^name\\s*=\\s*"${PLUGIN_NAME}-[^"]+"\\s*$`, 'm').test(content);
+  const hasSecondnatureName = SECONDNATURE_AGENT_NAME_PATTERN.test(content);
   return hasMarker && hasSecondnatureName;
 }
 
@@ -379,7 +374,7 @@ function syncOptionalAgents(
     }
 
     atomicWriteFile(dstPath, content);
-    const roleId = filename.replace(new RegExp(`^${PLUGIN_NAME}-`), '').replace(/\.toml$/, '');
+    const roleId = filename.replace(PLUGIN_PREFIX_PATTERN, '').replace(/\.toml$/, '');
     writtenRecords.push({
       filename,
       roleId,
@@ -527,9 +522,7 @@ export function upgradeCodexPlugin(options: UpgradeOptions): UpgradeResult {
       try {
         const prevManifest = readJsonFile<{ version?: string }>(prevManifestPath);
         previousVersion = prevManifest.version;
-      } catch {
-        void 0;
-      }
+      } catch {}
     }
   }
 
@@ -708,9 +701,10 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
       'plugins',
       'marketplace.json'
     );
+    const hasAdjacentMarketplace = fs.existsSync(adjacentMarketplacePath);
     let detectedMarketplaceName: string | undefined;
 
-    if (fs.existsSync(adjacentMarketplacePath)) {
+    if (hasAdjacentMarketplace) {
       try {
         const adjacentCatalog = readExistingMarketplace(adjacentMarketplacePath);
         detectedMarketplaceName = getMarketplaceCatalogName(adjacentCatalog);
@@ -743,7 +737,7 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
     return {
       status: issues.length === 0 ? 'available' : 'issues',
       pluginDir: resolvedPluginDir,
-      marketplacePath: fs.existsSync(adjacentMarketplacePath) ? adjacentMarketplacePath : undefined,
+      marketplacePath: hasAdjacentMarketplace ? adjacentMarketplacePath : undefined,
       marketplaceName: detectedMarketplaceName ?? requestedMarketplaceName,
       version: validation.version,
       skills: validation.skills,
