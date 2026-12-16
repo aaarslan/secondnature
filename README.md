@@ -1,12 +1,16 @@
 <p align="center">
-  <img src="assets/secondnature-banner.jpg" alt="Secondnature — A professional software team inside your coding assistant" width="100%">
+  <img src="assets/secondnature-banner.jpg" alt="Secondnature — Make great software second nature." width="100%">
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-4f46e5?style=flat-square" alt="MIT License"></a>
-  <img src="https://img.shields.io/badge/Node.js-%3E%3D22-0f172a?style=flat-square" alt="Node.js >= 22">
-  <img src="https://img.shields.io/badge/Codex_Plugin-Ready-10b981?style=flat-square" alt="Codex Plugin Ready">
-  <img src="https://img.shields.io/badge/Antigravity_App-Next-6366f1?style=flat-square" alt="Antigravity App Next">
+  <strong>Make great software second nature.</strong> · <a href="https://secondnature.dev">secondnature.dev</a>
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-15803D?style=flat-square" alt="MIT License"></a>
+  <img src="https://img.shields.io/badge/Node.js-%3E%3D22-0F172A?style=flat-square" alt="Node.js >= 22">
+  <img src="https://img.shields.io/badge/Codex_Plugin-Ready-15803D?style=flat-square" alt="Codex Plugin Ready">
+  <img src="https://img.shields.io/badge/Antigravity_App-Next-0F172A?style=flat-square" alt="Antigravity App Next">
 </p>
 
 **Secondnature** turns the AI coding assistant you already use into a disciplined software team — inside **one conversation, in one host, with zero context rot**. Bring an idea and Secondnature runs primary-source research, blind competing architecture plans, an isolated interactive preview with exact-hash approval, clean zero-comment implementation, independent QA, end-of-phase high-value testing, two independent final reviews, and live running-app visual inspection. Free, MIT-licensed, and forkable, with no Secondnature cloud service, no extra subscription, and no separate API key.

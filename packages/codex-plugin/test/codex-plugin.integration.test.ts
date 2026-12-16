@@ -146,7 +146,8 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
       assert.equal(pluginJson.license, 'MIT');
       assert.equal(pluginJson.skills, './skills/');
       assert.equal(pluginJson.mcpServers, './mcp.json');
-      assert.equal(pluginJson.extensions['com.openai'].interface.brandColor, PLUGIN_BRAND_COLOR);
+      assert.equal(PLUGIN_BRAND_COLOR, '#15803D');
+      assert.equal(pluginJson.extensions['com.openai'].interface.brandColor, '#15803D');
       assert.equal(pluginJson.extensions['com.openai'].interface.composerIcon, PLUGIN_COMPOSER_ICON);
       assert.equal(pluginJson.extensions['com.openai'].interface.logo, PLUGIN_LOGO);
 
@@ -163,7 +164,7 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
       };
       assert.equal(compatJson.name, 'secondnature');
       assert.equal(compatJson.version, result.version);
-      assert.equal(compatJson.interface.brandColor, PLUGIN_BRAND_COLOR);
+      assert.equal(compatJson.interface.brandColor, '#15803D');
       assert.equal(compatJson.interface.composerIcon, PLUGIN_COMPOSER_ICON);
       assert.equal(compatJson.interface.logo, PLUGIN_LOGO);
 

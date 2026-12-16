@@ -24,7 +24,9 @@ Inspect `brief.md` (including the verbatim `originalRequest` and every active re
    - Was confirmed obsolete code within scope deleted cleanly instead of archived or left duplicated?
    - **Clean delivered repo hygiene:** Are temporary browser verification scripts kept cleanly under `test/` (if wired as a real runnable check) or outside the delivered repo root, with zero stray ad-hoc `checks/` folders cluttering the user's app root?
 3. **Real-World Usability (`usabilityChecked`):**
-   - Are error messages actionable, defaults sensible, installation/startup ergonomics clean, and operational failure/recovery behaviors maintainable long-term?
+   - Are error messages actionable, defaults sensible (never defaulting a form date or field to a value that immediately triggers a permanent lock-in upon saving, such as defaulting a free-trial conversion date to today when today permanently locks the field), installation/startup ergonomics clean, and operational failure/recovery behaviors maintainable long-term?
+   - Do user-created records prefer **reversible actions** (resume, undo, archive, or confirmed delete) over permanent irreversible lock-ins unless irreversibility is explicitly requested, with practical everyday ergonomics natural to the domain (such as optional notes and clear edit-diff history) rather than bare status-only rigidity?
+   - When CSV or file import/export is supported, does it handle **both** lossless round-trip backups and plain human-authored CSVs (standard column names, decimal amounts) instead of forcing a proprietary synthetic metadata row that breaks normal spreadsheet imports?
 
 ## Severity Calibration
 
