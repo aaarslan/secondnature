@@ -49,10 +49,10 @@ A specification sheet tailors craft style, stack preferences, and bounded limits
 
 ## Visual Quality Bar
 
-- Studio-grade visual craft rivaling shipped consumer and pro tools (Linear, Things 3, Raindrop, Raycast, Bear) — strictly disallow sterile dark-box engineering utility looks
-- Default to a crisp, airy light-first theme with clear surface elevation and tasteful semantic color accents (or a clean light/dark toggle honoring prefers-color-scheme, light-first) unless dark-only is explicitly requested
-- Strict WCAG 2.2 AA contrast (4.5:1 normal text, 3:1 large text, input borders, buttons, icons, and focus rings) with non-wrapping badges across supported themes
-- Inspect running deliverables against the Shipped Product Test with realistic domain content, edge lengths, responsive breakpoints, keyboard navigation, domain-complete ergonomics, inviting empty states (with an explicit 1-click "Load sample data" option for personal library/productivity apps without faking persistence), and complete loading, error, and recovery states
+- Restrained, modern product craft rivaling shipped consumer and pro tools (Linear, Things 3, Raindrop, Raycast, Bear) — strictly disallow both sterile dark-box engineering utility looks and AI-slop clichés (mismatched serif headings on app chrome, botanical-green/cream/leaf themes, heavy 2px wireframe outlines, debug-telemetry toasts, redundant raw URLs)
+- Default to crisp neutral light-first surfaces (#ffffff / #f8fafc, plus clean neutral dark when dark mode is supported unless dark-only is explicitly requested), one coherent modern sans-serif font family, logical top-level navigation IA, compact borderless softly-tinted tag/status pills, whisper-subtle hairline card/panel borders with light elevation, and clean subtle tinted active states
+- Accurate WCAG 2.2 AA contrast (4.5:1 normal text including pill text; 3.0:1 strictly for large text, meaningful icons/glyphs, focus rings, and text/search input boundaries when the border is the sole boundary — never forcing 3:1 borders on cards, panel dividers, tag pills, badges, secondary outlines, or active toggle borders) with non-wrapping badges across supported themes
+- Inspect running deliverables against the Shipped Product Test and AI Slop Audit with real card substance (1-2 line descriptions + short clean domain), edge lengths, responsive breakpoints, keyboard navigation, domain-complete ergonomics, clean understated on-canvas empty states (consistent button hierarchy for primary CTA, secondary 1-click "Load sample data" option for personal library/productivity apps without faking persistence, and tertiary action), concise human copy, zero /favicon.ico 404s, and complete loading, error, and recovery states
 
 ## Configurable Values Reference
 

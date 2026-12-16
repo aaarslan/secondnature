@@ -34,7 +34,7 @@ You can install Secondnature into either your **personal marketplace** (availabl
 node packages/codex-plugin/dist/cli.js install --mode personal
 ```
 
-Pass `--marketplace-name <name>` (default: `secondnature-local`) when installing side by side with an existing marketplace (such as a previous `secondnature-local` install) so catalog names do not collide. The chosen name is persisted in `.secondnature-install.json` for future `upgrade`, `doctor`, and `uninstall` runs.
+Pass `--marketplace-name <name>` (default: `secondnature`) when installing side by side with another marketplace so catalog names do not collide. The chosen name is persisted in `.secondnature-install.json` for future `upgrade`, `doctor`, and `uninstall` runs.
 
 What this writes:
 - `~/.agents/plugins/secondnature/` — self-contained plugin bundle
@@ -43,7 +43,7 @@ What this writes:
 Activate in Codex CLI (personal marketplaces are auto-discovered from `~/.agents/plugins/marketplace.json`):
 
 ```bash
-codex plugin add secondnature@secondnature-local
+codex plugin add secondnature@secondnature
 ```
 
 ### Option B: Repository Marketplace (One Project)

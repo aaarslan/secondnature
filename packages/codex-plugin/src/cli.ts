@@ -90,7 +90,7 @@ function printUsage(): void {
     'Common options:',
     '  --mode <personal|repo>       Marketplace scope (default: personal)',
     '  --target-dir <dir>           Override target home or repository root',
-    '  --marketplace-name <name>    Marketplace catalog name (default: secondnature-local)',
+    '  --marketplace-name <name>    Marketplace catalog name (default: secondnature)',
     '  --bundle-dir <dir>           Path to built secondnature plugin bundle',
     '  --output <dir>               Output directory for build command',
     '  --plugin-dir <dir>           Inspect a standalone plugin directory with doctor',

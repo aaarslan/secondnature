@@ -673,7 +673,7 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
       const doctorRepoMismatch = runDoctor({
         mode: 'repo',
         targetDir: repoDir,
-        marketplaceName: 'secondnature-local'
+        marketplaceName: 'secondnature'
       });
       assert.equal(doctorRepoMismatch.status, 'issues');
 
@@ -702,7 +702,7 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
           uninstallCodexPlugin({
             mode: 'repo',
             targetDir: repoDir,
-            marketplaceName: 'secondnature-local'
+            marketplaceName: 'secondnature'
           }),
         /belongs to marketplace "secondnature-next"/
       );
