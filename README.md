@@ -248,7 +248,7 @@ Project memory is stored atomically outside your repository (`$SECONDNATURE_DATA
 
 ### Verified Local Codex Findings (`codex-cli 0.177.4 / 0.178.0`)
 
-Phases 1–4 are implemented and verified live on local Codex (`codex-cli 0.177.4 / 0.178.0`). Four observed host behaviors are explicitly accounted for in the plugin design:
+Verified live on local Codex (`codex-cli 0.177.4 / 0.178.0`) and the ChatGPT/Codex Desktop App. Five observed host behaviors are explicitly accounted for in the plugin design:
 
 - **MCP tool annotations under `approval_policy="never"`:** Because every `sn_*` tool declares explicit MCP annotations (`destructiveHint: false`, `openWorldHint: false`), all 12 tools execute directly under `codex exec -s workspace-write -c 'approval_policy="never"'` without requiring `--approve-for-me`.
 - **`--approve-for-me` implies `workspace-write`:** In non-interactive `codex exec`, do not pass `--approve-for-me` alongside `-s workspace-write` — Codex rejects the combination because `--approve-for-me` selects `workspace-write` automatically.

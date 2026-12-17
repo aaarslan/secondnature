@@ -12,6 +12,7 @@
   },
   "scripts": {
     "build": "npm --workspace=@secondnature/core run build && npm --workspace=@secondnature/codex-plugin run build && npm --workspace=@secondnature/antigravity-plugin run build",
+    "clean": "node -e \"import('node:fs').then(fs=>{for(const p of ['packages/core/dist','packages/core/dist-test','packages/codex-plugin/dist','packages/codex-plugin/dist-test','packages/antigravity-plugin/dist','packages/antigravity-plugin/dist-test','dist-release','site/.cloudflare'])fs.rmSync(p,{recursive:true,force:true})})\"",
     "package:codex": "npm --workspace=@secondnature/core run build && npm --workspace=@secondnature/codex-plugin run package",
     "package:antigravity": "npm --workspace=@secondnature/core run build && npm --workspace=@secondnature/antigravity-plugin run package",
     "release:zips": "node scripts/release-zips.mjs",

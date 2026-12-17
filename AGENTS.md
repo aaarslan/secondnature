@@ -1,25 +1,33 @@
 # Working on Secondnature
 
-These instructions govern work on Secondnature. The worker roles in [PRODUCT.md](PRODUCT.md) describe the software we are designing. They do not authorize launching workers in this repository.
+These instructions govern maintenance and development of the Secondnature repository. The worker roles in [PRODUCT.md](PRODUCT.md) describe the plugin workflow we ship — they do not authorize launching multi-agent swarms while maintaining this repository.
 
-## Stay aligned
+## Repository Layout & Source of Truth
 
-- Start with the owner’s latest request, the [product requirements](PRODUCT.md), the [approved architecture](ARCHITECTURE.md) and [host decisions](README.md#host-decisions). Design and build the complete workflow for local Codex first. Evaluate the Antigravity App on its own merits. A user must be able to stay in one host.
-- Preserve the full engineering mandate. Never silently remove or defer requirements, substitute a demo or minimum viable product, or redefine success around what is easiest to prove. A sample project illustrates behavior only. Before proposing a scope change, name the affected outcome, evidence, alternatives and consequences. Only the owner can approve the change.
-- Sequence implementation by dependency and risk. Keep a clear path from every requirement to its implementation and verification. Resource constraints govern the work authorized now. If they prevent completion, preserve unmet requirements and report the specific gap.
-- Treat the previous Secondnature repository, installed plugins and playground as separate user property. Leave them untouched. Carry over no implementation, architecture, ticket queue or saved data by default.
-- Start in design mode. A review or proposal authorizes no edits. Begin implementation only on explicit assignment. Use judgment for reversible choices within scope. Ask only about consequential unresolved decisions or missing authority.
+- **Specs & docs:** [PRODUCT.md](PRODUCT.md) (product mandate & verbatim final-review prompts read directly by integration tests), [ARCHITECTURE.md](ARCHITECTURE.md) (approved three-layer architecture & enforcement boundaries), and [README.md](README.md) (user guide & host findings).
+- **Shared core & methodology:** `packages/core` (TypeScript/Node.js `>= 22` stdio MCP engine: 12 `sn_*` tools, 3 `secondnature://references/*` resources, approval/scope/preview locks, live workspace + artifact digest verification, diff-only comment hygiene) and `packages/methodology` (5 skills, 15 roles, visual rubric, templates).
+- **Host plugins:** `packages/codex-plugin` (Codex CLI & Desktop App bundle + OpenAI directory metadata/validation) and `packages/antigravity-plugin` (Google Antigravity native bundle + `agy plugin validate --strict` checks). Both share `packages/core` and `packages/methodology` and must stay aligned when core contracts or versions change.
+- **Website & releases:** `site/` (`secondnature.dev` static Cloudflare Workers Assets site deployed via `cf deploy ./public` from `site/`, using strict CSP in `site/public/_headers` with no inline `style=` attributes and an exact SHA-256 inline theme script hash across every HTML page) and `scripts/release-zips.mjs` (builds and validates versioned plugin ZIPs + `SHA256SUMS.txt` in `dist-release/`).
 
-## Control cost and scope
+## Product Integrity & Engineering Craft
 
-- Use the current session. No extra agents, provider credentials, additional model calls, live host trials, paid services, background processes, CI, external messages or publication without explicit authorization. Never use a full application build as a feasibility test.
-- Use focused local checks that can expose the real failure. Keep disposable fixtures and captured outputs under 10 MiB per task, excluding the normal toolchain cache and one necessary local build. Reuse it. Avoid clones, copied dependencies, repository snapshots and retained raw logs. Stop before large downloads, installs or uncertain costs.
-- Preserve uncommitted and unrelated work. No staging, commits, remote changes, pushes, releases or history rewrites without explicit authorization. Delete obsolete code directly only when removal is in scope and evidence establishes it is unused and safe to remove. Never archive it as a substitute for deletion. Clean up only known disposable task-owned files.
+- **Preserve the product mandate:** Never silently weaken checks, drop requirements, or substitute demo shortcuts. Propose scope or product-identity changes explicitly with trade-offs before editing.
+- **Zero-comment source discipline:** Apply Secondnature’s own `strict` craft standard to this repository — leave **no comments** in source, test, script, or site files (preserve only mandatory shebangs, legal/license headers, or compiler/linter directives). Keep `strict` as the default `SECONDNATURE.md` profile alongside the optional `adaptive` and `custom` presets.
+- **High-value tests:** Add focused integration and behavioral tests that can expose real failures across engine invariants, plugin packaging, and host boundaries. Avoid low-value filler tests and brittle mock-mirrors.
+- **Direct cleanup:** Delete confirmed unused code or disposable task-owned artifacts directly rather than archiving dead copies. Keep shared assets (`assets/` and `site/public/assets/`) and workspace package versions in sync.
 
-## Deliver evidence
+## Execution, Verification & Safety Boundaries
 
-- Verify uncertain technical claims against current primary sources for the exact client, account and distribution method. Separate documented features from verified plugin behavior. For any claimed guarantee, identify who enforces it, how it can fail and how to detect that failure. A prompt alone cannot enforce a permission or budget.
-- Once implementation is authorized, exercise consequential behavior early and inspect the actual delivered result. Distinguish proposals, simulations, observed results and open risks. A green build or an accepted ticket cannot substitute for integrated acceptance.
-- Apply our own code craft rules when building Secondnature itself: leave **no comments in source code** (preserve only legally or technically mandatory directives), write **no low-value tests**, and defer automated test authoring to the **end of each initial implementation phase** with focused high-value integration and behavioral checks.
-- Follow the [improvement rules](PRODUCT.md#improvement-loops-with-an-end). Never repeat a failing approach twice without new evidence, weaken checks or silently discard a requirement.
-- Keep updates concise. Report material blockers, what changed, what passed and what remains unknown. On interruption, preserve only the last useful observation and next action in the session handoff. Stop when the assigned outcome is verified.
+- **Autonomy:** Strictly honor review-only and proposal-only requests without editing files. On authorized implementation tasks, make reversible technical decisions cleanly and ask only about consequential product choices or missing authority.
+- **Session scope & cost control:** Keep routine repository work in the current session. Focused local checks — including serving `site/` locally for visual inspection when UI files change — are encouraged; do not run paid/metered services, live end-to-end multi-agent host trials, comparative benchmarks, CI workflows, external messages, deploys, or publications without explicit authorization.
+- **User & host state:** Preserve unrelated uncommitted work, unrelated installed plugins, user host configs (`~/.gemini/config/config.json`, sibling `marketplace.json` entries), and private project records (`~/.local/share/secondnature`).
+- **Git & publishing:** Never stage, commit, push, tag, rewrite history, deploy (`cf deploy`), or publish GitHub/directory releases (`gh release`) without explicit authorization. Run a secret/local-path leak check before any commit or release.
+- **Canonical checks:** Verify changes with the narrowest decisive checks first, and run the full matrix before shipping:
+  - `npm run typecheck && npm run build && npm test`
+  - `npm run release:zips` (when changing `packages/` or version numbers)
+  - Verify live HTTP routes, CSP script hashes, and zero comments when changing `site/`
+
+## Evidence & Communication
+
+- Verify uncertain host, CLI, or directory-policy claims against current primary documentation. Distinguish clearly between engine-enforced invariants (`secondnature-core`), agent-reported evidence, and host/OS boundaries.
+- Report concisely what changed, what was verified, and any remaining gaps or unexercised surfaces. Stop once the assigned outcome is verified.

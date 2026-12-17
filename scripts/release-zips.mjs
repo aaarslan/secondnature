@@ -132,6 +132,11 @@ async function main() {
     scanTreeForLeaks(codexStage);
 
     fs.mkdirSync(OUTPUT_DIR, { recursive: true });
+    for (const entry of fs.readdirSync(OUTPUT_DIR, { withFileTypes: true })) {
+      if (entry.isFile() && /^secondnature-.*\.zip$/.test(entry.name)) {
+        fs.rmSync(path.join(OUTPUT_DIR, entry.name), { force: true });
+      }
+    }
     const antigravityZipName = `secondnature-antigravity-v${version}.zip`;
     const codexZipName = `secondnature-codex-v${version}.zip`;
     const antigravityZipPath = path.join(OUTPUT_DIR, antigravityZipName);
