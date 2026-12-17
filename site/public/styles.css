@@ -776,10 +776,261 @@ pre code {
   color: var(--muted);
 }
 
+.boundary-card-spaced {
+  margin-block-start: 22px;
+}
+
+.boundary-card h3 {
+  font-size: 1.2rem;
+  font-weight: 700;
+}
+
 .boundary-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
+}
+
+.release-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 22px;
+  margin-block-end: 22px;
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.release-bar h3 {
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.release-bar p {
+  margin: 6px 0 0;
+  font-size: 0.92rem;
+  color: var(--muted);
+}
+
+.release-bar code {
+  font-size: 0.87em;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.table-wrapper {
+  overflow-x: auto;
+  max-inline-size: 100%;
+  margin-block-start: 22px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  container-type: inline-size;
+}
+
+.boundary-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 0.93rem;
+  text-align: start;
+  --label-1: "Layer";
+  --label-2: "Enforced by";
+  --label-3: "What it guarantees";
+}
+
+.boundary-table caption {
+  text-align: start;
+  padding: 14px 18px 10px;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--muted);
+  border-block-end: 1px solid var(--border);
+}
+
+.boundary-table th,
+.boundary-table td {
+  padding: 14px 18px;
+  vertical-align: top;
+  border-block-end: 1px solid var(--border);
+}
+
+.boundary-table thead th {
+  background: var(--surface-alt);
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.boundary-table tbody th {
+  font-weight: 700;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.boundary-table tbody td {
+  color: var(--muted);
+}
+
+.boundary-table tbody tr:last-child th,
+.boundary-table tbody tr:last-child td {
+  border-block-end: 0;
+}
+
+.boundary-table code {
+  font-size: 0.86em;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+@container (width < 600px) {
+  .boundary-table,
+  .boundary-table thead,
+  .boundary-table tbody,
+  .boundary-table tr,
+  .boundary-table th,
+  .boundary-table td {
+    display: block;
+  }
+
+  .boundary-table thead {
+    display: none;
+  }
+
+  .boundary-table tbody tr {
+    padding: 14px 16px;
+    border-block-end: 1px solid var(--border);
+  }
+
+  .boundary-table tbody tr:last-child {
+    border-block-end: 0;
+  }
+
+  .boundary-table tbody th,
+  .boundary-table tbody td {
+    padding: 4px 0;
+    border: 0;
+    white-space: normal;
+  }
+
+  .boundary-table tbody th {
+    font-size: 0.98rem;
+    margin-block-end: 4px;
+  }
+
+  .boundary-table tbody td:nth-child(2)::before {
+    content: var(--label-2) ": ";
+    font-weight: 600;
+    color: var(--ink);
+  }
+
+  .boundary-table tbody td:nth-child(3)::before {
+    content: var(--label-3) ": ";
+    font-weight: 600;
+    color: var(--ink);
+  }
+}
+
+.doc-page {
+  padding-block: 44px 72px;
+}
+
+.doc-header {
+  max-inline-size: 68ch;
+  margin-block-end: 28px;
+}
+
+.doc-header h1 {
+  font-size: clamp(1.85rem, 3.2vw, 2.55rem);
+  font-weight: 800;
+  letter-spacing: -0.03em;
+}
+
+.doc-meta {
+  margin: 10px 0 0;
+  font-size: 0.92rem;
+  color: var(--muted);
+}
+
+.doc-article {
+  display: grid;
+  gap: 20px;
+  max-inline-size: 780px;
+}
+
+.doc-card {
+  padding: 24px 26px;
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.doc-card h2 {
+  font-size: 1.2rem;
+  font-weight: 700;
+}
+
+.doc-card p,
+.doc-card li {
+  color: var(--muted);
+  font-size: 0.96rem;
+}
+
+.doc-card p {
+  margin: 12px 0 0;
+}
+
+.doc-card ul {
+  margin: 12px 0 0;
+  padding-inline-start: 20px;
+  display: grid;
+  gap: 8px;
+}
+
+.doc-card code {
+  font-size: 0.87em;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.doc-card a {
+  color: var(--accent-ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.faq-list {
+  display: grid;
+  gap: 10px;
+  margin-block-start: 14px;
+}
+
+.faq-list details {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-alt);
+  padding: 12px 16px;
+}
+
+.faq-list summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.faq-list details[open] summary {
+  margin-block-end: 8px;
 }
 
 .site-footer {

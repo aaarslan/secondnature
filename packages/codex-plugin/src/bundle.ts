@@ -14,16 +14,28 @@ import {
   McpConfigFile,
   MethodologyManifest,
   MethodologyRoleEntry,
+  PLUGIN_AUTHOR,
   PLUGIN_BRAND_COLOR,
+  PLUGIN_CAPABILITIES,
   PLUGIN_CATEGORY,
   PLUGIN_COMPOSER_ICON,
+  PLUGIN_DEFAULT_PROMPTS,
   PLUGIN_DESCRIPTION,
+  PLUGIN_DEVELOPER_NAME,
   PLUGIN_DISPLAY_NAME,
+  PLUGIN_HOMEPAGE,
   PLUGIN_LICENSE,
   PLUGIN_LOGO,
+  PLUGIN_LONG_DESCRIPTION,
   PLUGIN_NAME,
+  PLUGIN_PRIVACY_POLICY_URL,
+  PLUGIN_REPOSITORY,
   PLUGIN_SCHEMA_URL,
   PLUGIN_SHORT_DESCRIPTION,
+  PLUGIN_SUPPORT_URL,
+  PLUGIN_TERMS_OF_SERVICE_URL,
+  PLUGIN_WEBSITE_URL,
+  PluginInterfaceMetadata,
   PluginManifest
 } from './types.js';
 import { atomicWriteFile, normalizeMarketplaceName, readJsonFile, validatePluginBundle } from './validation.js';
@@ -305,26 +317,41 @@ function stagePluginIcons(assetsDir: string, stagedPluginDir: string): void {
   }
 }
 
+function createInterfaceMetadata(): PluginInterfaceMetadata {
+  return {
+    displayName: PLUGIN_DISPLAY_NAME,
+    shortDescription: PLUGIN_SHORT_DESCRIPTION,
+    longDescription: PLUGIN_LONG_DESCRIPTION,
+    developerName: PLUGIN_DEVELOPER_NAME,
+    category: PLUGIN_CATEGORY,
+    capabilities: [...PLUGIN_CAPABILITIES],
+    websiteURL: PLUGIN_WEBSITE_URL,
+    supportURL: PLUGIN_SUPPORT_URL,
+    privacyPolicyURL: PLUGIN_PRIVACY_POLICY_URL,
+    termsOfServiceURL: PLUGIN_TERMS_OF_SERVICE_URL,
+    defaultPrompt: [...PLUGIN_DEFAULT_PROMPTS],
+    brandColor: PLUGIN_BRAND_COLOR,
+    composerIcon: PLUGIN_COMPOSER_ICON,
+    logo: PLUGIN_LOGO
+  };
+}
+
 function createRootManifest(version: string): PluginManifest {
   return {
     $schema: PLUGIN_SCHEMA_URL,
     name: PLUGIN_NAME,
     version,
     description: PLUGIN_DESCRIPTION,
+    author: { ...PLUGIN_AUTHOR },
+    homepage: PLUGIN_HOMEPAGE,
+    repository: PLUGIN_REPOSITORY,
     license: PLUGIN_LICENSE,
     keywords: ['engineering', 'workflow', 'planning', 'qa', 'review', 'mcp', 'secondnature'],
     skills: './skills/',
     mcpServers: './mcp.json',
     extensions: {
       'com.openai': {
-        interface: {
-          displayName: PLUGIN_DISPLAY_NAME,
-          shortDescription: PLUGIN_SHORT_DESCRIPTION,
-          category: PLUGIN_CATEGORY,
-          brandColor: PLUGIN_BRAND_COLOR,
-          composerIcon: PLUGIN_COMPOSER_ICON,
-          logo: PLUGIN_LOGO
-        }
+        interface: createInterfaceMetadata()
       }
     }
   };
@@ -335,17 +362,13 @@ function createCompatManifest(version: string): CodexCompatPluginManifest {
     name: PLUGIN_NAME,
     version,
     description: PLUGIN_DESCRIPTION,
+    author: { ...PLUGIN_AUTHOR },
+    homepage: PLUGIN_HOMEPAGE,
+    repository: PLUGIN_REPOSITORY,
     license: PLUGIN_LICENSE,
     skills: './skills/',
     mcpServers: './mcp.json',
-    interface: {
-      displayName: PLUGIN_DISPLAY_NAME,
-      shortDescription: PLUGIN_SHORT_DESCRIPTION,
-      category: PLUGIN_CATEGORY,
-      brandColor: PLUGIN_BRAND_COLOR,
-      composerIcon: PLUGIN_COMPOSER_ICON,
-      logo: PLUGIN_LOGO
-    }
+    interface: createInterfaceMetadata()
   };
 }
 
@@ -398,7 +421,7 @@ export function buildCodexBundle(options: BuildOptions = {}): BuildResult {
   const methodologyDir = path.resolve(options.methodologyDir ?? path.join(repoRoot, 'packages', 'methodology'));
   const assetsDir = path.resolve(options.assetsDir ?? path.join(repoRoot, 'assets'));
   const outputDir = path.resolve(options.outputDir ?? getDefaultBundleOutputDir());
-  const version = options.version ?? pkgMeta.version ?? '0.1.0';
+  const version = options.version ?? pkgMeta.version ?? '0.1.1';
   const marketplaceName = normalizeMarketplaceName(options.marketplaceName) ?? MARKETPLACE_DEFAULT_NAME;
 
   const manifestPath = path.join(methodologyDir, 'manifest.json');

@@ -1,9 +1,31 @@
 export const PLUGIN_NAME = 'secondnature';
 export const PLUGIN_DISPLAY_NAME = 'Secondnature';
-export const PLUGIN_SHORT_DESCRIPTION = 'Professional software team workflow in one conversation';
+export const PLUGIN_SHORT_DESCRIPTION = 'Preview, build, and verify';
+export const PLUGIN_LONG_DESCRIPTION = [
+  'Secondnature brings structured software engineering workflows to your local coding assistant. Compare independent architecture plans, review an interactive preview locked to an approval hash before implementation starts, coordinate scoped development tasks, and evaluate completed work with end-of-phase testing, independent reviews, and live workspace digest checks.',
+  'Use the complete build workflow or invoke standalone research, design, review, and optimization skills. Project records are stored locally outside your repository.',
+  'Free, open source, and MIT-licensed. Requires Node.js 22 or later in a local execution environment.'
+].join('\n\n');
 export const PLUGIN_DESCRIPTION =
-  'Disciplined software engineering workflow, independent planning, interactive previews, and deterministic state guardrails for local coding assistants.';
-export const PLUGIN_CATEGORY = 'Coding';
+  'Structured software engineering workflow with blind competing plans, interactive preview approval, independent QA, and workspace-digest verification for local coding assistants.';
+export const PLUGIN_DEVELOPER_NAME = 'Secondnature';
+export const PLUGIN_CATEGORY = 'Developer Tools';
+export const PLUGIN_CAPABILITIES = ['Read', 'Write'] as const;
+export const PLUGIN_HOMEPAGE = 'https://secondnature.dev';
+export const PLUGIN_REPOSITORY = 'https://github.com/aaarslan/secondnature';
+export const PLUGIN_WEBSITE_URL = 'https://secondnature.dev';
+export const PLUGIN_SUPPORT_URL = 'https://secondnature.dev/support';
+export const PLUGIN_PRIVACY_POLICY_URL = 'https://secondnature.dev/privacy';
+export const PLUGIN_TERMS_OF_SERVICE_URL = 'https://secondnature.dev/terms';
+export const PLUGIN_DEFAULT_PROMPTS = [
+  'Build a new feature end-to-end with Secondnature',
+  'Compare two independent architectures and preview the UI',
+  'Run an independent maintainer and edge-case code review'
+] as const;
+export const PLUGIN_AUTHOR = {
+  name: PLUGIN_DEVELOPER_NAME,
+  url: PLUGIN_WEBSITE_URL
+} as const;
 export const PLUGIN_LICENSE = 'MIT';
 export const PLUGIN_BRAND_COLOR = '#15803D';
 export const PLUGIN_COMPOSER_ICON = './assets/icon.svg';
@@ -15,6 +37,10 @@ export const MARKETPLACE_DEFAULT_DISPLAY_NAME = 'Secondnature';
 export const INSTALL_RECORD_FILENAME = '.secondnature-install.json';
 export const AGENT_MANAGED_MARKER = 'Managed by Secondnature plugin (secondnature).';
 export const MIN_NODE_MAJOR = 22;
+export const MAX_DISPLAY_NAME_LENGTH = 30;
+export const MAX_SHORT_DESCRIPTION_LENGTH = 30;
+export const MAX_LONG_DESCRIPTION_LENGTH = 4000;
+export const MAX_URL_LENGTH = 1024;
 
 export type InstallMode = 'personal' | 'repo';
 export type DoctorStatus = 'available' | 'unavailable' | 'issues';
@@ -50,7 +76,15 @@ export interface MethodologyManifest {
 export interface PluginInterfaceMetadata {
   displayName: string;
   shortDescription: string;
+  longDescription: string;
+  developerName: string;
   category: string;
+  capabilities: string[];
+  websiteURL: string;
+  supportURL: string;
+  privacyPolicyURL: string;
+  termsOfServiceURL: string;
+  defaultPrompt: string[];
   brandColor: string;
   composerIcon: string;
   logo: string;
@@ -58,11 +92,19 @@ export interface PluginInterfaceMetadata {
 
 export type OpenAiPluginInterface = PluginInterfaceMetadata;
 
+export interface PluginAuthorMetadata {
+  name: string;
+  url: string;
+}
+
 export interface PluginManifest {
   $schema: string;
   name: string;
   version: string;
   description: string;
+  author: PluginAuthorMetadata;
+  homepage: string;
+  repository: string;
   license: string;
   keywords: string[];
   skills: string;
@@ -78,6 +120,9 @@ export interface CodexCompatPluginManifest {
   name: string;
   version: string;
   description: string;
+  author: PluginAuthorMetadata;
+  homepage: string;
+  repository: string;
   license: string;
   skills: string;
   mcpServers: string;

@@ -4,6 +4,7 @@ import path from 'node:path';
 import {
   CommentPolicy,
   DEFAULT_STRUCTURAL_LIMITS,
+  EngineeringProfile,
   HARD_SAFETY_CEILINGS,
   ProjectConfig,
   StructuralLimits,
@@ -47,6 +48,20 @@ function parseTestingTiming(value: string): TestingTiming | undefined {
   }
   if (lower.includes('continuous') || lower.includes('per-ticket') || lower.includes('per ticket')) {
     return 'continuous';
+  }
+  return undefined;
+}
+
+function parseEngineeringProfile(value: string): EngineeringProfile | undefined {
+  const lower = value.toLowerCase();
+  if (lower.includes('adaptive') || lower.includes('convention') || lower.includes('repo')) {
+    return 'adaptive';
+  }
+  if (lower.includes('strict') || lower.includes('zero-comment') || lower.includes('default')) {
+    return 'strict';
+  }
+  if (lower.includes('custom')) {
+    return 'custom';
   }
   return undefined;
 }
@@ -105,6 +120,7 @@ function parseBooleanPolicy(key: string, value: string, fullLine: string): boole
 
 export function defaultProjectConfig(): ProjectConfig {
   return {
+    profile: 'strict',
     commentPolicy: 'none',
     testingTiming: 'end_of_initial_phase',
     requireIndependentPlans: true,
@@ -121,6 +137,9 @@ export function parseSecondnatureMarkdown(content: string, sourcePath?: string):
     config.sourcePath = sourcePath;
   }
 
+  let explicitProfile: EngineeringProfile | undefined;
+  let explicitCommentPolicy: CommentPolicy | undefined;
+  let explicitTestingTiming: TestingTiming | undefined;
   let currentSection = '';
   const lines = content.split(/\r?\n/);
 
@@ -141,10 +160,18 @@ export function parseSecondnatureMarkdown(content: string, sourcePath?: string):
     const key = colonIdx >= 0 ? cleaned.slice(0, colonIdx).trim().toLowerCase() : '';
     const value = colonIdx >= 0 ? cleaned.slice(colonIdx + 1).trim() : cleaned;
 
+    if (key === 'profile' || key.includes('engineering profile') || key.includes('craft profile')) {
+      const parsedProfile = parseEngineeringProfile(value);
+      if (parsedProfile) {
+        explicitProfile = parsedProfile;
+        continue;
+      }
+    }
+
     if (key.includes('comment')) {
       const policy = parseCommentPolicy(value);
       if (policy) {
-        config.commentPolicy = policy;
+        explicitCommentPolicy = policy;
         continue;
       }
     }
@@ -152,7 +179,7 @@ export function parseSecondnatureMarkdown(content: string, sourcePath?: string):
     if (key.includes('testing timing') || key.includes('test timing')) {
       const timing = parseTestingTiming(value);
       if (timing) {
-        config.testingTiming = timing;
+        explicitTestingTiming = timing;
         continue;
       }
     }
@@ -263,6 +290,31 @@ export function parseSecondnatureMarkdown(content: string, sourcePath?: string):
     } else {
       config.rawNotes.push(cleaned);
     }
+  }
+
+  if (explicitProfile === 'adaptive') {
+    config.commentPolicy = 'allowed';
+    config.testingTiming = 'continuous';
+  } else if (explicitProfile === 'strict') {
+    config.commentPolicy = 'none';
+    config.testingTiming = 'end_of_initial_phase';
+  }
+
+  if (explicitCommentPolicy) {
+    config.commentPolicy = explicitCommentPolicy;
+  }
+  if (explicitTestingTiming) {
+    config.testingTiming = explicitTestingTiming;
+  }
+
+  if (explicitProfile === 'custom') {
+    config.profile = 'custom';
+  } else if (config.commentPolicy === 'none' && config.testingTiming === 'end_of_initial_phase') {
+    config.profile = 'strict';
+  } else if (config.commentPolicy === 'allowed' && config.testingTiming === 'continuous') {
+    config.profile = 'adaptive';
+  } else {
+    config.profile = 'custom';
   }
 
   return config;

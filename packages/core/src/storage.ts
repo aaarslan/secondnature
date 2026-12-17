@@ -402,6 +402,7 @@ export function renderPlanMarkdown(state: ProjectState): string {
       '',
       `- Hash: \`${latestProposal.proposalHash}\``,
       `- Approved: \`${latestProposal.approvedAt || 'no'}\``,
+      ...(latestProposal.withdrawnAt ? [`- Withdrawn: \`${latestProposal.withdrawnAt}\``] : []),
       `- Invalidated: \`${latestProposal.invalidatedReason ?? 'no'}\``,
       '',
       latestProposal.scopeSummary,
@@ -421,6 +422,15 @@ export function loadProjectState(paths: ProjectPaths): ProjectState | undefined 
     const parsed = JSON.parse(raw) as ProjectState;
     parsed.totalProjectReopens = parsed.totalProjectReopens ?? 0;
     parsed.totalQaRejections = parsed.totalQaRejections ?? 0;
+    if (parsed.config && !parsed.config.profile) {
+      if (parsed.config.commentPolicy === 'none' && parsed.config.testingTiming === 'end_of_initial_phase') {
+        parsed.config.profile = 'strict';
+      } else if (parsed.config.commentPolicy === 'allowed' && parsed.config.testingTiming === 'continuous') {
+        parsed.config.profile = 'adaptive';
+      } else {
+        parsed.config.profile = 'custom';
+      }
+    }
     if (parsed.config?.structuralLimits && parsed.config.structuralLimits.maxProjectReopens === undefined) {
       parsed.config.structuralLimits.maxProjectReopens = DEFAULT_STRUCTURAL_LIMITS.maxProjectReopens;
     }

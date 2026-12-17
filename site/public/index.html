@@ -5,15 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <script>try{const s=localStorage.getItem('color-scheme');if(s==='light'||s==='dark')document.querySelector('meta[name="color-scheme"]').content=s;}catch{}</script>
-  <title>Secondnature — Make great software second nature.</title>
-  <meta name="description" content="Free, MIT-licensed open-source engineering workflow plugin for Local Codex and Google Antigravity App. Research, blind competing plans, interactive preview approval, zero-comment builds, independent QA, dual final reviews, and live visual inspection in one conversation.">
+  <title>Secondnature — Give your coding agent a definition of done.</title>
+  <meta name="description" content="Turn a single request into a reviewed plan, an interactive preview locked to your approval, working software, and digest-verified proof that it meets your requirements. Free, MIT-licensed plugin for Local Codex and Google Antigravity.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://secondnature.dev/">
-  <meta property="og:title" content="Secondnature — Make great software second nature.">
-  <meta property="og:description" content="Turn Local Codex or Google Antigravity into a disciplined software engineering team inside one conversation — free, MIT-licensed, zero cloud lock-in.">
+  <meta property="og:title" content="Secondnature — Give your coding agent a definition of done.">
+  <meta property="og:description" content="Turn a single request into a reviewed plan, an interactive preview, working software, and evidence that it meets your requirements. Works locally with Codex and Google Antigravity.">
   <meta property="og:image" content="https://secondnature.dev/assets/banner.jpg">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Secondnature — Make great software second nature.">
+  <meta name="twitter:title" content="Secondnature — Give your coding agent a definition of done.">
   <meta name="twitter:description" content="Free, MIT-licensed engineering workflow plugin for Local Codex and Google Antigravity App.">
   <meta name="twitter:image" content="https://secondnature.dev/assets/banner.jpg">
   <link rel="canonical" href="https://secondnature.dev/">
@@ -37,6 +37,7 @@
         <a href="#guardrails">Guardrails</a>
         <a href="#install">Install</a>
         <a href="#customize">Customize</a>
+        <a href="/support">Support</a>
       </nav>
 
       <div class="header-actions">
@@ -71,13 +72,13 @@
       <div class="container hero-layout">
         <div class="hero-copy">
           <p class="eyebrow">MIT Open Source · Local Codex &amp; Google Antigravity</p>
-          <h1>A disciplined engineering team inside your AI assistant.</h1>
+          <h1>Give your coding agent a definition of done.</h1>
           <p class="hero-lead">
-            Turn the coding assistant you already pay for into an end-to-end software team inside one conversation — primary-source research, blind competing plans, an interactive preview locked to an approval hash, zero-comment code, independent QA, dual final reviews, and live visual inspection.
+            Turn a single request into a reviewed architecture plan, an interactive preview locked to your approval, working software, and verifiable proof that it meets your requirements — running locally inside the assistant you already use.
           </p>
           <div class="hero-cta">
-            <a class="btn btn-primary" href="#install">Install locally</a>
-            <a class="btn btn-secondary" href="https://github.com/aaarslan/secondnature" target="_blank" rel="noopener noreferrer">Browse source on GitHub</a>
+            <a class="btn btn-primary" href="#install">Install Secondnature</a>
+            <a class="btn btn-secondary" href="#workflow">See how it works</a>
           </div>
           <dl class="hero-facts" aria-label="Core specifications">
             <div>
@@ -115,7 +116,7 @@
     <section class="section" id="workflow" aria-labelledby="workflow-heading">
       <div class="container">
         <div class="section-head">
-          <h2 id="workflow-heading">How one prompt becomes verified software</h2>
+          <h2 id="workflow-heading">How one request becomes verified software</h2>
           <p>
             Heavy discovery, planning, coding, testing, and review run in clean isolated subagents while your main conversation stays calm, concise, and anchored to your verbatim request.
           </p>
@@ -127,7 +128,7 @@
             <button type="button" role="tab" id="wf-tab-2" aria-selected="false">2. Blind Plans &amp; Critic</button>
             <button type="button" role="tab" id="wf-tab-3" aria-selected="false">3. Preview &amp; Approval</button>
             <button type="button" role="tab" id="wf-tab-4" aria-selected="false">4. Build &amp; Ticket QA</button>
-            <button type="button" role="tab" id="wf-tab-5" aria-selected="false">5. Reviews &amp; Visual QA</button>
+            <button type="button" role="tab" id="wf-tab-5" aria-selected="false">5. Reviews &amp; Digest Gate</button>
           </div>
 
           <div class="tabpanels">
@@ -136,14 +137,14 @@
                 <div>
                   <h3>Preserve verbatim intent and verify real prerequisites</h3>
                   <p>
-                    Secondnature captures your exact request in private storage outside git, loads any optional <code>SECONDNATURE.md</code> preferences, snapshots git and disk baselines, and runs a read-only Researcher to inspect existing conventions and current primary documentation.
+                    Secondnature captures your exact request in private storage outside git, loads any optional <code>SECONDNATURE.md</code> profile and limits, snapshots git and disk baselines, and runs a read-only Researcher to inspect existing conventions and current primary documentation.
                   </p>
                   <p>
                     Routine reversible engineering decisions are resolved autonomously; you are asked only about consequential product, platform, or UX trade-offs.
                   </p>
                 </div>
                 <div class="gate-box">
-                  <span class="gate-label">Deterministic MCP Gate</span>
+                  <span class="gate-label">Engine Gate</span>
                   <ul>
                     <li><code>sn_project_init</code> — locks verbatim request &amp; baseline</li>
                     <li><code>sn_record_research</code> — stores dated primary-source conclusions</li>
@@ -165,7 +166,7 @@
                   </p>
                 </div>
                 <div class="gate-box">
-                  <span class="gate-label">Deterministic MCP Gate</span>
+                  <span class="gate-label">Engine Gate</span>
                   <ul>
                     <li><code>sn_plan_submit</code> — writes sealed slot A or B bound to <code>briefHash</code></li>
                     <li><code>sn_plan_finalize(unlock)</code> — unlocks both slots only to Critic</li>
@@ -180,18 +181,18 @@
                 <div>
                   <h3>Inspect a live interactive preview before a line of production code is written</h3>
                   <p>
-                    The Ticket Planner generates a right-sized, cycle-free dependency graph with disjoint file ownership (<code>&le; 2</code> cohesive tickets for focused apps; full teams only for large builds).
+                    The Ticket Planner generates a right-sized, cycle-free dependency graph with disjoint file ownership. In parallel, the Preview Designer builds a compact, visibly labeled interactive HTML preview (or non-UI input/output/failure demo) in private preview storage.
                   </p>
                   <p>
-                    In parallel, the Preview Designer builds a compact, visibly labeled interactive HTML preview (or non-UI input/output/failure demo) in private preview storage. Secondnature locks the plan and preview into a SHA-256 <code>proposalHash</code> and stops until you explicitly approve.
+                    Secondnature locks the brief, plan, ticket scope, and on-disk preview hash into a SHA-256 <code>proposalHash</code> and stops. Editing the preview or ticket scope invalidates the proposal automatically, and withdrawing approval immediately revokes active leases.
                   </p>
                 </div>
                 <div class="gate-box">
-                  <span class="gate-label">Deterministic MCP Gate</span>
+                  <span class="gate-label">Engine Gate</span>
                   <ul>
-                    <li><code>sn_ticket_upsert</code> — enforces DAG acyclicity &amp; disjoint <code>ownedPaths</code></li>
-                    <li><code>sn_proposal_create</code> — verifies isolation &amp; computes <code>proposalHash</code></li>
-                    <li><code>sn_proposal_approve</code> — unlocks implementation only on exact hash match</li>
+                    <li><code>sn_ticket_upsert</code> — enforces DAG acyclicity &amp; invalidates stale approvals on scope drift</li>
+                    <li><code>sn_proposal_create</code> — hashes live preview files &amp; computes <code>proposalHash</code></li>
+                    <li><code>sn_proposal_approve</code> — re-verifies preview/scope hashes &amp; supports revocation</li>
                   </ul>
                 </div>
               </div>
@@ -200,18 +201,18 @@
             <div role="tabpanel" aria-labelledby="wf-tab-4" hidden="until-found">
               <div class="panel-card stage-grid">
                 <div>
-                  <h3>Zero-comment production code and real author &ne; reviewer QA</h3>
+                  <h3>Clean production code and real author &ne; reviewer QA</h3>
                   <p>
-                    Specialists claim scoped file-ownership leases and write clean, comment-free production code without premature per-ticket unit tests that rot mid-build.
+                    Specialists claim scoped file-ownership leases and write clean, self-explanatory code under your configured engineering profile (<code>strict</code> zero-comment default, or <code>adaptive</code> for existing repository conventions).
                   </p>
                   <p>
-                    Each completed ticket moves to an independent Ticket QA subagent with a distinct worker ID. QA validates behavior, interfaces, and diff-only comment hygiene under bounded per-issue retries so failures never loop forever.
+                    Each completed ticket moves to an independent Ticket QA subagent with a distinct worker ID. QA validates behavior, interfaces, and diff-only hygiene under bounded per-issue retries so failures never loop forever.
                   </p>
                 </div>
                 <div class="gate-box">
-                  <span class="gate-label">Deterministic MCP Gate</span>
+                  <span class="gate-label">Engine Gate</span>
                   <ul>
-                    <li><code>sn_ticket_claim</code> — enforces approval lock, concurrency, depth &amp; disk caps</li>
+                    <li><code>sn_ticket_claim</code> — enforces live approval, preview/scope freshness, concurrency &amp; disk caps</li>
                     <li><code>sn_ticket_transition</code> — enforces <code>author != reviewer</code> &amp; diff hygiene scan</li>
                     <li>Bounded recovery — per-issue retry cap, <code>maxProjectReopens: 3</code> &amp; human unblock</li>
                   </ul>
@@ -222,20 +223,20 @@
             <div role="tabpanel" aria-labelledby="wf-tab-5" hidden="until-found">
               <div class="panel-card stage-grid">
                 <div>
-                  <h3>End-of-phase high-value tests, two verbatim final reviews, and live Visual QA</h3>
+                  <h3>End-of-phase tests, dual reviews, live Visual QA, and workspace digest verification</h3>
                   <p>
-                    After one batched integration pass, an independent tester authors focused E2E, integration, and regression tests traced to every active requirement.
+                    After one batched integration pass, an independent tester authors focused E2E, integration, and regression tests traced to every active requirement, then refreshes the manifest digest if new test files were added.
                   </p>
                   <p>
-                    Then one batched verification wave runs <strong>Maintainer PR Review</strong>, <strong>Evidence-Based Edge-Case Discovery</strong>, and <strong>Live Running-App Visual QA</strong> (7 dimensions + 7-Point AI Slop Audit across viewports, Light/Dark, and open dropdown menus). Localized fixes use scoped <code>reopenScope: "targeted"</code> before authoritative <code>VERIFIED</code> sign-off.
+                    One batched verification wave runs <strong>Maintainer PR Review</strong>, <strong>Evidence-Based Edge-Case Discovery</strong>, and <strong>Live Visual QA</strong> on that pinned digest. Before awarding <code>VERIFIED</code>, the engine recomputes the live Git <code>HEAD</code>, working-tree, and artifact digest — any uncommitted edit or later commit reopens the verdict immediately.
                   </p>
                 </div>
                 <div class="gate-box">
-                  <span class="gate-label">Deterministic MCP Gate</span>
+                  <span class="gate-label">Engine Gate</span>
                   <ul>
-                    <li><code>sn_verify_delivery(record_manifest / record_tests)</code> — pins exact <code>revisionId</code></li>
-                    <li><code>sn_verify_delivery(record_review / record_visual_qa)</code> — batched verification wave</li>
-                    <li><code>sn_verify_delivery(evaluate)</code> — authoritative <code>VERIFIED</code> or exact blockers</li>
+                    <li><code>sn_verify_delivery(record_manifest)</code> — computes live <code>workspaceDigest</code> &amp; checks <code>gitHead</code></li>
+                    <li><code>sn_verify_delivery(record_tests / review / visual_qa)</code> — rejects <code>WORKSPACE_DRIFT</code></li>
+                    <li><code>sn_verify_delivery(evaluate)</code> — recomputes live digest before awarding <code>VERIFIED</code></li>
                   </ul>
                 </div>
               </div>
@@ -248,52 +249,52 @@
     <section class="section section-alt" id="guardrails" aria-labelledby="guardrails-heading">
       <div class="container">
         <div class="section-head">
-          <h2 id="guardrails-heading">Real deterministic guardrails, not prompt wishful thinking</h2>
+          <h2 id="guardrails-heading">Executable enforcement, not prompt wishful thinking</h2>
           <p>
-            A thin local Node.js stdio MCP engine (<code>secondnature-core</code>, 12 focused tools, zero native addons) enforces the workflow invariants that model instructions alone drop under pressure.
+            A thin local Node.js stdio MCP engine (<code>secondnature-core</code>, 12 focused tools, zero native addons) enforces the state, approval, and freshness invariants that prompt instructions alone drop under pressure.
           </p>
         </div>
 
         <div class="card-grid">
           <article class="feature-card">
-            <h3>Exact-hash approval lock</h3>
+            <h3>Live approval lock &amp; revocation</h3>
             <p>
-              <code>sn_ticket_claim</code> deterministically rejects every implementation ticket until <code>sn_proposal_approve</code> matches the active <code>proposalHash</code> for the preview you actually reviewed.
+              <code>sn_ticket_claim</code> and <code>sn_ticket_transition</code> reject work unless approval matches the exact <code>proposalHash</code>, unchanged ticket scope, and on-disk preview hash — and withdrawing approval immediately clears access and active leases.
             </p>
           </article>
 
           <article class="feature-card">
-            <h3>Zero stray comments by default</h3>
+            <h3>Workspace digest verification</h3>
             <p>
-              Diff-only comment scanning checks newly added lines on pre-existing tracked files (and full scans new files) across TypeScript, JS, JSX, CSS, shell, and HTML while keeping legacy repo comments and legal directives intact.
+              <code>sn_verify_delivery</code> binds evidence to a real digest of Git <code>HEAD</code>, tracked and untracked files, deletions, renames, and declared build artifacts. Modifying a single byte after tests or reviews immediately invalidates <code>VERIFIED</code>.
             </p>
           </article>
 
           <article class="feature-card">
-            <h3>Deferred high-value testing</h3>
+            <h3>Strict default, adaptive preset</h3>
             <p>
-              Specialists build clean settled interfaces first without burning usage on throwaway mock tests. Once integrated, an independent tester writes real journey, persistence, boundary, and regression tests.
+              The code is the coding agent’s memory: stale comments mislead models into trusting wrong assumptions. Secondnature defaults to <code>strict</code> (diff-only zero-comment checks + deferred end-of-phase tests), with an optional <code>adaptive</code> profile in <code>SECONDNATURE.md</code>.
             </p>
           </article>
 
           <article class="feature-card">
-            <h3>Independent QA &amp; dual final reviews</h3>
+            <h3>Independent QA &amp; dual reviews</h3>
             <p>
-              No agent can approve its own work. Every substantive build passes independent Ticket QA followed by isolated Maintainer PR Review and Evidence-Based Edge-Case Discovery.
+              No agent can accept its own work. Every substantive build passes independent Ticket QA followed by isolated Maintainer PR Review and Evidence-Based Edge-Case Discovery, with targeted reopens for localized fixes.
             </p>
           </article>
 
           <article class="feature-card">
             <h3>7-dimension Visual UX &amp; AI Slop Audit</h3>
             <p>
-              Inspects the actual running app across desktop and mobile in Light and Dark themes — failing immediately on raw edge-hugging selects, broken contrast, wireframe clutter, or <code>/favicon.ico</code> 404s.
+              Inspects the actual running app across desktop and mobile in Light and Dark themes — failing on raw edge-hugging selects, broken contrast, wireframe clutter, or missing icons rather than trusting text summaries.
             </p>
           </article>
 
           <article class="feature-card">
             <h3>Private 4-record memory outside git</h3>
             <p>
-              <code>brief.md</code>, <code>decisions.md</code>, <code>plan.md</code>, and <code>tasks.json</code> live atomically in private plugin data outside your repository, keeping <code>git status</code> spotless and every requirement traceable.
+              <code>brief.md</code>, <code>decisions.md</code>, <code>plan.md</code>, and <code>tasks.json</code> live atomically in private local plugin data outside your repository, keeping <code>git status</code> spotless and every requirement traceable.
             </p>
           </article>
         </div>
@@ -305,8 +306,18 @@
         <div class="section-head">
           <h2 id="install-heading">Install locally in under a minute</h2>
           <p>
-            Requires Node.js &ge; 22 and your existing Codex or Google Antigravity setup. One shared open-source repo builds native self-contained bundles for both hosts.
+            Requires Node.js &ge; 22 and your existing Codex or Google Antigravity setup. Download versioned release archives or build directly from the open-source repository.
           </p>
+        </div>
+
+        <div class="release-bar">
+          <div>
+            <h3>Verified release archives &amp; checksums</h3>
+            <p>
+              Packaged with automated leak scanning, clean-extraction validation, and SHA-256 verification: <code>secondnature-codex-v0.1.1.zip</code>, <code>secondnature-antigravity-v0.1.1.zip</code>, and <code>SHA256SUMS.txt</code>.
+            </p>
+          </div>
+          <a class="btn btn-primary btn-sm" href="https://github.com/aaarslan/secondnature/releases" target="_blank" rel="noopener noreferrer">View GitHub Releases</a>
         </div>
 
         <div class="tabs-shell" data-tabs="install">
@@ -320,7 +331,7 @@
               <div class="panel-card install-card">
                 <div class="install-step">
                   <div class="install-step-head">
-                    <h3>1. Clone, build, and package the Codex bundle</h3>
+                    <h3 id="codex-build-label">1. Clone, build, and package the Codex bundle</h3>
                     <span class="copy-wrap">
                       <button type="button" class="copy-btn" command="--copy" commandfor="cmd-codex-build" aria-label="Copy Codex build commands">
                         <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -334,14 +345,14 @@
                       <span class="copy-tip" role="status"></span>
                     </span>
                   </div>
-                  <pre tabindex="0"><code id="cmd-codex-build">git clone https://github.com/aaarslan/secondnature.git
+                  <pre role="region" aria-labelledby="codex-build-label" tabindex="0"><code id="cmd-codex-build">git clone https://github.com/aaarslan/secondnature.git
 cd secondnature
 npm install &amp;&amp; npm run build &amp;&amp; npm run package:codex</code></pre>
                 </div>
 
                 <div class="install-step">
                   <div class="install-step-head">
-                    <h3>2. Install into your personal Codex marketplace and activate</h3>
+                    <h3 id="codex-install-label">2. Install into your personal Codex marketplace and activate</h3>
                     <span class="copy-wrap">
                       <button type="button" class="copy-btn" command="--copy" commandfor="cmd-codex-install" aria-label="Copy Codex install commands">
                         <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -355,7 +366,7 @@ npm install &amp;&amp; npm run build &amp;&amp; npm run package:codex</code></pr
                       <span class="copy-tip" role="status"></span>
                     </span>
                   </div>
-                  <pre tabindex="0"><code id="cmd-codex-install">node packages/codex-plugin/dist/cli.js install --mode personal --marketplace-name secondnature --with-agents
+                  <pre role="region" aria-labelledby="codex-install-label" tabindex="0"><code id="cmd-codex-install">node packages/codex-plugin/dist/cli.js install --mode personal --marketplace-name secondnature --with-agents
 codex plugin add secondnature@secondnature
 node packages/codex-plugin/dist/cli.js doctor --mode personal</code></pre>
                 </div>
@@ -370,7 +381,7 @@ node packages/codex-plugin/dist/cli.js doctor --mode personal</code></pre>
               <div class="panel-card install-card">
                 <div class="install-step">
                   <div class="install-step-head">
-                    <h3>1. Clone, build, and package the Antigravity bundle</h3>
+                    <h3 id="agy-build-label">1. Clone, build, and package the Antigravity bundle</h3>
                     <span class="copy-wrap">
                       <button type="button" class="copy-btn" command="--copy" commandfor="cmd-agy-build" aria-label="Copy Antigravity build commands">
                         <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -384,14 +395,14 @@ node packages/codex-plugin/dist/cli.js doctor --mode personal</code></pre>
                       <span class="copy-tip" role="status"></span>
                     </span>
                   </div>
-                  <pre tabindex="0"><code id="cmd-agy-build">git clone https://github.com/aaarslan/secondnature.git
+                  <pre role="region" aria-labelledby="agy-build-label" tabindex="0"><code id="cmd-agy-build">git clone https://github.com/aaarslan/secondnature.git
 cd secondnature
 npm install &amp;&amp; npm run build &amp;&amp; npm run package:antigravity</code></pre>
                 </div>
 
                 <div class="install-step">
                   <div class="install-step-head">
-                    <h3>2. Install globally (or per workspace) and validate</h3>
+                    <h3 id="agy-install-label">2. Install globally (or per workspace) and validate</h3>
                     <span class="copy-wrap">
                       <button type="button" class="copy-btn" command="--copy" commandfor="cmd-agy-install" aria-label="Copy Antigravity install commands">
                         <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -405,7 +416,7 @@ npm install &amp;&amp; npm run build &amp;&amp; npm run package:antigravity</cod
                       <span class="copy-tip" role="status"></span>
                     </span>
                   </div>
-                  <pre tabindex="0"><code id="cmd-agy-install">node packages/antigravity-plugin/dist/cli.js install --mode global
+                  <pre role="region" aria-labelledby="agy-install-label" tabindex="0"><code id="cmd-agy-install">node packages/antigravity-plugin/dist/cli.js install --mode global
 node packages/antigravity-plugin/dist/cli.js doctor --mode global
 agy plugin validate --strict --json ~/.gemini/config/plugins/secondnature</code></pre>
                 </div>
@@ -431,7 +442,7 @@ agy plugin validate --strict --json ~/.gemini/config/plugins/secondnature</code>
           <ul class="skills-list">
             <li>
               <code>secondnature</code>
-              <span>Full end-to-end build from discovery and blind plans through interactive preview approval, implementation, QA, testing, final reviews, and live Visual QA.</span>
+              <span>Full end-to-end build from discovery and blind plans through interactive preview approval, implementation, QA, testing, final reviews, live Visual QA, and digest-verified delivery.</span>
             </li>
             <li>
               <code>secondnature-research</code>
@@ -454,7 +465,7 @@ agy plugin validate --strict --json ~/.gemini/config/plugins/secondnature</code>
 
         <div class="spec-panel">
           <div class="install-step-head">
-            <h3>Optional <code>SECONDNATURE.md</code></h3>
+            <h3 id="spec-sheet-label">Optional <code>SECONDNATURE.md</code></h3>
             <span class="copy-wrap">
               <button type="button" class="copy-btn" command="--copy" commandfor="cmd-spec-sheet" aria-label="Copy SECONDNATURE.md template">
                 <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -468,9 +479,10 @@ agy plugin validate --strict --json ~/.gemini/config/plugins/secondnature</code>
               <span class="copy-tip" role="status"></span>
             </span>
           </div>
-          <pre tabindex="0"><code id="cmd-spec-sheet"># SECONDNATURE.md
+          <pre role="region" aria-labelledby="spec-sheet-label" tabindex="0"><code id="cmd-spec-sheet"># SECONDNATURE.md
 
 ## Code Craft
+- Engineering profile: strict
 - Comments in generated code: none
 - Testing timing: end of initial implementation phase
 - Prefer native platform tooling and minimal dependencies
@@ -486,19 +498,56 @@ agy plugin validate --strict --json ~/.gemini/config/plugins/secondnature</code>
 - Max project reopens: 3
 - Max disk growth MB: 512</code></pre>
           <p class="install-note">
-            Drop at <code>&lt;workspace&gt;/SECONDNATURE.md</code> or <code>~/.config/secondnature/SECONDNATURE.md</code>. Preferences tune craft style and limits within hard safety ceilings and can never bypass host permissions or approval gates.
+            Drop at <code>&lt;workspace&gt;/SECONDNATURE.md</code> or <code>~/.config/secondnature/SECONDNATURE.md</code>. Keep <code>strict</code> (default) or switch to <code>adaptive</code> to match existing repo comment and test conventions. Preferences never bypass host permissions or approval gates.
           </p>
         </div>
       </div>
     </section>
 
-    <section class="section" aria-labelledby="boundaries-heading">
+    <section class="section" id="boundaries" aria-labelledby="boundaries-heading">
       <div class="container">
-        <div class="boundary-card">
+        <div class="section-head">
+          <h2 id="boundaries-heading">Honest engineering boundaries, zero lock-in</h2>
+          <p>
+            Secondnature separates what the deterministic local engine enforces, what relies on agent-reported evidence, and what remains under your host and operating system.
+          </p>
+        </div>
+
+        <div class="table-wrapper" role="region" aria-labelledby="boundary-table-caption" tabindex="0">
+          <table class="boundary-table">
+            <caption id="boundary-table-caption">Responsibility split across engine, host subagents, and OS</caption>
+            <thead>
+              <tr>
+                <th scope="col">Layer</th>
+                <th scope="col">Enforced by</th>
+                <th scope="col">What it guarantees</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">Workflow &amp; freshness gates</th>
+                <td><code>secondnature-core</code> (deterministic)</td>
+                <td>Verbatim intent capture, exact-hash <code>proposalHash</code> approval &amp; withdrawal revocation, live preview-file &amp; scope-hash freshness, sealed plan slots, disjoint <code>ownedPaths</code> leases, <code>author != reviewer</code>, bounded retries/reopens/disk caps, diff-only comment hygiene, and live workspace + artifact content digest verification.</td>
+              </tr>
+              <tr>
+                <th scope="row">Verification substance</th>
+                <td>Independent host subagents (pinned by core)</td>
+                <td>Executing tests, auditing code/edge cases, and inspecting running UIs. The engine enforces reviewer distinctness, required coverage structure, and live digest binding; subagents perform the actual runs and judgment.</td>
+              </tr>
+              <tr>
+                <th scope="row">OS safety &amp; spend</th>
+                <td>Host (Codex / Antigravity) &amp; OS</td>
+                <td>OS sandboxing, file/network/command permission prompts, model inference, and account billing/quotas. Secondnature never runs a cloud service, collects telemetry, or requires a separate API key.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="boundary-card boundary-card-spaced">
           <div>
-            <h2 id="boundaries-heading">Honest boundaries, zero lock-in</h2>
+            <h3>Forkable, MIT-licensed, and locally self-contained</h3>
             <p>
-              <code>secondnature-core</code> deterministically enforces workflow state, verbatim intent, <code>proposalHash</code> approvals, file ownership locks, bounded retries, and diff comment hygiene. Your existing host (Codex or Antigravity) and operating system remain in charge of OS sandboxing, tool approvals, model inference, and account billing — Secondnature never requires a cloud account, subscription, telemetry backend, or separate API key.
+              Inspect the full engine, methodology prompts, and packaging checks on GitHub — or read our local-first privacy and support documentation.
             </p>
           </div>
           <div class="boundary-actions">
@@ -517,9 +566,11 @@ agy plugin validate --strict --json ~/.gemini/config/plugins/secondnature</code>
         <span>Secondnature · MIT Licensed · Zero telemetry</span>
       </div>
       <div class="footer-links">
+        <a href="/privacy">Privacy</a>
+        <a href="/terms">Terms</a>
+        <a href="/support">Support</a>
         <a href="https://github.com/aaarslan/secondnature" target="_blank" rel="noopener noreferrer">Repository</a>
         <a href="https://github.com/aaarslan/secondnature/blob/main/ARCHITECTURE.md" target="_blank" rel="noopener noreferrer">Architecture</a>
-        <a href="https://github.com/aaarslan/secondnature/blob/main/PRODUCT.md" target="_blank" rel="noopener noreferrer">Product Spec</a>
         <a href="https://github.com/aaarslan/secondnature/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a>
       </div>
     </div>

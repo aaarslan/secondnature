@@ -1,6 +1,6 @@
 {
   "name": "@secondnature/antigravity-plugin",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "MIT",
   "type": "module",
   "main": "./dist/index.js",
@@ -22,7 +22,7 @@
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "^1.25.0",
-    "@secondnature/core": "0.1.0",
+    "@secondnature/core": "0.1.1",
     "@types/node": "^22.10.0",
     "typescript": "^5.8.0"
   }

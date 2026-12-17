@@ -20,7 +20,7 @@ import {
 import { SecondnatureError } from './types.js';
 
 export const SERVER_NAME = 'secondnature-core';
-export const SERVER_VERSION = '0.1.0';
+export const SERVER_VERSION = '0.1.1';
 
 function okResult(payload: Record<string, unknown>): CallToolResult {
   return {
@@ -406,7 +406,7 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
     {
       title: 'Record user approval bound to exact proposalHash',
       description:
-        'Approve or decline the current proposal revision using its exact proposalHash; explicit approval unlocks ticket claiming.',
+        'Approve, decline, or withdraw approval for the current proposal revision using its exact proposalHash; re-verifies brief, plan, ticket scope, and live preview contents before unlocking ticket claiming, and revokes active leases on withdrawal.',
       annotations: LOCAL_STATE_MUTATING_ANNOTATIONS,
       inputSchema: {
         workspacePath: z.string().min(1),
@@ -468,7 +468,7 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
     {
       title: 'Record verification evidence and evaluate final delivery gate',
       description:
-        'Record delivery manifest, end-of-phase high-value test evidence, both independent final reviews, and visual UX/UI rubric results, or evaluate the authoritative VERIFIED/OPEN delivery gate.',
+        'Record delivery manifest pinned to a live workspace and artifact content digest, end-of-phase high-value test evidence, both independent final reviews, and visual UX/UI rubric results, or evaluate the authoritative VERIFIED/OPEN delivery gate against live workspace state.',
       annotations: LOCAL_STATE_MUTATING_ANNOTATIONS,
       inputSchema: {
         workspacePath: z.string().min(1),

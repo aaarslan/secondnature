@@ -3451,4 +3451,544 @@ describe('secondnature-core integration & behavioral verification', () => {
       cleanup();
     }
   });
+
+  it('enforces approval withdrawal revocation, live preview tampering detection, and scope-drift invalidation', () => {
+    const { workspace, dataRoot, cleanup } = makeTempDirs();
+    try {
+      projectInit({
+        workspacePath: workspace,
+        originalRequest: 'Build an addition calculator',
+        assignmentType: 'full_build',
+        hasUi: true,
+        initialRequirements: [{ id: 'REQ-01', text: 'Add two numbers', acceptanceCriteria: ['1 + 2 = 3'] }],
+        dataRoot
+      });
+      planSubmit({
+        workspacePath: workspace,
+        slot: 'A',
+        workerId: 'pa',
+        title: 'Plan A',
+        summary: 'Pure function',
+        architecture: 'pure function',
+        tradeOffs: [],
+        risks: [],
+        dependencies: [],
+        dataRoot
+      });
+      planSubmit({
+        workspacePath: workspace,
+        slot: 'B',
+        workerId: 'pb',
+        title: 'Plan B',
+        summary: 'Module',
+        architecture: 'module',
+        tradeOffs: [],
+        risks: [],
+        dependencies: [],
+        dataRoot
+      });
+      planFinalize({
+        workspacePath: workspace,
+        action: 'record_review',
+        reviewerWorkerId: 'critic',
+        decision: 'select_A',
+        selectedTitle: 'Plan A',
+        selectedArchitecture: 'pure function',
+        rationale: 'Minimal state',
+        criteriaAssessment: { simplicity: 'clean' },
+        dataRoot
+      });
+
+      const baseTicket = {
+        id: 'T-1',
+        title: 'Implement calculator',
+        description: 'Add two numbers',
+        discipline: 'logic',
+        requirementIds: ['REQ-01'],
+        ownedPaths: ['calculator.cjs'],
+        acceptanceCriteria: ['1 + 2 = 3']
+      };
+      ticketUpsert({ workspacePath: workspace, tickets: [baseTicket], dataRoot });
+
+      const missingPreviewPath = path.join(dataRoot, 'missing-preview.html');
+      assertErrorCode(
+        () =>
+          proposalCreate({
+            workspacePath: workspace,
+            scopeSummary: 'Calculator',
+            exclusions: [],
+            risks: [],
+            preview: {
+              kind: 'interactive_ui',
+              location: missingPreviewPath,
+              summary: 'Missing file',
+              journeys: ['add'],
+              simulationsLabeled: true,
+              isolatedFromProduction: true
+            },
+            dataRoot
+          }),
+        'PREVIEW_NOT_FOUND'
+      );
+
+      const previewPath = path.join(dataRoot, 'calc-preview.html');
+      fs.writeFileSync(previewPath, '<button>1 + 2 = 3</button>\n');
+      assertErrorCode(
+        () =>
+          proposalCreate({
+            workspacePath: workspace,
+            scopeSummary: 'Calculator',
+            exclusions: [],
+            risks: [],
+            preview: {
+              kind: 'interactive_ui',
+              location: previewPath,
+              summary: 'Calculator preview',
+              journeys: ['add'],
+              simulationsLabeled: true,
+              isolatedFromProduction: true,
+              contentHash: 'f'.repeat(64)
+            },
+            dataRoot
+          }),
+        'STALE_PREVIEW'
+      );
+
+      const prop1 = proposalCreate({
+        workspacePath: workspace,
+        scopeSummary: 'Calculator',
+        exclusions: [],
+        risks: [],
+        preview: {
+          kind: 'interactive_ui',
+          location: previewPath,
+          summary: 'Calculator preview',
+          journeys: ['add'],
+          simulationsLabeled: true,
+          isolatedFromProduction: true
+        },
+        dataRoot
+      });
+
+      fs.writeFileSync(previewPath, '<button>1 - 2 = -1</button>\n');
+      assertErrorCode(
+        () =>
+          proposalApprove({
+            workspacePath: workspace,
+            proposalHash: prop1.proposalHash as string,
+            approved: true,
+            dataRoot
+          }),
+        'PREVIEW_CHANGED'
+      );
+
+      const prop2 = proposalCreate({
+        workspacePath: workspace,
+        scopeSummary: 'Calculator v2',
+        exclusions: [],
+        risks: [],
+        preview: {
+          kind: 'interactive_ui',
+          location: previewPath,
+          summary: 'Updated calculator preview',
+          journeys: ['add'],
+          simulationsLabeled: true,
+          isolatedFromProduction: true
+        },
+        dataRoot
+      });
+      const approved = proposalApprove({
+        workspacePath: workspace,
+        proposalHash: prop2.proposalHash as string,
+        approved: true,
+        dataRoot
+      });
+      assert.equal(approved.approved, true);
+
+      const claimed = ticketClaim({
+        workspacePath: workspace,
+        ticketId: 'T-1',
+        workerId: 'dev_1',
+        role: 'specialist',
+        dataRoot
+      });
+      const activeLeaseId = (claimed.lease as { leaseId: string }).leaseId;
+
+      const withdrawn = proposalApprove({
+        workspacePath: workspace,
+        proposalHash: prop2.proposalHash as string,
+        approved: false,
+        approvalNote: 'Hold implementation',
+        dataRoot
+      });
+      assert.equal(withdrawn.approved, false);
+      assert.equal(withdrawn.withdrawn, true);
+      assert.equal(withdrawn.phase, 'AWAITING_APPROVAL');
+      assert.deepEqual(withdrawn.releasedLeases, [activeLeaseId]);
+
+      assertErrorCode(
+        () =>
+          ticketClaim({
+            workspacePath: workspace,
+            ticketId: 'T-1',
+            workerId: 'dev_2',
+            role: 'specialist',
+            dataRoot
+          }),
+        'APPROVAL_REQUIRED'
+      );
+      assertErrorCode(
+        () =>
+          ticketTransition({
+            workspacePath: workspace,
+            ticketId: 'T-1',
+            leaseId: activeLeaseId,
+            workerId: 'dev_1',
+            targetStatus: 'IN_QA',
+            dataRoot
+          }),
+        'APPROVAL_REQUIRED'
+      );
+
+      proposalApprove({
+        workspacePath: workspace,
+        proposalHash: prop2.proposalHash as string,
+        approved: true,
+        dataRoot
+      });
+
+      const editedScope = ticketUpsert({
+        workspacePath: workspace,
+        tickets: [{ ...baseTicket, ownedPaths: ['other.cjs'] }],
+        dataRoot
+      });
+      assert.equal(editedScope.proposalInvalidated, true);
+      assert.equal(editedScope.invalidatedProposalRevision, 2);
+      assertErrorCode(
+        () =>
+          ticketClaim({
+            workspacePath: workspace,
+            ticketId: 'T-1',
+            workerId: 'dev_3',
+            role: 'specialist',
+            dataRoot
+          }),
+        'PROJECT_PAUSED_OR_BLOCKED'
+      );
+
+      const prop3 = proposalCreate({
+        workspacePath: workspace,
+        scopeSummary: 'Calculator v3',
+        exclusions: [],
+        risks: [],
+        preview: {
+          kind: 'interactive_ui',
+          location: previewPath,
+          summary: 'Calculator preview v3',
+          journeys: ['add'],
+          simulationsLabeled: true,
+          isolatedFromProduction: true
+        },
+        dataRoot
+      });
+      const clarifyDrift = updateBrief({
+        workspacePath: workspace,
+        mode: 'clarify',
+        requirements: [{ id: 'REQ-01', text: 'Add and multiply numbers', acceptanceCriteria: ['1 + 2 = 3'] }],
+        dataRoot
+      });
+      assert.equal(clarifyDrift.invalidatedProposalRevision, 3);
+      assertErrorCode(
+        () =>
+          proposalApprove({
+            workspacePath: workspace,
+            proposalHash: prop3.proposalHash as string,
+            approved: true,
+            dataRoot
+          }),
+        'PROPOSAL_INVALIDATED'
+      );
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('binds delivery verification to live workspace and artifact digests and supports strict, adaptive, and custom profiles', () => {
+    const defaultCfg = parseSecondnatureMarkdown('# SECONDNATURE.md\n');
+    assert.equal(defaultCfg.profile, 'strict');
+    assert.equal(defaultCfg.commentPolicy, 'none');
+    assert.equal(defaultCfg.testingTiming, 'end_of_initial_phase');
+
+    const adaptiveCfg = parseSecondnatureMarkdown(
+      ['# SECONDNATURE.md', '## Code Craft', '- Engineering profile: adaptive'].join('\n')
+    );
+    assert.equal(adaptiveCfg.profile, 'adaptive');
+    assert.equal(adaptiveCfg.commentPolicy, 'allowed');
+    assert.equal(adaptiveCfg.testingTiming, 'continuous');
+
+    const customCfg = parseSecondnatureMarkdown(
+      [
+        '# SECONDNATURE.md',
+        '## Code Craft',
+        '- Engineering profile: adaptive',
+        '- Comments in generated code: minimal'
+      ].join('\n')
+    );
+    assert.equal(customCfg.profile, 'custom');
+    assert.equal(customCfg.commentPolicy, 'minimal');
+    assert.equal(customCfg.testingTiming, 'continuous');
+
+    const { workspace, dataRoot, cleanup } = makeTempDirs();
+    try {
+      const git = (...args: string[]) =>
+        execFileSync(
+          'git',
+          ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgSign=false', ...args],
+          { cwd: workspace, encoding: 'utf8' }
+        ).trim();
+
+      git('init', '-q');
+      fs.writeFileSync(path.join(workspace, '.gitignore'), 'dist/\n');
+      git('add', '.gitignore');
+      git('commit', '-qm', 'Baseline');
+
+      projectInit({
+        workspacePath: workspace,
+        originalRequest: 'Build addition helper',
+        assignmentType: 'full_build',
+        hasUi: false,
+        initialRequirements: [{ id: 'REQ-01', text: 'Return sum of two numbers', acceptanceCriteria: ['1 + 2 = 3'] }],
+        dataRoot
+      });
+      planSubmit({
+        workspacePath: workspace,
+        slot: 'A',
+        workerId: 'pa',
+        title: 'A',
+        summary: 'Pure function',
+        architecture: 'pure function',
+        tradeOffs: [],
+        risks: [],
+        dependencies: [],
+        dataRoot
+      });
+      planSubmit({
+        workspacePath: workspace,
+        slot: 'B',
+        workerId: 'pb',
+        title: 'B',
+        summary: 'Class',
+        architecture: 'class',
+        tradeOffs: [],
+        risks: [],
+        dependencies: [],
+        dataRoot
+      });
+      planFinalize({
+        workspacePath: workspace,
+        action: 'record_review',
+        reviewerWorkerId: 'critic',
+        decision: 'select_A',
+        selectedTitle: 'A',
+        selectedArchitecture: 'pure function',
+        rationale: 'Direct',
+        criteriaAssessment: { simplicity: 'high' },
+        dataRoot
+      });
+      ticketUpsert({
+        workspacePath: workspace,
+        tickets: [
+          {
+            id: 'T-1',
+            title: 'Add helper',
+            description: 'Add two numbers',
+            discipline: 'logic',
+            requirementIds: ['REQ-01'],
+            ownedPaths: ['calc.cjs'],
+            acceptanceCriteria: ['1 + 2 = 3']
+          }
+        ],
+        dataRoot
+      });
+      const prop = proposalCreate({
+        workspacePath: workspace,
+        scopeSummary: 'Addition helper',
+        exclusions: [],
+        risks: [],
+        preview: {
+          kind: 'nonvisual_demo',
+          location: 'inline-demo',
+          summary: '1 + 2 = 3',
+          journeys: ['add'],
+          simulationsLabeled: true,
+          isolatedFromProduction: true
+        },
+        dataRoot
+      });
+      proposalApprove({
+        workspacePath: workspace,
+        proposalHash: prop.proposalHash as string,
+        approved: true,
+        dataRoot
+      });
+
+      const sp = ticketClaim({ workspacePath: workspace, ticketId: 'T-1', workerId: 'dev_1', role: 'specialist', dataRoot });
+      fs.writeFileSync(path.join(workspace, 'calc.cjs'), 'module.exports = (a, b) => a + b;\n');
+      fs.mkdirSync(path.join(workspace, 'dist'), { recursive: true });
+      fs.writeFileSync(path.join(workspace, 'dist', 'bundle.cjs'), 'module.exports = (a, b) => a + b;\n');
+      ticketTransition({
+        workspacePath: workspace,
+        ticketId: 'T-1',
+        leaseId: (sp.lease as { leaseId: string }).leaseId,
+        workerId: 'dev_1',
+        targetStatus: 'IN_QA',
+        dataRoot
+      });
+      const qa = ticketClaim({ workspacePath: workspace, ticketId: 'T-1', workerId: 'qa_1', role: 'qa', dataRoot });
+      ticketTransition({
+        workspacePath: workspace,
+        ticketId: 'T-1',
+        leaseId: (qa.lease as { leaseId: string }).leaseId,
+        workerId: 'qa_1',
+        targetStatus: 'ACCEPTED',
+        dataRoot
+      });
+      const integ = ticketClaim({ workspacePath: workspace, ticketId: 'T-1', workerId: 'int_1', role: 'integrator', dataRoot });
+      ticketTransition({
+        workspacePath: workspace,
+        ticketId: 'T-1',
+        leaseId: (integ.lease as { leaseId: string }).leaseId,
+        workerId: 'int_1',
+        targetStatus: 'INTEGRATED',
+        dataRoot
+      });
+
+      git('add', 'calc.cjs');
+      git('commit', '-qm', 'Add calc');
+      const head1 = git('rev-parse', 'HEAD');
+
+      assertErrorCode(
+        () =>
+          verifyDelivery({
+            workspacePath: workspace,
+            action: 'record_manifest',
+            manifest: {
+              revisionId: head1,
+              gitHead: '0'.repeat(40),
+              changedFiles: ['calc.cjs'],
+              artifactPaths: ['dist/bundle.cjs'],
+              environment: 'local'
+            },
+            dataRoot
+          }),
+        'GIT_HEAD_MISMATCH'
+      );
+
+      const manifestRes = verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_manifest',
+        manifest: {
+          revisionId: head1,
+          gitHead: head1,
+          changedFiles: ['calc.cjs'],
+          artifactPaths: ['dist/bundle.cjs'],
+          environment: 'local'
+        },
+        dataRoot
+      });
+      assert.equal(typeof manifestRes.workspaceDigest, 'string');
+      assert.equal(manifestRes.dirty, false);
+
+      verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_tests',
+        tests: {
+          testerWorkerId: 'tester_1',
+          revisionId: head1,
+          summary: 'Checked 1 + 2 = 3',
+          suites: [{ name: 'sum', kind: 'regression', requirementIds: ['REQ-01'], passed: true, details: '3' }]
+        },
+        dataRoot
+      });
+      verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_review',
+        review: {
+          reviewType: 'maintainer',
+          reviewerWorkerId: 'rev_m',
+          revisionId: head1,
+          verdict: 'approve',
+          productFidelityChecked: true,
+          engineeringEconomyChecked: true,
+          usabilityChecked: true,
+          findings: []
+        },
+        dataRoot
+      });
+      verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_review',
+        review: {
+          reviewType: 'edge_cases',
+          reviewerWorkerId: 'rev_e',
+          revisionId: head1,
+          verdict: 'approve',
+          productFidelityChecked: true,
+          engineeringEconomyChecked: true,
+          usabilityChecked: true,
+          findings: []
+        },
+        dataRoot
+      });
+
+      const verified = verifyDelivery({ workspacePath: workspace, action: 'evaluate', dataRoot });
+      assert.equal(verified.verdict, 'VERIFIED');
+      assert.equal((verified.currentWorkspace as { matchesManifest: boolean }).matchesManifest, true);
+      assert.equal((verified.lastVerifiedDelivery as { revisionId: string }).revisionId, head1);
+
+      fs.writeFileSync(path.join(workspace, 'dist', 'bundle.cjs'), 'module.exports = (a, b) => a - b;\n');
+      const artifactDrift = verifyDelivery({ workspacePath: workspace, action: 'evaluate', dataRoot });
+      assert.equal(artifactDrift.verdict, 'OPEN');
+      assert.ok(
+        (artifactDrift.unmetConditions as string[]).some((c) => c.includes('Declared delivery artifacts changed'))
+      );
+      assert.equal((artifactDrift.lastVerifiedDelivery as { revisionId: string }).revisionId, head1);
+
+      fs.writeFileSync(path.join(workspace, 'dist', 'bundle.cjs'), 'module.exports = (a, b) => a + b;\n');
+      fs.writeFileSync(path.join(workspace, 'extra.cjs'), 'module.exports = 42;\n');
+      const untrackedDrift = verifyDelivery({ workspacePath: workspace, action: 'evaluate', dataRoot });
+      assert.equal(untrackedDrift.verdict, 'OPEN');
+      assert.equal((untrackedDrift.currentWorkspace as { dirty: boolean }).dirty, true);
+      fs.unlinkSync(path.join(workspace, 'extra.cjs'));
+
+      fs.writeFileSync(path.join(workspace, 'calc.cjs'), 'module.exports = (a, b) => a - b;\n');
+      assertErrorCode(
+        () =>
+          verifyDelivery({
+            workspacePath: workspace,
+            action: 'record_tests',
+            tests: {
+              testerWorkerId: 'tester_1',
+              revisionId: head1,
+              summary: 'Stale test record',
+              suites: [{ name: 'sum', kind: 'regression', requirementIds: ['REQ-01'], passed: true, details: '3' }]
+            },
+            dataRoot
+          }),
+        'WORKSPACE_DRIFT'
+      );
+
+      git('commit', '-qam', 'Break calc after verification');
+      const commitDrift = verifyDelivery({ workspacePath: workspace, action: 'evaluate', dataRoot });
+      assert.equal(commitDrift.verdict, 'OPEN');
+      assert.ok((commitDrift.unmetConditions as string[]).some((c) => c.includes('Git HEAD moved')));
+      const driftedStatus = projectStatus({ workspacePath: workspace, dataRoot }).status as {
+        verification: { workspaceMatchesManifest: boolean; lastVerifiedDelivery: { revisionId: string } | null };
+      };
+      assert.equal(driftedStatus.verification.workspaceMatchesManifest, false);
+      assert.equal(driftedStatus.verification.lastVerifiedDelivery?.revisionId, head1);
+    } finally {
+      cleanup();
+    }
+  });
 });

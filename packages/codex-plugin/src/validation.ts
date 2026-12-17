@@ -5,12 +5,17 @@ import {
   BundleValidationResult,
   CodexCompatPluginManifest,
   DoctorCheck,
+  MAX_DISPLAY_NAME_LENGTH,
+  MAX_LONG_DESCRIPTION_LENGTH,
+  MAX_SHORT_DESCRIPTION_LENGTH,
+  MAX_URL_LENGTH,
   McpConfigFile,
   MCP_SCHEMA_URL,
   MIN_NODE_MAJOR,
   PLUGIN_LICENSE,
   PLUGIN_NAME,
   PLUGIN_SCHEMA_URL,
+  PluginInterfaceMetadata,
   PluginManifest,
   ResolvedMcpServerCommand
 } from './types.js';
@@ -23,6 +28,77 @@ const HARDCODED_PATH_PATTERNS: RegExp[] = [
 
 const EXTERNAL_SCHEME_PATTERN = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i;
 const MARKETPLACE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+function validateHttpsListingUrl(value: unknown, fieldLabel: string): string | undefined {
+  if (typeof value !== 'string' || !value.trim()) {
+    return `${fieldLabel} must be a non-empty HTTPS URL`;
+  }
+  const trimmed = value.trim();
+  if (trimmed.length > MAX_URL_LENGTH) {
+    return `${fieldLabel} exceeds ${MAX_URL_LENGTH} characters`;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') {
+      return `${fieldLabel} must use https://`;
+    }
+    if (!parsed.hostname || parsed.username || parsed.password) {
+      return `${fieldLabel} must include a valid host without embedded credentials`;
+    }
+  } catch {
+    return `${fieldLabel} is not a valid URL`;
+  }
+  return undefined;
+}
+
+function validateInterfaceListingFields(
+  meta: Partial<PluginInterfaceMetadata> | undefined,
+  prefix: string
+): string[] {
+  const errors: string[] = [];
+  if (!meta) {
+    return [`${prefix} is required`];
+  }
+  const displayName = typeof meta.displayName === 'string' ? meta.displayName.trim() : '';
+  if (!displayName) {
+    errors.push(`${prefix}.displayName must be non-empty`);
+  } else if (/[\r\n]/.test(displayName) || displayName.length > MAX_DISPLAY_NAME_LENGTH) {
+    errors.push(`${prefix}.displayName must be single-line and at most ${MAX_DISPLAY_NAME_LENGTH} characters`);
+  }
+  const shortDesc = typeof meta.shortDescription === 'string' ? meta.shortDescription.trim() : '';
+  if (!shortDesc) {
+    errors.push(`${prefix}.shortDescription must be non-empty`);
+  } else if (/[\r\n]/.test(shortDesc) || shortDesc.length > MAX_SHORT_DESCRIPTION_LENGTH) {
+    errors.push(
+      `${prefix}.shortDescription must be single-line and at most ${MAX_SHORT_DESCRIPTION_LENGTH} characters`
+    );
+  }
+  const longDesc = typeof meta.longDescription === 'string' ? meta.longDescription.trim() : '';
+  if (!longDesc) {
+    errors.push(`${prefix}.longDescription must be non-empty`);
+  } else if (longDesc.length > MAX_LONG_DESCRIPTION_LENGTH) {
+    errors.push(`${prefix}.longDescription must be at most ${MAX_LONG_DESCRIPTION_LENGTH} characters`);
+  }
+  if (typeof meta.developerName !== 'string' || !meta.developerName.trim()) {
+    errors.push(`${prefix}.developerName must be non-empty`);
+  }
+  if (typeof meta.category !== 'string' || !meta.category.trim()) {
+    errors.push(`${prefix}.category must be non-empty`);
+  }
+  if (!Array.isArray(meta.capabilities) || meta.capabilities.length === 0 || meta.capabilities.some((c) => typeof c !== 'string' || !c.trim())) {
+    errors.push(`${prefix}.capabilities must be a non-empty string array`);
+  }
+  if (!Array.isArray(meta.defaultPrompt) || meta.defaultPrompt.length === 0 || meta.defaultPrompt.some((p) => typeof p !== 'string' || !p.trim())) {
+    errors.push(`${prefix}.defaultPrompt must be a non-empty string array`);
+  }
+  for (const field of ['websiteURL', 'supportURL', 'privacyPolicyURL', 'termsOfServiceURL'] as const) {
+    const err = validateHttpsListingUrl(meta[field], `${prefix}.${field}`);
+    if (err) {
+      errors.push(err);
+    }
+  }
+  return errors;
+}
 
 export function normalizeMarketplaceName(value?: string): string | undefined {
   if (value === undefined) {
@@ -390,8 +466,17 @@ export function validatePluginBundle(pluginDir: string): BundleValidationResult 
         manifestErrors.push('mcpServers must be "./mcp.json"');
       }
       const openAiInterface = rootManifest.extensions?.['com.openai']?.interface;
-      if (!openAiInterface?.displayName || !openAiInterface?.category) {
-        manifestErrors.push('extensions["com.openai"].interface must define displayName and category');
+      manifestErrors.push(...validateInterfaceListingFields(openAiInterface, 'extensions["com.openai"].interface'));
+      const homepageErr = validateHttpsListingUrl(rootManifest.homepage, 'homepage');
+      if (homepageErr) {
+        manifestErrors.push(homepageErr);
+      }
+      const repositoryErr = validateHttpsListingUrl(rootManifest.repository, 'repository');
+      if (repositoryErr) {
+        manifestErrors.push(repositoryErr);
+      }
+      if (!rootManifest.author?.name?.trim()) {
+        manifestErrors.push('author.name must be non-empty');
       }
       if (manifestErrors.length === 0) {
         recordCheck(
@@ -428,6 +513,25 @@ export function validatePluginBundle(pluginDir: string): BundleValidationResult 
       }
       if (compatManifest.mcpServers !== './mcp.json') {
         compatErrors.push('mcpServers must be "./mcp.json"');
+      }
+      compatErrors.push(...validateInterfaceListingFields(compatManifest.interface, '.codex-plugin/plugin.json interface'));
+      const rootIface = rootManifest?.extensions?.['com.openai']?.interface;
+      if (rootIface && compatManifest.interface) {
+        for (const field of [
+          'displayName',
+          'shortDescription',
+          'longDescription',
+          'developerName',
+          'category',
+          'websiteURL',
+          'supportURL',
+          'privacyPolicyURL',
+          'termsOfServiceURL'
+        ] as const) {
+          if (compatManifest.interface[field] !== rootIface[field]) {
+            compatErrors.push(`.codex-plugin/plugin.json interface.${field} does not match root plugin.json`);
+          }
+        }
       }
       if (compatErrors.length === 0) {
         recordCheck('codex-compat-manifest', true, '.codex-plugin/plugin.json matches root plugin.json');

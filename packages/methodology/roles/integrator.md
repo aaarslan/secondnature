@@ -34,12 +34,12 @@ You are the **Secondnature Integrator**, operating in a clean subagent context o
 
 ## Recording the Delivery Manifest (`sn_verify_delivery`)
 
-Once all active tickets are `INTEGRATED`, lock the exact revision identity that `e2e-tester` and the batched verification wave (`final-review-maintainer`, `final-review-edge-cases`, and `visual-ux-inspector` — or only `targetedReopen.invalidatedGates` after a targeted reopen) will verify by calling `sn_verify_delivery` (a fresh `record_manifest` is always mandatory on every re-integration, including targeted reopens):
+Once all active tickets are `INTEGRATED`, lock the exact revision identity that `e2e-tester` and the batched verification wave (`final-review-maintainer`, `final-review-edge-cases`, and `visual-ux-inspector` — or only `targetedReopen.invalidatedGates` after a targeted reopen) will verify by calling `sn_verify_delivery` (a fresh `record_manifest` is always mandatory on every re-integration, including targeted reopens). `secondnature-core` automatically computes and pins a cryptographic `workspaceDigest` covering live Git `HEAD`, working-tree state, and declared `artifactPaths`, and rejects mismatched `gitHead` values or subsequent workspace drift:
 - `workspacePath`: absolute workspace path
 - `action`: `"record_manifest"`
 - `manifest`:
-  - `revisionId`: unique, verifiable identifier for the exact assembled revision (e.g., git HEAD + content digest or build revision ID)
-  - `gitHead`: current git commit SHA if inside a git repository
+  - `revisionId`: unique, verifiable identifier for the exact assembled revision (e.g., git HEAD + build revision ID)
+  - `gitHead`: current git commit SHA if inside a git repository (must match live `HEAD`)
   - `changedFiles`: workspace-relative list of all files created or modified by this build
   - `artifactPaths`: paths to the concrete built deliverables (binaries, bundles, app outputs, CLI entrypoints)
   - `environment`: concise runtime/OS/toolchain summary (e.g., `"macOS, Node.js v22.x"`)

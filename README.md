@@ -193,6 +193,7 @@ Secondnature works out of the box with high-craft defaults. To tailor convention
 # SECONDNATURE.md
 
 ## Code Craft
+- Engineering profile: strict
 - Comments in generated code: none
 - Testing timing: end of initial implementation phase
 - Prefer native platform tooling, existing repository conventions, and minimal dependencies
@@ -211,6 +212,8 @@ Secondnature works out of the box with high-craft defaults. To tailor convention
 - Max preview MB: 25
 - Lease TTL seconds: 1800
 ```
+
+- **Engineering profiles:** `strict` (default — zero comments in generated code because the code is the coding agent's memory and stale comments mislead implementation models, plus deferred end-of-phase high-value tests), `adaptive` (follows existing repository conventions with `allowed` comments and `continuous` testing), or `custom` (any explicit combination of comment and test overrides).
 
 **Precedence:** Host/OS permissions -> Explicit user request & approved requirements -> Hard structural safety ceilings -> `SECONDNATURE.md` preferences -> Built-in defaults. A specification sheet can tune craft style and bounded limits within safety ceilings, never grant missing host permissions, bypass approval, or mark an unperformed check complete.
 
@@ -239,7 +242,8 @@ Project memory is stored atomically outside your repository (`$SECONDNATURE_DATA
 
 | Boundary | Enforced By | What It Covers |
 | --- | --- | --- |
-| **Workflow & craft guardrails** | `secondnature-core` (deterministic) | Verbatim intent capture, multi-run archiving (`startNewRun: true`) & standalone-to-`full_build` upgrade, `proposalHash` approval lock before claiming implementation tickets, sealed Planner A/B slots, disjoint `ownedPaths` locks, batched integrator sibling lease release, `author != reviewer`, concurrency/depth/per-issue retry/reopen (`default 3`, ceiling `1–15`)/disk caps with human `unblockTicketId` recovery, scoped `reopenScope: "targeted"` + `invalidateGates` verification carryover, crash-recovery lease reconciliation, and diff-only comment/bloat hygiene scanning. |
+| **Workflow, approval & digest guardrails** | `secondnature-core` (deterministic) | Verbatim intent capture, multi-run archiving (`startNewRun: true`) & standalone-to-`full_build` upgrade, `proposalHash` approval lock with withdrawal revocation, live preview-file & scope-hash freshness checks, sealed Planner A/B slots, disjoint `ownedPaths` locks, batched integrator sibling lease release, `author != reviewer`, concurrency/depth/per-issue retry/reopen (`default 3`, ceiling `1–15`)/disk caps with human `unblockTicketId` recovery, live workspace + artifact content digest verification (`VERIFIED` invalidated immediately on uncommitted edits, artifact drift, or new commits), scoped `reopenScope: "targeted"` + `invalidateGates` verification carryover, crash-recovery lease reconciliation, and diff-only comment/bloat hygiene scanning. |
+| **Evidence substance** | Independent host subagents (pinned by core) | Running real test suites, reviewing code for defects/edge cases, and inspecting live rendered UIs. `secondnature-core` enforces reviewer independence, required check structure, and live digest match; the agents produce the underlying test and review evidence. |
 | **OS safety, execution & spend** | Host (Codex / Antigravity) & OS | OS sandboxing, filesystem/network/command approval prompts, subagent isolation, graphical browser surfaces, and account quotas/billing. Secondnature never enables overages, provisions paid services, or alters billing. |
 
 ### Verified Local Codex Findings (`codex-cli 0.177.4 / 0.178.0`)

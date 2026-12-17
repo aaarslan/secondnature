@@ -112,7 +112,7 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
     const temp = makeTempRoot('sn-bundle-test-');
     try {
       const result = buildCodexBundle({ outputDir: temp.dir });
-      assert.equal(result.version, '0.1.0');
+      assert.equal(result.version, '0.1.1');
       assert.deepEqual(result.skills, EXPECTED_SKILLS);
       assert.equal(result.stagedReferences.roles.length, 15);
       assert.equal(result.stagedReferences.rubrics.length, 1);
@@ -126,6 +126,9 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
         $schema: string;
         name: string;
         license: string;
+        homepage: string;
+        repository: string;
+        author: { name: string; url: string };
         skills: string;
         mcpServers: string;
         extensions: {
@@ -133,7 +136,15 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
             interface: {
               displayName: string;
               shortDescription: string;
+              longDescription: string;
+              developerName: string;
               category: string;
+              capabilities: string[];
+              websiteURL: string;
+              supportURL: string;
+              privacyPolicyURL: string;
+              termsOfServiceURL: string;
+              defaultPrompt: string[];
               brandColor: string;
               composerIcon: string;
               logo: string;
@@ -144,12 +155,28 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
       assert.equal(pluginJson.$schema, 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json');
       assert.equal(pluginJson.name, 'secondnature');
       assert.equal(pluginJson.license, 'MIT');
+      assert.equal(pluginJson.homepage, 'https://secondnature.dev');
+      assert.equal(pluginJson.repository, 'https://github.com/aaarslan/secondnature');
+      assert.equal(pluginJson.author.name, 'Secondnature');
       assert.equal(pluginJson.skills, './skills/');
       assert.equal(pluginJson.mcpServers, './mcp.json');
       assert.equal(PLUGIN_BRAND_COLOR, '#15803D');
-      assert.equal(pluginJson.extensions['com.openai'].interface.brandColor, '#15803D');
-      assert.equal(pluginJson.extensions['com.openai'].interface.composerIcon, PLUGIN_COMPOSER_ICON);
-      assert.equal(pluginJson.extensions['com.openai'].interface.logo, PLUGIN_LOGO);
+      const rootIface = pluginJson.extensions['com.openai'].interface;
+      assert.equal(rootIface.displayName, 'Secondnature');
+      assert.equal(rootIface.shortDescription, 'Preview, build, and verify');
+      assert.ok(rootIface.shortDescription.length <= 30);
+      assert.ok(rootIface.longDescription.length > 80 && rootIface.longDescription.length <= 4000);
+      assert.equal(rootIface.developerName, 'Secondnature');
+      assert.equal(rootIface.category, 'Developer Tools');
+      assert.deepEqual(rootIface.capabilities, ['Read', 'Write']);
+      assert.equal(rootIface.websiteURL, 'https://secondnature.dev');
+      assert.equal(rootIface.supportURL, 'https://secondnature.dev/support');
+      assert.equal(rootIface.privacyPolicyURL, 'https://secondnature.dev/privacy');
+      assert.equal(rootIface.termsOfServiceURL, 'https://secondnature.dev/terms');
+      assert.ok(rootIface.defaultPrompt.length >= 1);
+      assert.equal(rootIface.brandColor, '#15803D');
+      assert.equal(rootIface.composerIcon, PLUGIN_COMPOSER_ICON);
+      assert.equal(rootIface.logo, PLUGIN_LOGO);
 
       const compatJson = JSON.parse(
         fs.readFileSync(path.join(result.pluginDir, '.codex-plugin', 'plugin.json'), 'utf8')
@@ -157,6 +184,15 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
         name: string;
         version: string;
         interface: {
+          displayName: string;
+          shortDescription: string;
+          longDescription: string;
+          developerName: string;
+          category: string;
+          websiteURL: string;
+          supportURL: string;
+          privacyPolicyURL: string;
+          termsOfServiceURL: string;
           brandColor: string;
           composerIcon: string;
           logo: string;
@@ -164,6 +200,12 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
       };
       assert.equal(compatJson.name, 'secondnature');
       assert.equal(compatJson.version, result.version);
+      assert.equal(compatJson.interface.shortDescription, rootIface.shortDescription);
+      assert.equal(compatJson.interface.longDescription, rootIface.longDescription);
+      assert.equal(compatJson.interface.category, 'Developer Tools');
+      assert.equal(compatJson.interface.privacyPolicyURL, 'https://secondnature.dev/privacy');
+      assert.equal(compatJson.interface.supportURL, 'https://secondnature.dev/support');
+      assert.equal(compatJson.interface.termsOfServiceURL, 'https://secondnature.dev/terms');
       assert.equal(compatJson.interface.brandColor, '#15803D');
       assert.equal(compatJson.interface.composerIcon, PLUGIN_COMPOSER_ICON);
       assert.equal(compatJson.interface.logo, PLUGIN_LOGO);
@@ -277,6 +319,21 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
       assert.equal(doctorMissingLogo.status, 'issues');
       assert.ok(doctorMissingLogo.checks.some((check) => check.name === 'plugin-icons' && !check.passed));
 
+      fs.copyFileSync(path.join(REPO_ROOT, 'assets', 'secondnature-icon.png'), stagedLogoPngPath);
+      const tamperedManifest = JSON.parse(
+        fs.readFileSync(path.join(result.pluginDir, 'plugin.json'), 'utf8')
+      ) as typeof pluginJson;
+      tamperedManifest.extensions['com.openai'].interface.shortDescription = 'x'.repeat(31);
+      tamperedManifest.extensions['com.openai'].interface.privacyPolicyURL = 'http://secondnature.dev/privacy';
+      fs.writeFileSync(
+        path.join(result.pluginDir, 'plugin.json'),
+        `${JSON.stringify(tamperedManifest, null, 2)}\n`
+      );
+      const doctorTamperedMeta = runDoctor({ pluginDir: result.pluginDir });
+      assert.equal(doctorTamperedMeta.status, 'issues');
+      assert.ok(doctorTamperedMeta.issues.some((msg) => msg.includes('shortDescription')));
+      assert.ok(doctorTamperedMeta.issues.some((msg) => msg.includes('privacyPolicyURL')));
+
       const emptyAssetsDir = path.join(temp.dir, 'empty-assets');
       fs.mkdirSync(emptyAssetsDir, { recursive: true });
       assert.throws(
@@ -328,7 +385,7 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
         targetDir: personalHome,
         bundleDir: built.pluginDir
       });
-      assert.equal(personalInstall.version, '0.1.0');
+      assert.equal(personalInstall.version, '0.1.1');
       assert.deepEqual(personalInstall.installedAgents, []);
       assert.deepEqual(personalInstall.preservedMarketplacePlugins, ['custom-team-tool']);
       assert.equal(fs.readdirSync(path.join(personalHome, '.codex', 'agents')).length, 1);

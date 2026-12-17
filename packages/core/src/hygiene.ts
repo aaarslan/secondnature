@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { CommentPolicy, CommentViolation, GitBaseline, HygieneReport } from './types.js';
+import { CommentPolicy, CommentViolation, DeliverySnapshot, GitBaseline, HygieneReport } from './types.js';
 
 const C_STYLE_EXTENSIONS = new Set([
   '.ts',
@@ -782,6 +782,7 @@ function runGitRaw(workspacePath: string, args: string[]): string | undefined {
     return execFileSync('git', args, {
       cwd: workspacePath,
       encoding: 'utf8',
+      maxBuffer: 16 * 1024 * 1024,
       stdio: ['ignore', 'pipe', 'ignore']
     });
   } catch {
@@ -1044,6 +1045,208 @@ export function normalizeRepoPath(workspacePath: string, inputPath: string): str
     return '.';
   }
   return relative.replace(/\/+$/, '');
+}
+
+function hashPathForDigest(targetPath: string): string {
+  let lstat: fs.Stats;
+  try {
+    lstat = fs.lstatSync(targetPath);
+  } catch {
+    return 'missing';
+  }
+
+  if (lstat.isSymbolicLink()) {
+    try {
+      return `symlink:${fs.readlinkSync(targetPath)}`;
+    } catch {
+      return 'symlink:unreadable';
+    }
+  }
+
+  if (lstat.isFile()) {
+    return `file:${sha256Hex(fs.readFileSync(targetPath))}`;
+  }
+
+  if (lstat.isDirectory()) {
+    const entries: string[] = [];
+    const walk = (dir: string): void => {
+      const children = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+      for (const child of children) {
+        if (child.name === '.git' || child.name === '.DS_Store') {
+          continue;
+        }
+        const full = path.join(dir, child.name);
+        const rel = path.relative(targetPath, full).replace(/\\/g, '/');
+        if (child.isSymbolicLink()) {
+          try {
+            entries.push(`${rel}:symlink:${fs.readlinkSync(full)}`);
+          } catch {
+            entries.push(`${rel}:symlink:unreadable`);
+          }
+        } else if (child.isDirectory()) {
+          walk(full);
+        } else if (child.isFile()) {
+          entries.push(`${rel}:file:${sha256Hex(fs.readFileSync(full))}`);
+        }
+      }
+    };
+    walk(targetPath);
+    return `dir:${sha256Hex(entries.join('\n'))}`;
+  }
+
+  return 'other';
+}
+
+function parsePorcelainZ(raw: string): string[] {
+  const paths = new Set<string>();
+  const tokens = raw.split('\0');
+  for (let i = 0; i < tokens.length; i += 1) {
+    const entry = tokens[i];
+    if (!entry || entry.length < 4) {
+      continue;
+    }
+    const xy = entry.slice(0, 2);
+    const currentPath = entry.slice(3).replace(/\\/g, '/');
+    if (currentPath) {
+      paths.add(currentPath);
+    }
+    if (xy[0] === 'R' || xy[0] === 'C' || xy[1] === 'R' || xy[1] === 'C') {
+      const previousPath = (tokens[i + 1] ?? '').replace(/\\/g, '/');
+      if (previousPath) {
+        paths.add(previousPath);
+      }
+      i += 1;
+    }
+  }
+  return [...paths].sort();
+}
+
+function collectNonGitWorkspaceFileHashes(workspacePath: string): Record<string, string> {
+  const hashes: Record<string, string> = {};
+  const walk = (dir: string): void => {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.name === '.DS_Store') {
+        continue;
+      }
+      const fullPath = path.join(dir, entry.name);
+      const rel = path.relative(workspacePath, fullPath).replace(/\\/g, '/');
+      if (entry.isSymbolicLink()) {
+        hashes[rel] = hashPathForDigest(fullPath);
+        continue;
+      }
+      if (entry.isDirectory()) {
+        if (IGNORED_SCAN_DIRS.has(entry.name)) {
+          continue;
+        }
+        walk(fullPath);
+        continue;
+      }
+      if (entry.isFile()) {
+        hashes[rel] = hashPathForDigest(fullPath);
+      }
+    }
+  };
+  walk(workspacePath);
+  const sorted: Record<string, string> = {};
+  for (const key of Object.keys(hashes).sort()) {
+    sorted[key] = hashes[key] as string;
+  }
+  return sorted;
+}
+
+function hashDeclaredPaths(workspacePath: string, rawPaths: string[]): Record<string, string> {
+  const entries = new Map<string, string>();
+  for (const raw of rawPaths) {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      continue;
+    }
+    const resolved = path.isAbsolute(trimmed) ? path.resolve(trimmed) : path.resolve(workspacePath, trimmed);
+    const rel = path.relative(workspacePath, resolved).replace(/\\/g, '/');
+    const key = rel === '' ? '.' : rel.startsWith('..') || path.isAbsolute(rel) ? resolved : rel;
+    entries.set(key, hashPathForDigest(resolved));
+  }
+  const sorted: Record<string, string> = {};
+  for (const key of [...entries.keys()].sort()) {
+    sorted[key] = entries.get(key) as string;
+  }
+  return sorted;
+}
+
+export function captureDeliverySnapshot(
+  workspacePath: string,
+  changedFiles: string[] = [],
+  artifactPaths: string[] = []
+): DeliverySnapshot {
+  const capturedAt = new Date().toISOString();
+  const artifactHashes = hashDeclaredPaths(workspacePath, artifactPaths);
+  const declaredChangedHashes = hashDeclaredPaths(workspacePath, changedFiles);
+  const artifactDigest = sha256Hex(JSON.stringify(artifactHashes));
+  const inside = runGitReadOnly(workspacePath, ['rev-parse', '--is-inside-work-tree']);
+
+  if (inside === 'true') {
+    const gitHead = runGitReadOnly(workspacePath, ['rev-parse', '--verify', '--quiet', 'HEAD']);
+    const headTree = runGitReadOnly(workspacePath, ['rev-parse', '--verify', '--quiet', 'HEAD^{tree}']);
+    const statusRaw =
+      runGitRaw(workspacePath, ['-c', 'core.quotepath=false', 'status', '--porcelain=v1', '-z', '-uall']) ?? '';
+    const indexRaw = gitHead
+      ? runGitRaw(workspacePath, ['-c', 'core.quotepath=false', 'diff', '--cached', '--raw', '--no-renames', '-z']) ??
+        ''
+      : runGitRaw(workspacePath, ['-c', 'core.quotepath=false', 'ls-files', '--stage', '-z']) ?? '';
+    const dirtyPaths = parsePorcelainZ(statusRaw);
+    const dirtyFileHashes: Record<string, string> = {};
+    for (const rel of dirtyPaths) {
+      dirtyFileHashes[rel] = hashPathForDigest(path.join(workspacePath, rel));
+    }
+    const digest = sha256Hex(
+      JSON.stringify({
+        mode: 'git',
+        gitHead: gitHead ?? null,
+        headTree: headTree ?? null,
+        statusHash: sha256Hex(statusRaw),
+        indexHash: sha256Hex(indexRaw),
+        dirtyFileHashes,
+        declaredChangedHashes,
+        artifactHashes
+      })
+    );
+    return {
+      digest,
+      artifactDigest,
+      isGitRepo: true,
+      gitHead,
+      headTree,
+      dirty: dirtyPaths.length > 0,
+      dirtyPaths,
+      artifactHashes,
+      capturedAt
+    };
+  }
+
+  const workspaceFileHashes = collectNonGitWorkspaceFileHashes(workspacePath);
+  const digest = sha256Hex(
+    JSON.stringify({
+      mode: 'filesystem',
+      workspaceFileHashes,
+      declaredChangedHashes,
+      artifactHashes
+    })
+  );
+  return {
+    digest,
+    artifactDigest,
+    isGitRepo: false,
+    dirty: false,
+    dirtyPaths: [],
+    artifactHashes,
+    capturedAt
+  };
 }
 
 export function pathsOverlap(a: string, b: string): boolean {

@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <script>try{const s=localStorage.getItem('color-scheme');if(s==='light'||s==='dark')document.querySelector('meta[name="color-scheme"]').content=s;}catch{}</script>
+  <title>Terms of Use — Secondnature</title>
+  <meta name="description" content="Open-source license terms, local execution responsibilities, and warranty notice for Secondnature.">
+  <link rel="canonical" href="https://secondnature.dev/terms">
+  <link rel="icon" type="image/svg+xml" href="/assets/icon.svg">
+  <link rel="apple-touch-icon" href="/assets/icon.png">
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="/">
+        <img class="brand-icon" src="/assets/icon.svg" alt="" width="28" height="28">
+        <span class="brand-name">Secondnature</span>
+      </a>
+
+      <nav class="site-nav" aria-label="Primary">
+        <a href="/#workflow">Workflow</a>
+        <a href="/#guardrails">Guardrails</a>
+        <a href="/#install">Install</a>
+        <a href="/support">Support</a>
+      </nav>
+
+      <div class="header-actions">
+        <button type="button" class="theme-toggle" id="theme-toggle">
+          <span class="theme-opt theme-opt-to-dark">
+            <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M16.5 11.7A6.8 6.8 0 0 1 8.3 3.5a6.8 6.8 0 1 0 8.2 8.2Z"/>
+            </svg>
+            <span class="sr-only">Switch to dark theme</span>
+          </span>
+          <span class="theme-opt theme-opt-to-light">
+            <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="10" cy="10" r="3.4"/>
+              <path d="M10 2.5v1.8M10 15.7v1.8M4.7 4.7l1.3 1.3M14 14l1.3 1.3M2.5 10h1.8M15.7 10h1.8M4.7 15.3L6 14M14 6l1.3-1.3"/>
+            </svg>
+            <span class="sr-only">Switch to light theme</span>
+          </span>
+        </button>
+
+        <a class="btn btn-secondary btn-sm" href="https://github.com/aaarslan/secondnature" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" class="doc-page">
+    <div class="container">
+      <div class="doc-header">
+        <p class="eyebrow">Terms of Use</p>
+        <h1>Open-source MIT software, run locally under your control.</h1>
+        <p class="doc-meta">Effective December 17, 2026 · Applies to the Secondnature plugin packages and <code>secondnature.dev</code>.</p>
+      </div>
+
+      <article class="doc-article">
+        <section class="doc-card">
+          <h2>1. Open-source license</h2>
+          <p>
+            Secondnature is free, open-source software released under the <a href="https://github.com/aaarslan/secondnature/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a>. You may use, copy, modify, merge, publish, distribute, sublicense, and fork the software in accordance with that license.
+          </p>
+        </section>
+
+        <section class="doc-card">
+          <h2>2. Local execution and review responsibility</h2>
+          <p>
+            Secondnature runs locally inside your coding host to structure planning, preview approval, implementation coordination, and delivery digest verification. While <code>secondnature-core</code> deterministically enforces workflow gates, approval hashes, and live workspace digests, generated code, test execution, and reviews are produced by AI models running under your host’s permissions.
+          </p>
+          <p>
+            You remain responsible for reviewing generated code, commands, dependencies, and previews before approving implementation, merging changes, or deploying software to production.
+          </p>
+        </section>
+
+        <section class="doc-card">
+          <h2>3. Independent third-party hosts</h2>
+          <p>
+            Secondnature is an independent open-source project and is not affiliated with, endorsed by, or sponsored by OpenAI or Google. Your use of Codex, ChatGPT, Google Antigravity, Node.js, or Git is governed by each respective provider’s terms, usage limits, and billing policies.
+          </p>
+        </section>
+
+        <section class="doc-card">
+          <h2>4. Warranty disclaimer and limitation of liability</h2>
+          <p>
+            Consistent with the MIT License, Secondnature and its documentation are provided “as is”, without warranty of any kind, express or implied, including but not limited to merchantability, fitness for a particular purpose, and non-infringement. In no event shall the authors or copyright holders be liable for any claim, damages, or other liability arising from use of the software.
+          </p>
+        </section>
+
+        <section class="doc-card">
+          <h2>5. Support and privacy</h2>
+          <p>
+            See our <a href="/privacy">Privacy Policy</a> for how local workflow records are stored and removed, and visit <a href="/support">Support</a> for troubleshooting and issue reporting.
+          </p>
+        </section>
+      </article>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <img class="brand-icon" src="/assets/icon.svg" alt="" width="22" height="22">
+        <span>Secondnature · MIT Licensed · Zero telemetry</span>
+      </div>
+      <div class="footer-links">
+        <a href="/">Home</a>
+        <a href="/privacy">Privacy</a>
+        <a href="/terms" aria-current="page">Terms</a>
+        <a href="/support">Support</a>
+        <a href="https://github.com/aaarslan/secondnature" target="_blank" rel="noopener noreferrer">Repository</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

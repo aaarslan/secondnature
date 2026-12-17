@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <script>try{const s=localStorage.getItem('color-scheme');if(s==='light'||s==='dark')document.querySelector('meta[name="color-scheme"]').content=s;}catch{}</script>
+  <title>Privacy Policy — Secondnature</title>
+  <meta name="description" content="How the Secondnature local plugin and secondnature.dev handle data, local project records, retention, deletion, and third-party coding hosts.">
+  <link rel="canonical" href="https://secondnature.dev/privacy">
+  <link rel="icon" type="image/svg+xml" href="/assets/icon.svg">
+  <link rel="apple-touch-icon" href="/assets/icon.png">
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="/">
+        <img class="brand-icon" src="/assets/icon.svg" alt="" width="28" height="28">
+        <span class="brand-name">Secondnature</span>
+      </a>
+
+      <nav class="site-nav" aria-label="Primary">
+        <a href="/#workflow">Workflow</a>
+        <a href="/#guardrails">Guardrails</a>
+        <a href="/#install">Install</a>
+        <a href="/support">Support</a>
+      </nav>
+
+      <div class="header-actions">
+        <button type="button" class="theme-toggle" id="theme-toggle">
+          <span class="theme-opt theme-opt-to-dark">
+            <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M16.5 11.7A6.8 6.8 0 0 1 8.3 3.5a6.8 6.8 0 1 0 8.2 8.2Z"/>
+            </svg>
+            <span class="sr-only">Switch to dark theme</span>
+          </span>
+          <span class="theme-opt theme-opt-to-light">
+            <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="10" cy="10" r="3.4"/>
+              <path d="M10 2.5v1.8M10 15.7v1.8M4.7 4.7l1.3 1.3M14 14l1.3 1.3M2.5 10h1.8M15.7 10h1.8M4.7 15.3L6 14M14 6l1.3-1.3"/>
+            </svg>
+            <span class="sr-only">Switch to light theme</span>
+          </span>
+        </button>
+
+        <a class="btn btn-secondary btn-sm" href="https://github.com/aaarslan/secondnature" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" class="doc-page">
+    <div class="container">
+      <div class="doc-header">
+        <p class="eyebrow">Privacy Policy</p>
+        <h1>Local-first by architecture. Zero Secondnature telemetry.</h1>
+        <p class="doc-meta">Effective December 17, 2026 · Applies to the Secondnature plugin (<code>secondnature-core</code>) and <code>secondnature.dev</code>.</p>
+      </div>
+
+      <article class="doc-article">
+        <section class="doc-card">
+          <h2>1. No Secondnature servers or telemetry</h2>
+          <p>
+            Secondnature does not operate a hosted backend, cloud account system, analytics collector, or telemetry endpoint. The bundled <code>secondnature-core</code> MCP server communicates exclusively over local standard I/O (<code>stdio</code>) with the coding assistant running on your machine and makes no outbound network requests on its own.
+          </p>
+        </section>
+
+        <section class="doc-card">
+          <h2>2. What Secondnature stores locally</h2>
+          <p>
+            To coordinate engineering workflows across turns without cluttering your Git repository, <code>secondnature-core</code> stores compact workflow records on your local disk using owner-only (<code>0o600</code>) atomic file writes:
+          </p>
+          <ul>
+            <li><code>brief.md</code> — your verbatim request, approved requirements, amendments, and acceptance criteria.</li>
+            <li><code>decisions.md</code> — dated primary-source research conclusions and recorded product or engineering decisions.</li>
+            <li><code>plan.md</code> — independent plan comparison verdicts, chosen architecture, and preview metadata.</li>
+            <li><code>tasks.json</code> — workflow phase, proposal hashes, ticket graph, worker leases, retry counters, delivery manifest digests, and verification evidence.</li>
+            <li><code>previews/</code> and <code>runs/</code> — isolated temporary previews and archived prior runs created on your machine.</li>
+          </ul>
+          <p>
+            By default, records reside under the first configured directory among <code>$SECONDNATURE_DATA_DIR</code>, <code>$PLUGIN_DATA</code>, or <code>~/.local/share/secondnature/projects/&lt;repo-hash&gt;/</code>. Secondnature never writes these workflow files into your target Git tree.
+          </p>
+        </section>
+
+        <section class="doc-card">
+          <h2>3. Retention and deletion</h2>
+          <p>
+            Local workflow records persist on your computer only for as long as you keep them. Uninstalling the plugin intentionally preserves your local project records and any <code>SECONDNATURE.md</code> file so you never lose work accidentally.
+          </p>
+          <p>
+            You can remove all Secondnature state at any time by deleting a single project folder under <code>projects/&lt;repo-hash&gt;/</code> or deleting your entire Secondnature data directory (for example, <code>~/.local/share/secondnature</code>).
+          </p>
+        </section>
+
+        <section class="doc-card">
+          <h2>4. Coding host and third-party handling</h2>
+          <p>
+            Secondnature runs inside your chosen coding host (such as OpenAI Codex / ChatGPT Desktop or Google Antigravity). Model prompts, tool call payloads, workspace reads, and account data are processed by that host under its own privacy policy, terms, and workspace retention settings.
+          </p>
+          <p>
+            Secondnature never requests, stores, or transmits provider API keys, billing credentials, or third-party tokens.
+          </p>
+        </section>
+
+        <section class="doc-card">
+          <h2>5. Website (<code>secondnature.dev</code>)</h2>
+          <p>
+            <code>secondnature.dev</code> is a static documentation site served over HTTPS. It sets no advertising or analytics cookies and loads no third-party tracking scripts. If you toggle the light/dark theme button, your preference is saved locally in your browser’s <code>localStorage</code> under the key <code>color-scheme</code> and never leaves your browser. Standard infrastructure HTTP request logs may be processed transiently by the hosting provider (Cloudflare) for security and delivery reliability.
+          </p>
+        </section>
+
+        <section class="doc-card">
+          <h2>6. Questions and contact</h2>
+          <p>
+            If you have privacy or security questions about Secondnature, visit our <a href="/support">Support page</a> or open an issue on the <a href="https://github.com/aaarslan/secondnature/issues" target="_blank" rel="noopener noreferrer">Secondnature GitHub repository</a>.
+          </p>
+        </section>
+      </article>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <img class="brand-icon" src="/assets/icon.svg" alt="" width="22" height="22">
+        <span>Secondnature · MIT Licensed · Zero telemetry</span>
+      </div>
+      <div class="footer-links">
+        <a href="/">Home</a>
+        <a href="/privacy" aria-current="page">Privacy</a>
+        <a href="/terms">Terms</a>
+        <a href="/support">Support</a>
+        <a href="https://github.com/aaarslan/secondnature" target="_blank" rel="noopener noreferrer">Repository</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

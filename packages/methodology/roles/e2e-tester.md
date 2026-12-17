@@ -23,9 +23,10 @@ Every active requirement in `brief.md` must be verified by at least one passing 
 
 ## Execution & Evidence Discipline
 
-1. Run your test suites against the **actual integrated deliverable** at `deliveryManifest.revisionId` using disposable temp workspaces where state mutation is tested (keeping disposable fixtures well under workspace disk limits and cleaning them up afterward).
-2. Observe real pass/fail output directly; distinguish real runtime verification from any necessary boundary doubles, and disclose any unexercised surface honestly.
-3. Record compact, requirement-traced evidence via `sn_verify_delivery`:
+1. Author any new permanent high-value test files cleanly under `test/` without modifying production implementation files. Because `secondnature-core` binds `record_tests`, final reviews, visual QA, and `evaluate` to the live `workspaceDigest` captured in `deliveryManifest`, whenever you add or update test files in the workspace after integration, refresh the manifest via `sn_verify_delivery(action="record_manifest")` (keeping the same or updated `revisionId` and appending the new `test/` paths to `changedFiles`) **before** calling `record_tests` so the exact tested tree is cryptographically pinned through final verification.
+2. Run your test suites against the **actual integrated deliverable** at `deliveryManifest.revisionId` using disposable temp workspaces where state mutation is tested (keeping disposable fixtures well under workspace disk limits and cleaning them up afterward).
+3. Observe real pass/fail output directly; distinguish real runtime verification from any necessary boundary doubles, and disclose any unexercised surface honestly.
+4. Record compact, requirement-traced evidence via `sn_verify_delivery`:
    - `workspacePath`: absolute workspace path
    - `action`: `"record_tests"`
    - `tests`:

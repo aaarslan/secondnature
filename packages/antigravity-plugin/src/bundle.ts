@@ -591,7 +591,7 @@ export function buildAntigravityBundle(options: BuildOptions = {}): BuildResult 
   const methodologyDir = path.resolve(options.methodologyDir ?? path.join(repoRoot, 'packages', 'methodology'));
   const assetsDir = path.resolve(options.assetsDir ?? path.join(repoRoot, 'assets'));
   const outputDir = path.resolve(options.outputDir ?? getDefaultBundleOutputDir());
-  const version = options.version ?? pkgMeta.version ?? '0.1.0';
+  const version = options.version ?? pkgMeta.version ?? '0.1.1';
 
   const manifestPath = path.join(methodologyDir, 'manifest.json');
   if (!fs.existsSync(manifestPath)) {

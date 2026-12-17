@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadProjectConfig, mergeStructuralLimits } from './config.js';
 import {
+  captureDeliverySnapshot,
   captureGitBaseline,
   measureWorkspaceFootprint,
   normalizeRepoPath,
@@ -26,6 +27,7 @@ import {
   DecisionRecord,
   DEFAULT_STRUCTURAL_LIMITS,
   DeliveryManifest,
+  DeliverySnapshot,
   EndOfPhaseTestEvidence,
   FinalReviewEvidence,
   HygieneReport,
@@ -293,12 +295,14 @@ function computeBriefHash(state: ProjectState): string {
       revision: r.revision,
       acceptanceCriteria: r.acceptanceCriteria
     })),
-    decisions: state.decisions.map((d) => ({
-      id: d.id,
-      question: d.question,
-      chosen: d.chosen,
-      decidedBy: d.decidedBy
-    })),
+    decisions: state.decisions
+      .filter((d) => d.scope !== 'operational')
+      .map((d) => ({
+        id: d.id,
+        question: d.question,
+        chosen: d.chosen,
+        decidedBy: d.decidedBy
+      })),
     research: state.research.map((f) => ({
       id: f.id,
       topic: f.topic,
@@ -313,9 +317,11 @@ function computeTicketsHash(tickets: TicketRecord[]): string {
     .map((t) => ({
       id: t.id,
       title: t.title,
+      description: t.description,
       discipline: t.discipline,
       requirementIds: [...t.requirementIds].sort(),
       isTechnicalDependency: t.isTechnicalDependency,
+      technicalJustification: t.technicalJustification ?? '',
       dependencies: [...t.dependencies].sort(),
       ownedPaths: [...t.ownedPaths].sort(),
       interfaces: [...t.interfaces].sort(),
@@ -552,6 +558,198 @@ function resolvePreviewLocationCandidate(
   return { fsPath: candidate, isExplicitPath: exists || looksLikePath };
 }
 
+function computeLivePreviewHash(
+  workspacePath: string,
+  preview: { location: string; summary: string },
+  maxPreviewMb: number,
+  missingCode: 'PREVIEW_NOT_FOUND' | 'PREVIEW_CHANGED'
+): { contentHash: string; isFileBacked: boolean; resolvedPath?: string } {
+  const candidate = resolvePreviewLocationCandidate(workspacePath, preview.location);
+  if (candidate && candidate.isExplicitPath) {
+    if (!fs.existsSync(candidate.fsPath)) {
+      throw new SecondnatureError(
+        missingCode,
+        missingCode === 'PREVIEW_NOT_FOUND'
+          ? 'Preview file or directory does not exist at the specified location.'
+          : 'Preview file or directory was removed or is missing since proposal creation.',
+        {
+          location: preview.location,
+          resolvedPath: candidate.fsPath
+        }
+      );
+    }
+    const checked = hashFileOrDirectory(candidate.fsPath, maxPreviewMb);
+    return {
+      contentHash: checked.hash,
+      isFileBacked: true,
+      resolvedPath: candidate.fsPath
+    };
+  }
+  return {
+    contentHash: sha256Hex(`${preview.location}:${preview.summary}`),
+    isFileBacked: false
+  };
+}
+
+function releaseAllActiveLeases(state: ProjectState, now: string): string[] {
+  const released: string[] = [];
+  for (const ticket of state.tickets) {
+    if (ticket.activeLease) {
+      released.push(ticket.activeLease.leaseId);
+      ticket.activeLease = undefined;
+      if (ticket.status === 'IN_PROGRESS') {
+        ticket.status = 'REOPENED';
+      }
+      ticket.updatedAt = now;
+    }
+  }
+  return released;
+}
+
+function clearDeliveryEvidence(state: ProjectState): void {
+  state.deliveryManifest = undefined;
+  state.endOfPhaseTests = undefined;
+  state.finalReviews = {};
+  state.visualQa = undefined;
+  state.targetedReopen = undefined;
+}
+
+function invalidateLatestProposalIfDrifted(
+  state: ProjectState,
+  reason: string,
+  now: string,
+  preApprovalPhase?: 'CLARIFYING' | 'PLANNING'
+): { invalidatedRevision: number | null; releasedLeases: string[] } {
+  const latest = getLatestProposal(state);
+  if (!latest || latest.invalidatedReason) {
+    return { invalidatedRevision: null, releasedLeases: [] };
+  }
+  const wasApproved = Boolean(latest.approvedAt);
+  latest.invalidatedReason = reason;
+  latest.approvedAt = undefined;
+  const releasedLeases = releaseAllActiveLeases(state, now);
+  clearDeliveryEvidence(state);
+  if (wasApproved) {
+    state.phase = 'CHANGE_REVIEW';
+  } else if (preApprovalPhase) {
+    state.phase = preApprovalPhase;
+  }
+  return { invalidatedRevision: latest.revision, releasedLeases };
+}
+
+interface ProposalDriftIssue {
+  code: string;
+  message: string;
+  details?: Record<string, unknown>;
+}
+
+function collectProposalDriftIssues(
+  workspacePath: string,
+  state: ProjectState,
+  proposal: ProposalRecord,
+  checkPreviewDisk: boolean
+): ProposalDriftIssue[] {
+  const issues: ProposalDriftIssue[] = [];
+  const currentBriefHash = computeBriefHash(state);
+  if (currentBriefHash !== proposal.briefHash) {
+    issues.push({
+      code: 'PROPOSAL_INVALIDATED',
+      message: 'Project brief changed since this proposal was created; create and approve a fresh proposal.',
+      details: { expectedBriefHash: proposal.briefHash, currentBriefHash }
+    });
+  }
+  const currentPlanHash = canonicalHash(state.planReview ?? null);
+  if (currentPlanHash !== proposal.planHash) {
+    issues.push({
+      code: 'PROPOSAL_INVALIDATED',
+      message: 'Architecture plan review changed since this proposal was created; create and approve a fresh proposal.',
+      details: { expectedPlanHash: proposal.planHash, currentPlanHash }
+    });
+  }
+  const currentTicketsHash = computeTicketsHash(state.tickets);
+  if (currentTicketsHash !== proposal.ticketsHash) {
+    issues.push({
+      code: 'PROPOSAL_INVALIDATED',
+      message: 'Ticket scope changed since this proposal was created; create and approve a fresh proposal.',
+      details: { expectedTicketsHash: proposal.ticketsHash, currentTicketsHash }
+    });
+  }
+  if (state.preview) {
+    const currentPreviewHash = canonicalHash(state.preview);
+    if (currentPreviewHash !== proposal.previewHash) {
+      issues.push({
+        code: 'PROPOSAL_INVALIDATED',
+        message: 'Preview metadata changed since this proposal was created; create and approve a fresh proposal.',
+        details: { expectedPreviewHash: proposal.previewHash, currentPreviewHash }
+      });
+    } else if (checkPreviewDisk) {
+      try {
+        const livePreview = computeLivePreviewHash(
+          workspacePath,
+          state.preview,
+          state.config.structuralLimits.maxPreviewMb,
+          'PREVIEW_CHANGED'
+        );
+        if (livePreview.contentHash !== state.preview.contentHash) {
+          issues.push({
+            code: 'PREVIEW_CHANGED',
+            message: 'Preview file contents changed since this proposal was created; create and approve a fresh proposal.',
+            details: {
+              location: state.preview.location,
+              expectedContentHash: state.preview.contentHash,
+              currentContentHash: livePreview.contentHash
+            }
+          });
+        }
+      } catch (error) {
+        if (error instanceof SecondnatureError) {
+          issues.push({
+            code: error.code,
+            message: error.message,
+            details: error.details
+          });
+        } else {
+          throw error;
+        }
+      }
+    }
+  }
+  return issues;
+}
+
+function assertProposalInputsFresh(
+  workspacePath: string,
+  state: ProjectState,
+  proposal: ProposalRecord,
+  checkPreviewDisk: boolean
+): void {
+  const issues = collectProposalDriftIssues(workspacePath, state, proposal, checkPreviewDisk);
+  const first = issues[0];
+  if (first) {
+    throw new SecondnatureError(first.code, first.message, first.details);
+  }
+}
+
+function assertWorkspaceMatchesManifest(workspacePath: string, manifest: DeliveryManifest): DeliverySnapshot {
+  const liveSnapshot = captureDeliverySnapshot(workspacePath, manifest.changedFiles, manifest.artifactPaths);
+  if (manifest.workspaceDigest && liveSnapshot.digest !== manifest.workspaceDigest) {
+    throw new SecondnatureError(
+      'WORKSPACE_DRIFT',
+      'Workspace files or delivery artifacts changed since deliveryManifest was recorded. Record a fresh deliveryManifest and rerun verification.',
+      {
+        revisionId: manifest.revisionId,
+        recordedDigest: manifest.workspaceDigest,
+        currentDigest: liveSnapshot.digest,
+        recordedGitHead: manifest.gitHead ?? null,
+        currentGitHead: liveSnapshot.gitHead ?? null,
+        dirty: liveSnapshot.dirty,
+        dirtyPaths: liveSnapshot.dirtyPaths
+      }
+    );
+  }
+  return liveSnapshot;
+}
+
 function buildCompactStatus(state: ProjectState, paths: ProjectPaths): Record<string, unknown> {
   const leases = activeLeases(state);
   const expired = leases.filter((l) => l.expired);
@@ -562,6 +760,13 @@ function buildCompactStatus(state: ProjectState, paths: ProjectPaths): Record<st
   const latestProposal = getLatestProposal(state);
   const footprint = measureWorkspaceFootprint(state.workspacePath);
   const diskDeltaMb = Math.max(0, Math.round((footprint.diskUsageMb - state.baseline.diskUsageMb) * 100) / 100);
+  const liveSnapshot = state.deliveryManifest
+    ? captureDeliverySnapshot(
+        state.workspacePath,
+        state.deliveryManifest.changedFiles,
+        state.deliveryManifest.artifactPaths
+      )
+    : undefined;
 
   return {
     projectId: state.projectId,
@@ -575,6 +780,7 @@ function buildCompactStatus(state: ProjectState, paths: ProjectPaths): Record<st
     deliveryManifestChangedFiles: state.deliveryManifest?.changedFiles ?? [],
     config: {
       sourcePath: state.config.sourcePath ?? null,
+      profile: state.config.profile,
       commentPolicy: state.config.commentPolicy,
       testingTiming: state.config.testingTiming,
       structuralLimits: state.config.structuralLimits
@@ -595,6 +801,7 @@ function buildCompactStatus(state: ProjectState, paths: ProjectPaths): Record<st
           proposalHash: latestProposal.proposalHash,
           approved: Boolean(latestProposal.approvedAt) && !latestProposal.invalidatedReason,
           approvedAt: latestProposal.approvedAt ?? null,
+          withdrawnAt: latestProposal.withdrawnAt ?? null,
           invalidatedReason: latestProposal.invalidatedReason ?? null
         }
       : null,
@@ -630,12 +837,20 @@ function buildCompactStatus(state: ProjectState, paths: ProjectPaths): Record<st
     },
     verification: {
       deliveryRevision: state.deliveryManifest?.revisionId ?? null,
+      workspaceDigest: state.deliveryManifest?.workspaceDigest ?? null,
+      workspaceMatchesManifest: state.deliveryManifest
+        ? Boolean(
+            state.deliveryManifest.workspaceDigest &&
+              liveSnapshot?.digest === state.deliveryManifest.workspaceDigest
+          )
+        : null,
       testsRecorded: Boolean(state.endOfPhaseTests),
       testsPassed: state.endOfPhaseTests?.passed ?? false,
       maintainerReviewRecorded: Boolean(state.finalReviews.maintainer),
       edgeCasesReviewRecorded: Boolean(state.finalReviews.edge_cases),
       visualQaPassed: state.visualQa?.passed ?? false,
-      targetedReopen: formatTargetedReopen(state.targetedReopen)
+      targetedReopen: formatTargetedReopen(state.targetedReopen),
+      lastVerifiedDelivery: state.lastVerifiedDelivery ?? null
     }
   };
 }
@@ -902,6 +1117,7 @@ export function projectStatus(input: ProjectStatusInput): Record<string, unknown
         alternatives: ['Keep ticket escalated', 'Withdraw or restructure ticket'],
         consequences: 'Per-issue attempt counters and identical-failure locks cleared for a fresh correction cycle.',
         decidedBy: 'user',
+        scope: 'operational',
         createdAt: now
       });
       unblockedTicketId = ticket.id;
@@ -976,12 +1192,18 @@ export function recordResearch(input: RecordResearchInput): Record<string, unkno
       state.phase = 'RESEARCHING';
     }
 
+    const latestProposal = getLatestProposal(state);
+    const nextBriefHash = computeBriefHash(state);
+    if (latestProposal && !latestProposal.invalidatedReason && latestProposal.briefHash !== nextBriefHash) {
+      invalidateLatestProposalIfDrifted(state, 'Research findings updated after proposal creation.', now, 'CLARIFYING');
+    }
+
     saveProjectState(paths, state);
     return {
       findingId: id,
       researchCount: state.research.length,
       phase: state.phase,
-      briefHash: computeBriefHash(state)
+      briefHash: nextBriefHash
     };
   });
 }
@@ -1078,14 +1300,12 @@ export function updateBrief(input: UpdateBriefInput): Record<string, unknown> {
       const latest = getLatestProposal(state);
       if (latest && !latest.invalidatedReason) {
         latest.invalidatedReason = `Amended: ${input.amendment.summary}`;
+        latest.approvedAt = undefined;
         invalidatedProposalRevision = latest.revision;
       }
 
-      state.deliveryManifest = undefined;
-      state.endOfPhaseTests = undefined;
-      state.finalReviews = {};
-      state.visualQa = undefined;
-      state.targetedReopen = undefined;
+      releaseAllActiveLeases(state, now);
+      clearDeliveryEvidence(state);
       state.phase = 'CHANGE_REVIEW';
 
       state.amendments.push({
@@ -1096,8 +1316,20 @@ export function updateBrief(input: UpdateBriefInput): Record<string, unknown> {
         affectedTicketIds,
         createdAt: now
       });
-    } else if (state.phase === 'REQUESTED' || state.phase === 'RESEARCHING') {
-      state.phase = 'CLARIFYING';
+    } else {
+      const latest = getLatestProposal(state);
+      const nextBriefHash = computeBriefHash(state);
+      if (latest && !latest.invalidatedReason && latest.briefHash !== nextBriefHash) {
+        const invalidated = invalidateLatestProposalIfDrifted(
+          state,
+          'Brief updated via clarify after proposal creation.',
+          now,
+          'CLARIFYING'
+        );
+        invalidatedProposalRevision = invalidated.invalidatedRevision;
+      } else if (state.phase === 'REQUESTED' || state.phase === 'RESEARCHING') {
+        state.phase = 'CLARIFYING';
+      }
     }
 
     saveProjectState(paths, state);
@@ -1219,6 +1451,7 @@ export function planFinalize(input: PlanFinalizeInput): Record<string, unknown> 
       );
     }
 
+    const reviewNow = new Date().toISOString();
     const review: PlanReview = {
       reviewerWorkerId: input.reviewerWorkerId,
       briefHash: currentBriefHash,
@@ -1228,14 +1461,21 @@ export function planFinalize(input: PlanFinalizeInput): Record<string, unknown> 
       rationale: input.rationale,
       criteriaAssessment: input.criteriaAssessment,
       tradeOffs: input.tradeOffs ?? [],
-      reviewedAt: new Date().toISOString()
+      reviewedAt: reviewNow
     };
 
     if (input.decision === 'reject_both') {
       state.sealedPlans = {};
     }
     state.planReview = review;
-    state.phase = 'PLANNING';
+
+    const latestProposal = getLatestProposal(state);
+    const nextPlanHash = canonicalHash(state.planReview ?? null);
+    if (latestProposal && !latestProposal.invalidatedReason && latestProposal.planHash !== nextPlanHash) {
+      invalidateLatestProposalIfDrifted(state, 'Architecture plan review updated after proposal creation.', reviewNow, 'PLANNING');
+    } else {
+      state.phase = 'PLANNING';
+    }
 
     saveProjectState(paths, state);
     return {
@@ -1379,12 +1619,26 @@ export function ticketUpsert(input: TicketUpsertInput): Record<string, unknown> 
 
     state.tickets = nextTickets;
     refreshReadyTickets(state);
+    const ticketsHash = computeTicketsHash(state.tickets);
+    let invalidatedProposalRevision: number | null = null;
+    const latestProposal = getLatestProposal(state);
+    if (latestProposal && !latestProposal.invalidatedReason && latestProposal.ticketsHash !== ticketsHash) {
+      const invalidated = invalidateLatestProposalIfDrifted(
+        state,
+        'Ticket scope changed after proposal creation.',
+        now,
+        'PLANNING'
+      );
+      invalidatedProposalRevision = invalidated.invalidatedRevision;
+    }
     saveProjectState(paths, state);
 
     return {
       totalTickets: state.tickets.filter((t) => t.status !== 'WITHDRAWN').length,
       readyTickets: state.tickets.filter((t) => t.status === 'READY').map((t) => t.id),
-      ticketsHash: computeTicketsHash(state.tickets)
+      ticketsHash,
+      proposalInvalidated: invalidatedProposalRevision !== null,
+      invalidatedProposalRevision
     };
   });
 }
@@ -1461,13 +1715,24 @@ export function proposalCreate(input: ProposalCreateInput): Record<string, unkno
       }
     }
 
-    let contentHash = input.preview.contentHash;
-    if (previewCandidate && fs.existsSync(previewCandidate.fsPath)) {
-      const checked = hashFileOrDirectory(previewCandidate.fsPath, state.config.structuralLimits.maxPreviewMb);
-      contentHash = contentHash ?? checked.hash;
-    } else if (!contentHash) {
-      contentHash = sha256Hex(`${input.preview.location}:${input.preview.summary}`);
+    const computedPreview = computeLivePreviewHash(
+      workspacePath,
+      input.preview,
+      state.config.structuralLimits.maxPreviewMb,
+      'PREVIEW_NOT_FOUND'
+    );
+    if (input.preview.contentHash && input.preview.contentHash !== computedPreview.contentHash) {
+      throw new SecondnatureError(
+        'STALE_PREVIEW',
+        'Supplied preview contentHash does not match the actual preview contents on disk.',
+        {
+          location: input.preview.location,
+          expectedContentHash: computedPreview.contentHash,
+          receivedContentHash: input.preview.contentHash
+        }
+      );
     }
+    const contentHash = computedPreview.contentHash;
 
     const now = new Date().toISOString();
     const preview: PreviewArtifact = {
@@ -1550,17 +1815,33 @@ export function proposalApprove(input: ProposalApproveInput): Record<string, unk
     }
 
     if (!input.approved) {
-      latest.approvalNote = input.approvalNote ?? 'User declined or requested revisions.';
+      const now = new Date().toISOString();
+      const wasApproved = Boolean(latest.approvedAt);
+      latest.approvedAt = undefined;
+      if (wasApproved) {
+        latest.withdrawnAt = now;
+      }
+      latest.approvalNote =
+        input.approvalNote ?? (wasApproved ? 'User withdrew approval.' : 'User declined or requested revisions.');
+      const releasedLeases = releaseAllActiveLeases(state, now);
+      if (wasApproved) {
+        clearDeliveryEvidence(state);
+      }
       state.phase = 'AWAITING_APPROVAL';
       saveProjectState(paths, state);
       return {
         approved: false,
+        withdrawn: wasApproved,
+        releasedLeases,
         revision: latest.revision,
         phase: state.phase
       };
     }
 
+    assertProposalInputsFresh(workspacePath, state, latest, true);
+
     latest.approvedAt = new Date().toISOString();
+    latest.withdrawnAt = undefined;
     latest.approvalNote = input.approvalNote;
     for (const ticket of state.tickets) {
       ticket.revisionInvalidated = false;
@@ -1597,13 +1878,28 @@ export function ticketClaim(input: TicketClaimInput): Record<string, unknown> {
       });
     }
 
+    if (state.phase === 'AWAITING_APPROVAL') {
+      throw new SecondnatureError(
+        'APPROVAL_REQUIRED',
+        'Implementation and verification tickets cannot be claimed while awaiting proposal approval.'
+      );
+    }
+
     const latestProposal = getLatestProposal(state);
-    if (!latestProposal || !latestProposal.approvedAt || latestProposal.invalidatedReason) {
+    if (!latestProposal || !latestProposal.approvedAt) {
       throw new SecondnatureError(
         'APPROVAL_REQUIRED',
         'Implementation and verification tickets cannot be claimed without an active approved proposal.'
       );
     }
+    if (latestProposal.invalidatedReason) {
+      throw new SecondnatureError(
+        'PROPOSAL_INVALIDATED',
+        'Active proposal is invalidated; create and approve a fresh proposal before claiming tickets.',
+        { invalidatedReason: latestProposal.invalidatedReason }
+      );
+    }
+    assertProposalInputsFresh(workspacePath, state, latestProposal, true);
 
     const ticket = state.tickets.find((t) => t.id === input.ticketId);
     if (!ticket || ticket.status === 'WITHDRAWN') {
@@ -1780,6 +2076,7 @@ export function ticketClaim(input: TicketClaimInput): Record<string, unknown> {
         maxCorrectionAttempts: state.config.structuralLimits.maxCorrectionAttempts
       },
       craftPolicy: {
+        profile: state.config.profile,
         commentPolicy: state.config.commentPolicy,
         testingTiming: state.config.testingTiming
       }
@@ -1913,9 +2210,13 @@ function formatTargetedReopen(
 
 function isFinalReviewPassing(
   review: FinalReviewEvidence | undefined,
-  revisionId: string | undefined
+  revisionId: string | undefined,
+  workspaceDigest?: string
 ): boolean {
   if (!review || !revisionId || review.revisionId !== revisionId) {
+    return false;
+  }
+  if (workspaceDigest && review.workspaceDigest && review.workspaceDigest !== workspaceDigest) {
     return false;
   }
   if (review.verdict !== 'approve') {
@@ -1933,44 +2234,68 @@ function isFinalReviewPassing(
 
 function isVisualQaPassing(
   visualQa: VisualQaEvidence | undefined,
-  revisionId: string | undefined
+  revisionId: string | undefined,
+  workspaceDigest?: string
 ): boolean {
-  return Boolean(visualQa && revisionId && visualQa.revisionId === revisionId && visualQa.passed);
+  if (!visualQa || !revisionId || visualQa.revisionId !== revisionId || !visualQa.passed) {
+    return false;
+  }
+  if (workspaceDigest && visualQa.workspaceDigest && visualQa.workspaceDigest !== workspaceDigest) {
+    return false;
+  }
+  return true;
 }
 
 function isReviewAcceptedForRevision(
   state: ProjectState,
   gate: 'maintainer' | 'edge_cases',
-  currentRevisionId: string
+  currentRevisionId: string,
+  currentWorkspaceDigest?: string
 ): boolean {
   const review = state.finalReviews[gate];
   if (!review) {
     return false;
   }
-  if (review.revisionId === currentRevisionId) {
+  if (
+    review.revisionId === currentRevisionId &&
+    (!currentWorkspaceDigest || !review.workspaceDigest || review.workspaceDigest === currentWorkspaceDigest)
+  ) {
     return true;
   }
   const targeted = state.targetedReopen;
   return Boolean(
     targeted?.priorRevisionId &&
       !targeted.invalidatedGates.includes(gate) &&
-      review.revisionId === targeted.priorRevisionId
+      review.revisionId === targeted.priorRevisionId &&
+      (!targeted.priorWorkspaceDigest ||
+        !review.workspaceDigest ||
+        review.workspaceDigest === targeted.priorWorkspaceDigest)
   );
 }
 
-function isVisualQaAcceptedForRevision(state: ProjectState, currentRevisionId: string): boolean {
+function isVisualQaAcceptedForRevision(
+  state: ProjectState,
+  currentRevisionId: string,
+  currentWorkspaceDigest?: string
+): boolean {
   const visual = state.visualQa;
   if (!visual) {
     return false;
   }
-  if (visual.revisionId === currentRevisionId) {
+  if (
+    visual.revisionId === currentRevisionId &&
+    (!currentWorkspaceDigest || !visual.workspaceDigest || visual.workspaceDigest === currentWorkspaceDigest)
+  ) {
     return true;
   }
   const targeted = state.targetedReopen;
   return Boolean(
     targeted?.priorRevisionId &&
       !targeted.invalidatedGates.includes('visual_qa') &&
-      visual.revisionId === targeted.priorRevisionId
+      visual.revisionId === targeted.priorRevisionId &&
+      (!targeted.priorWorkspaceDigest ||
+        !visual.workspaceDigest ||
+        visual.workspaceDigest === targeted.priorWorkspaceDigest)
   );
 }
 
@@ -2050,19 +2375,21 @@ export function ticketTransition(input: TicketTransitionInput): Record<string, u
       if (reopenScope === 'targeted') {
         const priorRevisionId =
           state.deliveryManifest?.revisionId ?? state.targetedReopen?.priorRevisionId;
+        const priorWorkspaceDigest =
+          state.deliveryManifest?.workspaceDigest ?? state.targetedReopen?.priorWorkspaceDigest;
         const invalidatedSet = new Set<VerificationGate>(input.invalidateGates ?? []);
         if (state.targetedReopen) {
           for (const gate of state.targetedReopen.invalidatedGates) {
             invalidatedSet.add(gate);
           }
         }
-        if (!isFinalReviewPassing(state.finalReviews.maintainer, priorRevisionId)) {
+        if (!isFinalReviewPassing(state.finalReviews.maintainer, priorRevisionId, priorWorkspaceDigest)) {
           invalidatedSet.add('maintainer');
         }
-        if (!isFinalReviewPassing(state.finalReviews.edge_cases, priorRevisionId)) {
+        if (!isFinalReviewPassing(state.finalReviews.edge_cases, priorRevisionId, priorWorkspaceDigest)) {
           invalidatedSet.add('edge_cases');
         }
-        if (state.hasUi && !isVisualQaPassing(state.visualQa, priorRevisionId)) {
+        if (state.hasUi && !isVisualQaPassing(state.visualQa, priorRevisionId, priorWorkspaceDigest)) {
           invalidatedSet.add('visual_qa');
         }
         const orderedGates: VerificationGate[] = ['maintainer', 'edge_cases', 'visual_qa'];
@@ -2083,15 +2410,12 @@ export function ticketTransition(input: TicketTransitionInput): Record<string, u
         }
         state.targetedReopen = {
           priorRevisionId,
+          priorWorkspaceDigest,
           invalidatedGates,
           reopenedTicketIds: [...reopenedTicketSet]
         };
       } else {
-        state.deliveryManifest = undefined;
-        state.endOfPhaseTests = undefined;
-        state.finalReviews = {};
-        state.visualQa = undefined;
-        state.targetedReopen = undefined;
+        clearDeliveryEvidence(state);
       }
       state.phase = 'IMPLEMENTING';
       ticket.updatedAt = now;
@@ -2103,6 +2427,40 @@ export function ticketTransition(input: TicketTransitionInput): Record<string, u
         releasedSiblingLeases
       };
     }
+
+    if (
+      state.phase === 'PAUSED_USER' ||
+      state.phase === 'STOPPED_LIMIT' ||
+      state.phase === 'CHANGE_REVIEW' ||
+      state.phase === 'BLOCKED_PERMISSION'
+    ) {
+      throw new SecondnatureError('PROJECT_PAUSED_OR_BLOCKED', `Cannot transition tickets while project is in phase ${state.phase}.`, {
+        phase: state.phase
+      });
+    }
+
+    if (state.phase === 'AWAITING_APPROVAL') {
+      throw new SecondnatureError(
+        'APPROVAL_REQUIRED',
+        'Tickets cannot transition while awaiting proposal approval.'
+      );
+    }
+
+    const latestProposal = getLatestProposal(state);
+    if (!latestProposal || !latestProposal.approvedAt) {
+      throw new SecondnatureError(
+        'APPROVAL_REQUIRED',
+        'Tickets cannot transition without an active approved proposal.'
+      );
+    }
+    if (latestProposal.invalidatedReason) {
+      throw new SecondnatureError(
+        'PROPOSAL_INVALIDATED',
+        'Active proposal is invalidated; create and approve a fresh proposal before transitioning tickets.',
+        { invalidatedReason: latestProposal.invalidatedReason }
+      );
+    }
+    assertProposalInputsFresh(workspacePath, state, latestProposal, false);
 
     if (!ticket.activeLease || !input.leaseId || ticket.activeLease.leaseId !== input.leaseId) {
       throw new SecondnatureError('INVALID_LEASE', 'Active leaseId matching this ticket is required for transition.', {
@@ -2245,12 +2603,29 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
       if (!input.manifest) {
         throw new SecondnatureError('MISSING_MANIFEST', 'manifest payload is required for record_manifest.');
       }
+      const changedFiles = input.manifest.changedFiles.map((f) => normalizeRepoPath(workspacePath, f));
+      const artifactPaths = input.manifest.artifactPaths.map((p) => p.trim()).filter((p) => p.length > 0);
+      const snapshot = captureDeliverySnapshot(workspacePath, changedFiles, artifactPaths);
+      if (snapshot.isGitRepo && input.manifest.gitHead && snapshot.gitHead && input.manifest.gitHead !== snapshot.gitHead) {
+        throw new SecondnatureError(
+          'GIT_HEAD_MISMATCH',
+          'Declared manifest gitHead does not match the current repository HEAD.',
+          {
+            declaredGitHead: input.manifest.gitHead,
+            actualGitHead: snapshot.gitHead
+          }
+        );
+      }
       const manifest: DeliveryManifest = {
         revisionId: input.manifest.revisionId,
-        gitHead: input.manifest.gitHead,
-        changedFiles: input.manifest.changedFiles.map((f) => normalizeRepoPath(workspacePath, f)),
-        artifactPaths: input.manifest.artifactPaths,
+        gitHead: snapshot.gitHead ?? input.manifest.gitHead,
+        changedFiles,
+        artifactPaths,
         environment: input.manifest.environment,
+        workspaceDigest: snapshot.digest,
+        artifactDigest: snapshot.artifactDigest,
+        isGitRepo: snapshot.isGitRepo,
+        dirtyAtRecord: snapshot.dirty,
         recordedAt: now
       };
       state.deliveryManifest = manifest;
@@ -2261,6 +2636,10 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
       return {
         recorded: 'manifest',
         revisionId: manifest.revisionId,
+        gitHead: manifest.gitHead ?? null,
+        workspaceDigest: snapshot.digest,
+        artifactDigest: snapshot.artifactDigest,
+        dirty: snapshot.dirty,
         phase: state.phase
       };
     }
@@ -2275,6 +2654,7 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
           'End-of-phase tests must reference the currently recorded deliveryManifest revisionId.'
         );
       }
+      assertWorkspaceMatchesManifest(workspacePath, state.deliveryManifest);
       if (collectAuthorWorkerIds(state).has(input.tests.testerWorkerId)) {
         throw new SecondnatureError(
           'TESTER_NOT_INDEPENDENT',
@@ -2298,6 +2678,7 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
       const evidence: EndOfPhaseTestEvidence = {
         testerWorkerId: input.tests.testerWorkerId,
         revisionId: input.tests.revisionId,
+        workspaceDigest: state.deliveryManifest.workspaceDigest,
         summary: input.tests.summary,
         suites: input.tests.suites,
         passed,
@@ -2306,14 +2687,15 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
       state.endOfPhaseTests = evidence;
       if (passed) {
         const currentRev = state.deliveryManifest.revisionId;
+        const currentDigest = state.deliveryManifest.workspaceDigest;
         const maintainerApproved =
-          isReviewAcceptedForRevision(state, 'maintainer', currentRev) &&
+          isReviewAcceptedForRevision(state, 'maintainer', currentRev, currentDigest) &&
           state.finalReviews.maintainer?.verdict === 'approve';
         const edgeCasesApproved =
-          isReviewAcceptedForRevision(state, 'edge_cases', currentRev) &&
+          isReviewAcceptedForRevision(state, 'edge_cases', currentRev, currentDigest) &&
           state.finalReviews.edge_cases?.verdict === 'approve';
         const visualQaAlreadyPassed =
-          isVisualQaAcceptedForRevision(state, currentRev) && Boolean(state.visualQa?.passed);
+          isVisualQaAcceptedForRevision(state, currentRev, currentDigest) && Boolean(state.visualQa?.passed);
         if (maintainerApproved && edgeCasesApproved && state.hasUi && !visualQaAlreadyPassed) {
           state.phase = 'VISUAL_QA';
         } else {
@@ -2324,6 +2706,7 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
       return {
         recorded: 'tests',
         revisionId: evidence.revisionId,
+        workspaceDigest: evidence.workspaceDigest ?? null,
         passed,
         phase: state.phase
       };
@@ -2339,6 +2722,7 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
           'Final review must reference the currently recorded deliveryManifest revisionId.'
         );
       }
+      assertWorkspaceMatchesManifest(workspacePath, state.deliveryManifest);
 
       if (collectAuthorWorkerIds(state).has(input.review.reviewerWorkerId)) {
         throw new SecondnatureError(
@@ -2349,11 +2733,12 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
       }
 
       const currentRev = state.deliveryManifest.revisionId;
+      const currentDigest = state.deliveryManifest.workspaceDigest;
       const otherType = input.review.reviewType === 'maintainer' ? 'edge_cases' : 'maintainer';
       const otherReview = state.finalReviews[otherType];
       if (
         otherReview &&
-        isReviewAcceptedForRevision(state, otherType, currentRev) &&
+        isReviewAcceptedForRevision(state, otherType, currentRev, currentDigest) &&
         otherReview.reviewerWorkerId === input.review.reviewerWorkerId
       ) {
         throw new SecondnatureError(
@@ -2364,21 +2749,22 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
 
       const evidence: FinalReviewEvidence = {
         ...input.review,
+        workspaceDigest: currentDigest,
         recordedAt: now
       };
       state.finalReviews[input.review.reviewType] = evidence;
 
-      const maintainerReview = isReviewAcceptedForRevision(state, 'maintainer', currentRev)
+      const maintainerReview = isReviewAcceptedForRevision(state, 'maintainer', currentRev, currentDigest)
         ? state.finalReviews.maintainer
         : undefined;
-      const edgeCasesReview = isReviewAcceptedForRevision(state, 'edge_cases', currentRev)
+      const edgeCasesReview = isReviewAcceptedForRevision(state, 'edge_cases', currentRev, currentDigest)
         ? state.finalReviews.edge_cases
         : undefined;
       const bothReviewsRecorded = Boolean(maintainerReview && edgeCasesReview);
       const anyReviewBlocked =
         maintainerReview?.verdict === 'block' || edgeCasesReview?.verdict === 'block';
       const visualQaAlreadyPassed =
-        isVisualQaAcceptedForRevision(state, currentRev) && Boolean(state.visualQa?.passed);
+        isVisualQaAcceptedForRevision(state, currentRev, currentDigest) && Boolean(state.visualQa?.passed);
 
       if (anyReviewBlocked) {
         state.phase = 'FINAL_REVIEW';
@@ -2396,6 +2782,7 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
         recorded: 'review',
         reviewType: evidence.reviewType,
         verdict: evidence.verdict,
+        workspaceDigest: evidence.workspaceDigest ?? null,
         bothReviewsRecorded,
         phase: state.phase
       };
@@ -2411,6 +2798,7 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
           'Visual QA must reference the currently recorded deliveryManifest revisionId.'
         );
       }
+      assertWorkspaceMatchesManifest(workspacePath, state.deliveryManifest);
       const rubric = input.visualQa.rubric;
       const passed = !input.visualQa.applicable
         ? true
@@ -2425,6 +2813,7 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
       const evidence: VisualQaEvidence = {
         reviewerWorkerId: input.visualQa.reviewerWorkerId,
         revisionId: input.visualQa.revisionId,
+        workspaceDigest: state.deliveryManifest.workspaceDigest,
         surface: input.visualQa.surface,
         applicable: input.visualQa.applicable,
         rubric,
@@ -2437,6 +2826,7 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
       return {
         recorded: 'visual_qa',
         revisionId: evidence.revisionId,
+        workspaceDigest: evidence.workspaceDigest ?? null,
         passed,
         phase: state.phase
       };
@@ -2446,6 +2836,10 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
     const latestProposal = getLatestProposal(state);
     if (!latestProposal || !latestProposal.approvedAt || latestProposal.invalidatedReason) {
       unmetConditions.push('Active approved proposal is missing or invalidated.');
+    } else {
+      for (const issue of collectProposalDriftIssues(workspacePath, state, latestProposal, true)) {
+        unmetConditions.push(issue.message);
+      }
     }
 
     const nonWithdrawn = state.tickets.filter((t) => t.status !== 'WITHDRAWN');
@@ -2479,11 +2873,49 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
     }
 
     const manifest = state.deliveryManifest;
+    let currentWorkspace: Record<string, unknown> | null = null;
     if (!manifest) {
       unmetConditions.push('Delivery manifest has not been recorded.');
     } else {
+      const liveSnapshot = captureDeliverySnapshot(workspacePath, manifest.changedFiles, manifest.artifactPaths);
+      const digestMatches = Boolean(manifest.workspaceDigest && liveSnapshot.digest === manifest.workspaceDigest);
+      currentWorkspace = {
+        matchesManifest: digestMatches,
+        recordedDigest: manifest.workspaceDigest ?? null,
+        currentDigest: liveSnapshot.digest,
+        recordedGitHead: manifest.gitHead ?? null,
+        currentGitHead: liveSnapshot.gitHead ?? null,
+        dirty: liveSnapshot.dirty,
+        dirtyPaths: liveSnapshot.dirtyPaths
+      };
+
+      if (!manifest.workspaceDigest) {
+        unmetConditions.push('Delivery manifest is missing a workspace content digest; record a fresh deliveryManifest.');
+      } else if (!digestMatches) {
+        if (manifest.isGitRepo && manifest.gitHead && liveSnapshot.gitHead && manifest.gitHead !== liveSnapshot.gitHead) {
+          unmetConditions.push(
+            `Git HEAD moved since deliveryManifest was recorded (recorded ${manifest.gitHead.slice(0, 12)}, current ${liveSnapshot.gitHead.slice(0, 12)}).`
+          );
+        }
+        if (liveSnapshot.dirty) {
+          unmetConditions.push(
+            `Uncommitted workspace changes detected after deliveryManifest (${liveSnapshot.dirtyPaths.slice(0, 8).join(', ')}).`
+          );
+        }
+        if (manifest.artifactDigest && liveSnapshot.artifactDigest !== manifest.artifactDigest) {
+          unmetConditions.push('Declared delivery artifacts changed since deliveryManifest was recorded.');
+        }
+        unmetConditions.push(
+          'Workspace content digest no longer matches the recorded deliveryManifest; record a fresh manifest and rerun verification.'
+        );
+      }
+
       const tests = state.endOfPhaseTests;
-      if (!tests || tests.revisionId !== manifest.revisionId) {
+      if (
+        !tests ||
+        tests.revisionId !== manifest.revisionId ||
+        (manifest.workspaceDigest && tests.workspaceDigest !== manifest.workspaceDigest)
+      ) {
         unmetConditions.push('End-of-phase high-value tests have not been recorded for the delivered revision.');
       } else {
         if (!tests.passed) {
@@ -2505,7 +2937,7 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
 
       for (const reviewKey of ['maintainer', 'edge_cases'] as const) {
         const review = state.finalReviews[reviewKey];
-        const accepted = isReviewAcceptedForRevision(state, reviewKey, manifest.revisionId);
+        const accepted = isReviewAcceptedForRevision(state, reviewKey, manifest.revisionId, manifest.workspaceDigest);
         if (!review || !accepted) {
           unmetConditions.push(
             state.targetedReopen?.invalidatedGates.includes(reviewKey)
@@ -2532,7 +2964,7 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
 
       if (state.hasUi) {
         const visual = state.visualQa;
-        const visualAccepted = isVisualQaAcceptedForRevision(state, manifest.revisionId);
+        const visualAccepted = isVisualQaAcceptedForRevision(state, manifest.revisionId, manifest.workspaceDigest);
         if (!visual || !visualAccepted) {
           unmetConditions.push(
             state.targetedReopen?.invalidatedGates.includes('visual_qa')
@@ -2581,6 +3013,14 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
         ticket.updatedAt = now;
       }
       state.phase = 'VERIFIED';
+      if (manifest) {
+        state.lastVerifiedDelivery = {
+          revisionId: manifest.revisionId,
+          workspaceDigest: manifest.workspaceDigest,
+          gitHead: manifest.gitHead,
+          verifiedAt: now
+        };
+      }
       saveProjectState(paths, state);
       return {
         verdict: 'VERIFIED',
@@ -2588,6 +3028,8 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
         unmetConditions: [],
         hygieneReport,
         deliveryManifest: state.deliveryManifest,
+        currentWorkspace,
+        lastVerifiedDelivery: state.lastVerifiedDelivery ?? null,
         targetedReopen: formatTargetedReopen(state.targetedReopen)
       };
     }
@@ -2600,6 +3042,8 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
       unmetConditions,
       hygieneReport,
       deliveryManifest: state.deliveryManifest ?? null,
+      currentWorkspace,
+      lastVerifiedDelivery: state.lastVerifiedDelivery ?? null,
       targetedReopen: formatTargetedReopen(state.targetedReopen)
     };
   });

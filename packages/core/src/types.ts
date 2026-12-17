@@ -43,6 +43,8 @@ export type CommentPolicy = 'none' | 'minimal' | 'allowed';
 
 export type TestingTiming = 'end_of_initial_phase' | 'continuous';
 
+export type EngineeringProfile = 'strict' | 'adaptive' | 'custom';
+
 export interface StructuralLimits {
   maxConcurrentWorkers: number;
   maxDelegationDepth: number;
@@ -55,6 +57,7 @@ export interface StructuralLimits {
 
 export interface ProjectConfig {
   sourcePath?: string;
+  profile: EngineeringProfile;
   commentPolicy: CommentPolicy;
   testingTiming: TestingTiming;
   requireIndependentPlans: boolean;
@@ -108,6 +111,7 @@ export interface DecisionRecord {
   alternatives: string[];
   consequences: string;
   decidedBy: 'user' | 'engineering';
+  scope?: 'brief' | 'operational';
   createdAt: string;
 }
 
@@ -162,6 +166,7 @@ export interface ProposalRecord {
   structuralLimits: StructuralLimits;
   createdAt: string;
   approvedAt?: string;
+  withdrawnAt?: string;
   approvalNote?: string;
   invalidatedReason?: string;
 }
@@ -219,13 +224,36 @@ export interface GitBaseline {
   capturedAt: string;
 }
 
+export interface DeliverySnapshot {
+  digest: string;
+  artifactDigest: string;
+  isGitRepo: boolean;
+  gitHead?: string;
+  headTree?: string;
+  dirty: boolean;
+  dirtyPaths: string[];
+  artifactHashes: Record<string, string>;
+  capturedAt: string;
+}
+
 export interface DeliveryManifest {
   revisionId: string;
   gitHead?: string;
   changedFiles: string[];
   artifactPaths: string[];
   environment: string;
+  workspaceDigest?: string;
+  artifactDigest?: string;
+  isGitRepo?: boolean;
+  dirtyAtRecord?: boolean;
   recordedAt: string;
+}
+
+export interface VerifiedDeliveryRecord {
+  revisionId: string;
+  workspaceDigest?: string;
+  gitHead?: string;
+  verifiedAt: string;
 }
 
 export interface TestSuiteEvidence {
@@ -239,6 +267,7 @@ export interface TestSuiteEvidence {
 export interface EndOfPhaseTestEvidence {
   testerWorkerId: string;
   revisionId: string;
+  workspaceDigest?: string;
   summary: string;
   suites: TestSuiteEvidence[];
   passed: boolean;
@@ -258,6 +287,7 @@ export interface FinalReviewEvidence {
   reviewType: 'maintainer' | 'edge_cases';
   reviewerWorkerId: string;
   revisionId: string;
+  workspaceDigest?: string;
   verdict: 'approve' | 'block';
   productFidelityChecked: boolean;
   engineeringEconomyChecked: boolean;
@@ -279,6 +309,7 @@ export interface VisualRubric {
 export interface VisualQaEvidence {
   reviewerWorkerId: string;
   revisionId: string;
+  workspaceDigest?: string;
   surface: string;
   applicable: boolean;
   rubric: VisualRubric;
@@ -293,6 +324,7 @@ export type VerificationGate = 'maintainer' | 'edge_cases' | 'visual_qa';
 
 export interface TargetedReopenState {
   priorRevisionId?: string;
+  priorWorkspaceDigest?: string;
   invalidatedGates: VerificationGate[];
   reopenedTicketIds: string[];
 }
@@ -345,6 +377,7 @@ export interface ProjectState {
   };
   visualQa?: VisualQaEvidence;
   targetedReopen?: TargetedReopenState;
+  lastVerifiedDelivery?: VerifiedDeliveryRecord;
   lastHygieneReport?: HygieneReport;
   totalWorkersClaimed: number;
   totalProjectReopens: number;
