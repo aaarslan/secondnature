@@ -5,7 +5,7 @@ export const PLUGIN_DESCRIPTION =
 export const PLUGIN_SCHEMA_URL = 'https://antigravity.google/schemas/v1/plugin.json';
 export const PLUGIN_LOGO = 'assets/logo.svg';
 export const PLUGIN_HOMEPAGE = 'https://secondnature.dev';
-export const PLUGIN_REPOSITORY = 'https://github.com/secondnature-dev/secondnature';
+export const PLUGIN_REPOSITORY = 'https://github.com/aaarslan/secondnature';
 export const PLUGIN_LICENSE = 'MIT';
 export const PLUGIN_AUTHOR = {
   name: 'Secondnature',
