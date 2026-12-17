@@ -57,6 +57,7 @@ export interface StructuralLimits {
 
 export interface ProjectConfig {
   sourcePath?: string;
+  sourceHash?: string;
   profile: EngineeringProfile;
   commentPolicy: CommentPolicy;
   testingTiming: TestingTiming;
@@ -142,6 +143,11 @@ export interface PlanReview {
   reviewedAt: string;
 }
 
+export type PreviewVerificationMode =
+  | 'file_bytes'
+  | 'url_metadata_only'
+  | 'inline_metadata_only';
+
 export interface PreviewArtifact {
   kind: 'interactive_ui' | 'nonvisual_demo';
   location: string;
@@ -150,6 +156,8 @@ export interface PreviewArtifact {
   simulationsLabeled: boolean;
   isolatedFromProduction: boolean;
   contentHash: string;
+  verificationMode?: PreviewVerificationMode;
+  verificationNote?: string;
   createdAt: string;
 }
 
@@ -164,11 +172,14 @@ export interface ProposalRecord {
   exclusions: string[];
   risks: string[];
   structuralLimits: StructuralLimits;
+  commentPolicy?: CommentPolicy;
+  testingTiming?: TestingTiming;
   createdAt: string;
   approvedAt?: string;
   withdrawnAt?: string;
   approvalNote?: string;
   invalidatedReason?: string;
+  supersededByRevision?: number;
 }
 
 export interface WorkerLease {
@@ -176,6 +187,7 @@ export interface WorkerLease {
   workerId: string;
   role: string;
   ticketId: string;
+  proposalHash?: string;
   parentLeaseId?: string;
   depth: number;
   claimedAt: string;
@@ -224,15 +236,28 @@ export interface GitBaseline {
   capturedAt: string;
 }
 
+export interface ArtifactIssue {
+  path: string;
+  resolvedPath: string;
+  code:
+    | 'ARTIFACT_MISSING'
+    | 'ARTIFACT_UNREADABLE'
+    | 'ARTIFACT_BROKEN_SYMLINK'
+    | 'ARTIFACT_UNSUPPORTED_TYPE';
+  reason: string;
+}
+
 export interface DeliverySnapshot {
   digest: string;
   artifactDigest: string;
   isGitRepo: boolean;
+  gitWorktreeRoot?: string;
   gitHead?: string;
   headTree?: string;
   dirty: boolean;
   dirtyPaths: string[];
   artifactHashes: Record<string, string>;
+  artifactIssues: ArtifactIssue[];
   capturedAt: string;
 }
 
@@ -242,8 +267,12 @@ export interface DeliveryManifest {
   changedFiles: string[];
   artifactPaths: string[];
   environment: string;
+  proposalHash?: string;
+  previewHash?: string;
+  previewContentHash?: string;
   workspaceDigest?: string;
   artifactDigest?: string;
+  artifactHashes?: Record<string, string>;
   isGitRepo?: boolean;
   dirtyAtRecord?: boolean;
   recordedAt: string;
@@ -251,6 +280,8 @@ export interface DeliveryManifest {
 
 export interface VerifiedDeliveryRecord {
   revisionId: string;
+  proposalHash?: string;
+  previewHash?: string;
   workspaceDigest?: string;
   gitHead?: string;
   verifiedAt: string;
@@ -267,6 +298,7 @@ export interface TestSuiteEvidence {
 export interface EndOfPhaseTestEvidence {
   testerWorkerId: string;
   revisionId: string;
+  proposalHash?: string;
   workspaceDigest?: string;
   summary: string;
   suites: TestSuiteEvidence[];
@@ -287,6 +319,7 @@ export interface FinalReviewEvidence {
   reviewType: 'maintainer' | 'edge_cases';
   reviewerWorkerId: string;
   revisionId: string;
+  proposalHash?: string;
   workspaceDigest?: string;
   verdict: 'approve' | 'block';
   productFidelityChecked: boolean;
@@ -309,6 +342,9 @@ export interface VisualRubric {
 export interface VisualQaEvidence {
   reviewerWorkerId: string;
   revisionId: string;
+  proposalHash?: string;
+  previewHash?: string;
+  previewContentHash?: string;
   workspaceDigest?: string;
   surface: string;
   applicable: boolean;
@@ -325,6 +361,11 @@ export type VerificationGate = 'maintainer' | 'edge_cases' | 'visual_qa';
 export interface TargetedReopenState {
   priorRevisionId?: string;
   priorWorkspaceDigest?: string;
+  proposalHash?: string;
+  previewHash?: string;
+  targetRevisionId?: string;
+  targetWorkspaceDigest?: string;
+  consumedAt?: string;
   invalidatedGates: VerificationGate[];
   reopenedTicketIds: string[];
 }
@@ -355,6 +396,7 @@ export interface ProjectState {
   createdAt: string;
   updatedAt: string;
   config: ProjectConfig;
+  limitOverrides?: Partial<StructuralLimits>;
   baseline: GitBaseline;
   requirements: RequirementRecord[];
   openQuestions: string[];

@@ -132,7 +132,7 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
     const temp = makeTempRoot('sn-agy-bundle-');
     try {
       const result = buildAntigravityBundle({ outputDir: temp.dir });
-      assert.equal(result.version, '0.1.1');
+      assert.equal(result.version, '0.1.2');
       assert.deepEqual(result.skills, [...EXPECTED_SKILL_NAMES]);
       assert.deepEqual(result.agents, EXPECTED_AGENTS);
       assert.equal(result.agents.length, 14);
@@ -151,7 +151,7 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
       assert.equal(pluginJson.$schema, PLUGIN_SCHEMA_URL);
       assert.equal(pluginJson.name, PLUGIN_NAME);
       assert.equal(pluginJson.displayName, 'Secondnature');
-      assert.equal(pluginJson.version, '0.1.1');
+      assert.equal(pluginJson.version, '0.1.2');
       assert.equal(pluginJson.logo, PLUGIN_LOGO);
       assert.equal(pluginJson.license, 'MIT');
       assert.equal(pluginJson.homepage, 'https://secondnature.dev');
@@ -1086,5 +1086,239 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
     assert.equal(/<!--|-->/.test(previewHtml), false);
     assert.equal(/\/\*|\*\//.test(styleMatch[1]), false);
     assert.equal(/\/\*|\*\/|(^|[^:\\])\/\//m.test(scriptMatch[1]), false);
+  });
+
+  it('refuses cross-host/foreign/symlink/unknown/malformed collisions before mutation, upgrades from v0.1.1, detects staging leftovers, and runs standalone release CLI', () => {
+    const temp = makeTempRoot('sn-agy-safety-');
+    try {
+      const v11Bundle = buildAntigravityBundle({
+        outputDir: path.join(temp.dir, 'b-011'),
+        version: '0.1.1',
+        runAgyValidate: false
+      });
+      const v12Bundle = buildAntigravityBundle({
+        outputDir: path.join(temp.dir, 'b-012'),
+        version: '0.1.2',
+        runAgyValidate: false
+      });
+
+      const snapshotDir = (root: string): Record<string, string> => {
+        const out: Record<string, string> = {};
+        const walk = (dir: string): void => {
+          for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+            const full = path.join(dir, entry.name);
+            const rel = path.relative(root, full).split(path.sep).join('/');
+            if (entry.isSymbolicLink()) {
+              out[rel] = `symlink:${fs.readlinkSync(full)}`;
+            } else if (entry.isDirectory()) {
+              walk(full);
+            } else if (entry.isFile()) {
+              out[rel] = fs.readFileSync(full).toString('base64');
+            }
+          }
+        };
+        walk(root);
+        return out;
+      };
+
+      const legacyCodexRepo = path.join(temp.dir, 'legacy-codex-repo');
+      const legacyCodexDir = path.join(legacyCodexRepo, '.agents', 'plugins', 'secondnature');
+      fs.mkdirSync(path.join(legacyCodexDir, '.codex-plugin'), { recursive: true });
+      fs.mkdirSync(path.join(legacyCodexDir, 'server', 'dist'), { recursive: true });
+      fs.mkdirSync(path.join(legacyCodexDir, 'skills', 'secondnature'), { recursive: true });
+      fs.writeFileSync(path.join(legacyCodexDir, 'plugin.json'), JSON.stringify({ name: 'secondnature', version: '0.1.1' }));
+      fs.writeFileSync(path.join(legacyCodexDir, '.codex-plugin', 'plugin.json'), JSON.stringify({ name: 'secondnature', version: '0.1.1' }));
+      fs.writeFileSync(path.join(legacyCodexDir, 'mcp.json'), JSON.stringify({ mcpServers: { secondnature: { command: 'node', args: [] } } }));
+      fs.writeFileSync(path.join(legacyCodexDir, 'server', 'dist', 'cli.js'), '#!/usr/bin/env node\n');
+      fs.writeFileSync(path.join(legacyCodexDir, 'skills', 'secondnature', 'SKILL.md'), '---\nname: secondnature\ndescription: x\n---\n');
+      const codexBefore = snapshotDir(legacyCodexDir);
+
+      assert.throws(
+        () =>
+          installAntigravityPlugin({
+            mode: 'workspace',
+            targetDir: legacyCodexRepo,
+            bundleDir: v12Bundle.pluginDir,
+            runAgyValidate: false
+          }),
+        /Secondnature for Codex/
+      );
+      assert.throws(
+        () =>
+          upgradeAntigravityPlugin({
+            mode: 'workspace',
+            targetDir: legacyCodexRepo,
+            bundleDir: v12Bundle.pluginDir,
+            runAgyValidate: false
+          }),
+        /Secondnature for Codex/
+      );
+      assert.throws(
+        () => uninstallAntigravityPlugin({ mode: 'workspace', targetDir: legacyCodexRepo }),
+        /Secondnature for Codex/
+      );
+      assert.deepEqual(snapshotDir(legacyCodexDir), codexBefore);
+      assert.equal(runDoctor({ mode: 'workspace', targetDir: legacyCodexRepo, runAgyValidate: false }).status, 'issues');
+
+      const foreignWs = path.join(temp.dir, 'foreign-ws');
+      const foreignDir = path.join(foreignWs, '.agents', 'plugins', 'secondnature');
+      fs.mkdirSync(foreignDir, { recursive: true });
+      fs.writeFileSync(path.join(foreignDir, 'plugin.json'), JSON.stringify({ name: 'third-party-ext', version: '1.0.0' }));
+      fs.writeFileSync(path.join(foreignDir, 'payload.txt'), 'preserve-me');
+      const foreignBefore = snapshotDir(foreignDir);
+      assert.throws(
+        () => installAntigravityPlugin({ mode: 'workspace', targetDir: foreignWs, bundleDir: v12Bundle.pluginDir, runAgyValidate: false }),
+        /third-party-ext/
+      );
+      assert.throws(
+        () => uninstallAntigravityPlugin({ mode: 'workspace', targetDir: foreignWs }),
+        /third-party-ext/
+      );
+      assert.deepEqual(snapshotDir(foreignDir), foreignBefore);
+
+      const unknownWs = path.join(temp.dir, 'unknown-ws');
+      const unknownDir = path.join(unknownWs, '.agents', 'plugins', 'secondnature');
+      fs.mkdirSync(unknownDir, { recursive: true });
+      fs.writeFileSync(path.join(unknownDir, 'notes.md'), 'user files');
+      const unknownBefore = snapshotDir(unknownDir);
+      assert.throws(
+        () => installAntigravityPlugin({ mode: 'workspace', targetDir: unknownWs, bundleDir: v12Bundle.pluginDir, runAgyValidate: false }),
+        /not a verified Secondnature/
+      );
+      assert.throws(
+        () => uninstallAntigravityPlugin({ mode: 'workspace', targetDir: unknownWs }),
+        /not a verified Secondnature/
+      );
+      assert.deepEqual(snapshotDir(unknownDir), unknownBefore);
+
+      const malformedWs = path.join(temp.dir, 'malformed-ws');
+      const malformedDir = path.join(malformedWs, '.agents', 'plugins', 'secondnature');
+      copyTree(v12Bundle.pluginDir, malformedDir);
+      fs.writeFileSync(path.join(malformedDir, '.secondnature-install.json'), '{ bad json', 'utf8');
+      const malformedBefore = snapshotDir(malformedDir);
+      assert.throws(
+        () => installAntigravityPlugin({ mode: 'workspace', targetDir: malformedWs, bundleDir: v12Bundle.pluginDir, runAgyValidate: false }),
+        /malformed/i
+      );
+      assert.throws(
+        () => upgradeAntigravityPlugin({ mode: 'workspace', targetDir: malformedWs, bundleDir: v12Bundle.pluginDir, runAgyValidate: false }),
+        /malformed/i
+      );
+      assert.throws(
+        () => uninstallAntigravityPlugin({ mode: 'workspace', targetDir: malformedWs }),
+        /malformed/i
+      );
+      assert.deepEqual(snapshotDir(malformedDir), malformedBefore);
+      assert.equal(runDoctor({ mode: 'workspace', targetDir: malformedWs, runAgyValidate: false }).status, 'issues');
+
+      const symlinkWs = path.join(temp.dir, 'symlink-ws');
+      const realTarget = path.join(temp.dir, 'real-target');
+      fs.mkdirSync(realTarget, { recursive: true });
+      fs.writeFileSync(path.join(realTarget, 'safe.txt'), 'do-not-delete');
+      fs.mkdirSync(path.join(symlinkWs, '.agents', 'plugins'), { recursive: true });
+      fs.symlinkSync(realTarget, path.join(symlinkWs, '.agents', 'plugins', 'secondnature'));
+      assert.throws(
+        () => installAntigravityPlugin({ mode: 'workspace', targetDir: symlinkWs, bundleDir: v12Bundle.pluginDir, runAgyValidate: false }),
+        /symbolic link/
+      );
+      assert.throws(
+        () => uninstallAntigravityPlugin({ mode: 'workspace', targetDir: symlinkWs }),
+        /symbolic link/
+      );
+      assert.equal(fs.readFileSync(path.join(realTarget, 'safe.txt'), 'utf8'), 'do-not-delete');
+
+      const v11UpgradeWs = path.join(temp.dir, 'v11-upgrade-ws');
+      const v11InstalledDir = path.join(v11UpgradeWs, '.agents', 'plugins', 'secondnature');
+      copyTree(v11Bundle.pluginDir, v11InstalledDir);
+      fs.rmSync(path.join(v11InstalledDir, 'cli'), { recursive: true, force: true });
+      fs.writeFileSync(
+        path.join(v11InstalledDir, '.secondnature-install.json'),
+        JSON.stringify({
+          pluginName: 'secondnature',
+          version: '0.1.1',
+          mode: 'workspace',
+          targetDir: v11UpgradeWs,
+          pluginsDir: path.join(v11UpgradeWs, '.agents', 'plugins'),
+          pluginDir: v11InstalledDir,
+          installedAt: '2026-01-01T00:00:00.000Z',
+          updatedAt: '2026-01-01T00:00:00.000Z'
+        })
+      );
+      const upgraded = upgradeAntigravityPlugin({
+        mode: 'workspace',
+        targetDir: v11UpgradeWs,
+        bundleDir: v12Bundle.pluginDir,
+        runAgyValidate: false
+      });
+      assert.equal(upgraded.previousVersion, '0.1.1');
+      assert.equal(upgraded.version, '0.1.2');
+      const upgradedRecord = JSON.parse(
+        fs.readFileSync(path.join(v11InstalledDir, '.secondnature-install.json'), 'utf8')
+      ) as { host?: string };
+      assert.equal(upgradedRecord.host, 'antigravity');
+
+      const manualWs = path.join(temp.dir, 'manual-no-record-ws');
+      const manualDir = path.join(manualWs, '.agents', 'plugins', 'secondnature');
+      copyTree(v11Bundle.pluginDir, manualDir);
+      const manualUpgraded = upgradeAntigravityPlugin({
+        mode: 'workspace',
+        targetDir: manualWs,
+        bundleDir: v12Bundle.pluginDir,
+        runAgyValidate: false
+      });
+      assert.equal(manualUpgraded.previousVersion, '0.1.1');
+      assert.equal(manualUpgraded.version, '0.1.2');
+
+      const leftoverDir = path.join(manualWs, '.agents', 'plugins', '.secondnature-staging-12345');
+      fs.mkdirSync(leftoverDir, { recursive: true });
+      const doctorLeftover = runDoctor({ mode: 'workspace', targetDir: manualWs, runAgyValidate: false });
+      assert.equal(doctorLeftover.status, 'issues');
+      assert.ok(doctorLeftover.checks.some((c) => c.name === 'staging-hygiene' && !c.passed));
+      fs.rmSync(leftoverDir, { recursive: true, force: true });
+
+      const standaloneDir = path.join(temp.dir, 'extracted-release-agy');
+      copyTree(v12Bundle.pluginDir, standaloneDir);
+      const standaloneCli = path.join(standaloneDir, 'cli', 'cli.js');
+      const standaloneTarget = path.join(temp.dir, 'standalone-agy-home');
+      fs.mkdirSync(standaloneTarget, { recursive: true });
+
+      const standaloneDoctor = JSON.parse(
+        execFileSync(
+          process.execPath,
+          [standaloneCli, 'doctor', '--plugin-dir', standaloneDir, '--no-agy-validate', '--json'],
+          { encoding: 'utf8' }
+        )
+      ) as { status: string; version: string };
+      assert.equal(standaloneDoctor.status, 'available');
+      assert.equal(standaloneDoctor.version, '0.1.2');
+
+      const standaloneInstall = JSON.parse(
+        execFileSync(
+          process.execPath,
+          [standaloneCli, 'install', '--mode', 'global', '--target-dir', standaloneTarget, '--no-agy-validate', '--json'],
+          { encoding: 'utf8' }
+        )
+      ) as { version: string; pluginDir: string };
+      assert.equal(standaloneInstall.version, '0.1.2');
+      assert.equal(
+        standaloneInstall.pluginDir,
+        path.join(standaloneTarget, '.gemini', 'config', 'plugins', 'secondnature')
+      );
+
+      assert.throws(() => {
+        execFileSync(process.execPath, [standaloneCli, 'build'], { stdio: 'pipe' });
+      });
+
+      const standaloneRemove = JSON.parse(
+        execFileSync(
+          process.execPath,
+          [standaloneCli, 'uninstall', '--mode', 'global', '--target-dir', standaloneTarget, '--json'],
+          { encoding: 'utf8' }
+        )
+      ) as { removedPlugin: boolean };
+      assert.equal(standaloneRemove.removedPlugin, true);
+    } finally {
+      temp.cleanup();
+    }
   });
 });

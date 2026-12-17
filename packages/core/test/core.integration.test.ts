@@ -491,6 +491,8 @@ describe('secondnature-core integration & behavioral verification', () => {
         });
       }
 
+      fs.mkdirSync(path.join(workspace, 'dist'), { recursive: true });
+      fs.writeFileSync(path.join(workspace, 'dist', 'bookmark-manager'), 'bookmark-manager-binary\n');
       const rev = 'rev-delivery-001';
       await call('sn_verify_delivery', {
         workspacePath: workspace,
@@ -2724,6 +2726,8 @@ describe('secondnature-core integration & behavioral verification', () => {
         dataRoot
       });
 
+      fs.mkdirSync(path.join(workspace, 'dist'), { recursive: true });
+      fs.writeFileSync(path.join(workspace, 'dist', 'timer.js'), 'export const timerBuilt = true;\n');
       const rev1 = 'rev-wave-001';
       const manifestRes = verifyDelivery({
         workspacePath: workspace,
@@ -3050,6 +3054,8 @@ describe('secondnature-core integration & behavioral verification', () => {
       completeTicket('T-1', '1', 'src/store.ts', 'export const storeVersion = 1;\n');
       completeTicket('T-2', '1', 'src/editor.ts', 'export const editorTheme = "light";\n');
 
+      fs.mkdirSync(path.join(workspace, 'dist'), { recursive: true });
+      fs.writeFileSync(path.join(workspace, 'dist', 'notes.js'), 'export const notesBuilt = 1;\n');
       const rev1 = 'rev-targeted-001';
       verifyDelivery({
         workspacePath: workspace,
@@ -3989,6 +3995,1195 @@ describe('secondnature-core integration & behavioral verification', () => {
       assert.equal(driftedStatus.verification.lastVerifiedDelivery?.revisionId, head1);
     } finally {
       cleanup();
+    }
+  });
+
+  it('enforces external workflow storage across explicit, env, CLI, symlink alias, and nested Git worktree paths without mutating legacy records', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-ext-storage-'));
+    try {
+      const repoRoot = path.join(tempRoot, 'repo');
+      const nestedPkg = path.join(repoRoot, 'packages', 'calc');
+      const siblingPkg = path.join(repoRoot, 'packages', 'shared');
+      const externalData = path.join(tempRoot, 'external-data');
+      fs.mkdirSync(nestedPkg, { recursive: true });
+      fs.mkdirSync(siblingPkg, { recursive: true });
+      fs.mkdirSync(externalData, { recursive: true });
+
+      const git = (cwd: string, ...args: string[]) =>
+        execFileSync(
+          'git',
+          ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgSign=false', ...args],
+          { cwd, encoding: 'utf8' }
+        ).trim();
+      git(repoRoot, 'init', '-q');
+      git(repoRoot, 'commit', '-qm', 'Baseline', '--allow-empty');
+
+      assertErrorCode(
+        () =>
+          projectInit({
+            workspacePath: nestedPkg,
+            originalRequest: 'In-workspace state should fail',
+            assignmentType: 'review',
+            dataRoot: path.join(nestedPkg, '.secondnature')
+          }),
+        'UNSAFE_DATA_ROOT'
+      );
+      assert.equal(fs.existsSync(path.join(nestedPkg, '.secondnature')), false);
+
+      assertErrorCode(
+        () =>
+          projectInit({
+            workspacePath: nestedPkg,
+            originalRequest: 'Containing git worktree state should fail',
+            assignmentType: 'review',
+            dataRoot: path.join(repoRoot, '.secondnature')
+          }),
+        'UNSAFE_DATA_ROOT'
+      );
+      assert.equal(fs.existsSync(path.join(repoRoot, '.secondnature')), false);
+
+      assertErrorCode(
+        () =>
+          projectInit({
+            workspacePath: nestedPkg,
+            originalRequest: 'Sibling package inside git worktree should fail',
+            assignmentType: 'review',
+            dataRoot: path.join(siblingPkg, 'state')
+          }),
+        'UNSAFE_DATA_ROOT'
+      );
+      assert.equal(fs.existsSync(path.join(siblingPkg, 'state')), false);
+
+      const symlinkToFutureInRepo = path.join(tempRoot, 'sneaky-link');
+      fs.symlinkSync(path.join(repoRoot, 'future-hidden-dir'), symlinkToFutureInRepo);
+      assertErrorCode(
+        () =>
+          projectInit({
+            workspacePath: nestedPkg,
+            originalRequest: 'Symlink to non-existing in-repo descendant should fail',
+            assignmentType: 'review',
+            dataRoot: path.join(symlinkToFutureInRepo, 'nested')
+          }),
+        'UNSAFE_DATA_ROOT'
+      );
+      assert.equal(fs.existsSync(path.join(repoRoot, 'future-hidden-dir')), false);
+
+      const legacyDir = path.join(repoRoot, '.legacy-sn');
+      fs.mkdirSync(legacyDir, { recursive: true });
+      const legacyNote = path.join(legacyDir, 'keep-me.txt');
+      fs.writeFileSync(legacyNote, 'legacy-record-content');
+      assertErrorCode(
+        () =>
+          projectInit({
+            workspacePath: nestedPkg,
+            originalRequest: 'Legacy in-repo state must not be deleted',
+            assignmentType: 'review',
+            dataRoot: legacyDir
+          }),
+        'UNSAFE_DATA_ROOT'
+      );
+      assert.equal(fs.readFileSync(legacyNote, 'utf8'), 'legacy-record-content');
+
+      const prevEnvData = process.env.SECONDNATURE_DATA_DIR;
+      const prevPluginData = process.env.PLUGIN_DATA;
+      try {
+        process.env.SECONDNATURE_DATA_DIR = path.join(repoRoot, '.env-state');
+        delete process.env.PLUGIN_DATA;
+        assertErrorCode(
+          () =>
+            projectInit({
+              workspacePath: nestedPkg,
+              originalRequest: 'Env override inside repo must fail',
+              assignmentType: 'review'
+            }),
+          'UNSAFE_DATA_ROOT'
+        );
+        assert.equal(fs.existsSync(path.join(repoRoot, '.env-state')), false);
+
+        delete process.env.SECONDNATURE_DATA_DIR;
+        process.env.PLUGIN_DATA = path.join(repoRoot, '.plugin-state');
+        assertErrorCode(
+          () =>
+            projectInit({
+              workspacePath: nestedPkg,
+              originalRequest: 'PLUGIN_DATA inside repo must fail',
+              assignmentType: 'review'
+            }),
+          'UNSAFE_DATA_ROOT'
+        );
+        assert.equal(fs.existsSync(path.join(repoRoot, '.plugin-state')), false);
+      } finally {
+        if (prevEnvData === undefined) {
+          delete process.env.SECONDNATURE_DATA_DIR;
+        } else {
+          process.env.SECONDNATURE_DATA_DIR = prevEnvData;
+        }
+        if (prevPluginData === undefined) {
+          delete process.env.PLUGIN_DATA;
+        } else {
+          process.env.PLUGIN_DATA = prevPluginData;
+        }
+      }
+
+      const cliPath = path.resolve(import.meta.dirname, '../../dist/cli.js');
+      const transport = new StdioClientTransport({
+        command: process.execPath,
+        args: [cliPath, '--data-dir', path.join(repoRoot, '.cli-state')],
+        stderr: 'pipe'
+      });
+      const client = new Client({ name: 'unsafe-storage-test', version: '0.1.2' });
+      try {
+        await client.connect(transport);
+        const rawRes = (await client.callTool({
+          name: 'sn_project_init',
+          arguments: {
+            workspacePath: nestedPkg,
+            originalRequest: 'CLI --data-dir inside repo must fail',
+            assignmentType: 'review'
+          }
+        })) as Record<string, unknown>;
+        const parsed = parseToolResponse(rawRes);
+        assert.equal(parsed.isError, true);
+        assert.equal((parsed.data.error as { code: string }).code, 'UNSAFE_DATA_ROOT');
+        assert.equal(fs.existsSync(path.join(repoRoot, '.cli-state')), false);
+      } finally {
+        await client.close();
+      }
+
+      const recovered = projectInit({
+        workspacePath: nestedPkg,
+        originalRequest: 'External storage succeeds',
+        assignmentType: 'review',
+        dataRoot: externalData
+      });
+      assert.equal(recovered.existing, false);
+      assert.equal(git(repoRoot, 'ls-files', '--others', '--exclude-standard'), '.legacy-sn/keep-me.txt');
+    } finally {
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('verifies nested workspaces, linked worktrees, artifact readability, visual QA rules, replacement proposals, single-use targeted carryover, pause/resume overrides, and live drift status', () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-v012-matrix-'));
+    const gitExec = (cwd: string, ...args: string[]) =>
+      execFileSync(
+        'git',
+        ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgSign=false', ...args],
+        { cwd, encoding: 'utf8' }
+      ).trim();
+
+    const bootstrapVerifiedBuild = (
+      workspacePath: string,
+      dataRoot: string,
+      opts: { hasUi: boolean; limitOverrides?: { maxConcurrentWorkers?: number }; artifactPaths?: string[]; previewLocation?: string; twoTickets?: boolean }
+    ) => {
+      const previewFile = opts.previewLocation ?? path.join(dataRoot, opts.hasUi ? 'preview.html' : 'preview.txt');
+      if (!/^https?:\/\//i.test(previewFile) && !fs.existsSync(previewFile)) {
+        fs.mkdirSync(path.dirname(previewFile), { recursive: true });
+        fs.writeFileSync(previewFile, opts.hasUi ? '<button>1 + 2 = 3</button>' : '1 + 2 = 3');
+      }
+      projectInit({
+        workspacePath,
+        originalRequest: 'Build an addition calculator',
+        assignmentType: 'full_build',
+        hasUi: opts.hasUi,
+        limitOverrides: opts.limitOverrides,
+        initialRequirements: [{ id: 'REQ-01', text: 'Add 1 and 2 to return 3', acceptanceCriteria: ['1+2=3'] }],
+        dataRoot
+      });
+      planSubmit({
+        workspacePath,
+        slot: 'A',
+        workerId: 'pa',
+        title: 'Plan A',
+        summary: 'Pure',
+        architecture: 'Pure function',
+        tradeOffs: [],
+        risks: [],
+        dependencies: [],
+        dataRoot
+      });
+      planSubmit({
+        workspacePath,
+        slot: 'B',
+        workerId: 'pb',
+        title: 'Plan B',
+        summary: 'Class',
+        architecture: 'Class wrapper',
+        tradeOffs: [],
+        risks: [],
+        dependencies: [],
+        dataRoot
+      });
+      planFinalize({
+        workspacePath,
+        action: 'record_review',
+        reviewerWorkerId: 'critic',
+        decision: 'select_A',
+        selectedTitle: 'Plan A',
+        selectedArchitecture: 'Pure function',
+        rationale: 'Direct',
+        criteriaAssessment: { simplicity: 'high' },
+        dataRoot
+      });
+      const tickets = [
+        {
+          id: 'T-1',
+          title: 'Calculator',
+          description: 'Add two numbers',
+          discipline: 'logic',
+          requirementIds: ['REQ-01'],
+          ownedPaths: ['calculator.cjs'],
+          acceptanceCriteria: ['1+2=3']
+        }
+      ];
+      if (opts.twoTickets) {
+        tickets.push({
+          id: 'T-2',
+          title: 'Helper',
+          description: 'Helper module',
+          discipline: 'logic',
+          requirementIds: ['REQ-01'],
+          ownedPaths: ['helper.cjs'],
+          acceptanceCriteria: ['exports helper']
+        });
+      }
+      ticketUpsert({ workspacePath, tickets, dataRoot });
+      const prop = proposalCreate({
+        workspacePath,
+        scopeSummary: 'Calculator build',
+        exclusions: [],
+        risks: [],
+        preview: {
+          kind: opts.hasUi ? 'interactive_ui' : 'nonvisual_demo',
+          location: previewFile,
+          summary: 'Calculator preview',
+          journeys: ['add 1 and 2'],
+          simulationsLabeled: true,
+          isolatedFromProduction: true
+        },
+        dataRoot
+      });
+      proposalApprove({ workspacePath, proposalHash: prop.proposalHash as string, approved: true, dataRoot });
+      return { prop, previewFile };
+    };
+
+    try {
+      const repoRoot = path.join(tempRoot, 'nested-repo');
+      const calcDir = path.join(repoRoot, 'calculator');
+      const nestedData = path.join(tempRoot, 'nested-data');
+      fs.mkdirSync(calcDir, { recursive: true });
+      fs.mkdirSync(nestedData, { recursive: true });
+      gitExec(repoRoot, 'init', '-q');
+      fs.writeFileSync(path.join(calcDir, 'constants.json'), '{"offset":1}\n');
+      gitExec(repoRoot, 'add', '.');
+      gitExec(repoRoot, 'commit', '-qm', 'Baseline');
+      fs.writeFileSync(path.join(calcDir, 'constants.json'), '{"offset":0}\n');
+
+      bootstrapVerifiedBuild(calcDir, nestedData, { hasUi: false });
+      const c1 = ticketClaim({ workspacePath: calcDir, ticketId: 'T-1', workerId: 'dev_1', role: 'specialist', dataRoot: nestedData });
+      fs.writeFileSync(
+        path.join(calcDir, 'calculator.cjs'),
+        "module.exports = (a, b) => a + b + require('./constants.json').offset;\n"
+      );
+      ticketTransition({
+        workspacePath: calcDir,
+        ticketId: 'T-1',
+        leaseId: (c1.lease as { leaseId: string }).leaseId,
+        workerId: 'dev_1',
+        targetStatus: 'IN_QA',
+        dataRoot: nestedData
+      });
+      const q1 = ticketClaim({ workspacePath: calcDir, ticketId: 'T-1', workerId: 'qa_1', role: 'qa', dataRoot: nestedData });
+      ticketTransition({
+        workspacePath: calcDir,
+        ticketId: 'T-1',
+        leaseId: (q1.lease as { leaseId: string }).leaseId,
+        workerId: 'qa_1',
+        targetStatus: 'ACCEPTED',
+        dataRoot: nestedData
+      });
+      const i1 = ticketClaim({ workspacePath: calcDir, ticketId: 'T-1', workerId: 'int_1', role: 'integrator', dataRoot: nestedData });
+      ticketTransition({
+        workspacePath: calcDir,
+        ticketId: 'T-1',
+        leaseId: (i1.lease as { leaseId: string }).leaseId,
+        workerId: 'int_1',
+        targetStatus: 'INTEGRATED',
+        dataRoot: nestedData
+      });
+      gitExec(calcDir, 'add', 'calculator.cjs');
+      gitExec(calcDir, 'commit', '-qm', 'Add calculator');
+      const revNested = gitExec(calcDir, 'rev-parse', 'HEAD');
+
+      const outDir = path.join(tempRoot, 'dist-out');
+      fs.mkdirSync(outDir, { recursive: true });
+      fs.writeFileSync(path.join(outDir, 'app.js'), 'exports.v = 1;\n');
+      const brokenLink = path.join(tempRoot, 'broken-artifact.zip');
+      fs.symlinkSync(path.join(tempRoot, 'nonexistent-target.zip'), brokenLink);
+
+      assertErrorCode(
+        () =>
+          verifyDelivery({
+            workspacePath: calcDir,
+            action: 'record_manifest',
+            manifest: {
+              revisionId: revNested,
+              gitHead: revNested,
+              changedFiles: ['calculator.cjs'],
+              artifactPaths: [path.join(tempRoot, 'never-created.zip')],
+              environment: 'local'
+            },
+            dataRoot: nestedData
+          }),
+        'INVALID_DELIVERY_ARTIFACT'
+      );
+
+      assertErrorCode(
+        () =>
+          verifyDelivery({
+            workspacePath: calcDir,
+            action: 'record_manifest',
+            manifest: {
+              revisionId: revNested,
+              gitHead: revNested,
+              changedFiles: ['calculator.cjs'],
+              artifactPaths: [brokenLink],
+              environment: 'local'
+            },
+            dataRoot: nestedData
+          }),
+        'INVALID_DELIVERY_ARTIFACT'
+      );
+
+      verifyDelivery({
+        workspacePath: calcDir,
+        action: 'record_manifest',
+        manifest: {
+          revisionId: revNested,
+          gitHead: revNested,
+          changedFiles: ['calculator.cjs'],
+          artifactPaths: [outDir],
+          environment: 'local'
+        },
+        dataRoot: nestedData
+      });
+      verifyDelivery({
+        workspacePath: calcDir,
+        action: 'record_tests',
+        tests: {
+          testerWorkerId: 'tester_1',
+          revisionId: revNested,
+          summary: 'Checked 1+2=3',
+          suites: [{ name: 'sum', kind: 'regression', requirementIds: ['REQ-01'], passed: true, details: '3' }]
+        },
+        dataRoot: nestedData
+      });
+      verifyDelivery({
+        workspacePath: calcDir,
+        action: 'record_review',
+        review: {
+          reviewType: 'maintainer',
+          reviewerWorkerId: 'rev_m',
+          revisionId: revNested,
+          verdict: 'approve',
+          productFidelityChecked: true,
+          engineeringEconomyChecked: true,
+          usabilityChecked: true,
+          findings: []
+        },
+        dataRoot: nestedData
+      });
+      verifyDelivery({
+        workspacePath: calcDir,
+        action: 'record_review',
+        review: {
+          reviewType: 'edge_cases',
+          reviewerWorkerId: 'rev_e',
+          revisionId: revNested,
+          verdict: 'approve',
+          productFidelityChecked: true,
+          engineeringEconomyChecked: true,
+          usabilityChecked: true,
+          findings: []
+        },
+        dataRoot: nestedData
+      });
+      assert.equal(
+        verifyDelivery({ workspacePath: calcDir, action: 'evaluate', dataRoot: nestedData }).verdict,
+        'VERIFIED'
+      );
+
+      fs.writeFileSync(path.join(calcDir, 'constants.json'), '{"offset":-4}\n');
+      const liveDriftStatus = projectStatus({ workspacePath: calcDir, dataRoot: nestedData }).status as {
+        phase: string;
+        tickets: { byStatus: Record<string, number> };
+        verification: {
+          currentlyVerified: boolean;
+          workspaceMatchesManifest: boolean;
+          driftDetected: boolean;
+          lastVerifiedDelivery: { revisionId: string } | null;
+        };
+      };
+      assert.equal(liveDriftStatus.phase, 'UNVERIFIED');
+      assert.equal(liveDriftStatus.tickets.byStatus.VERIFIED ?? 0, 0);
+      assert.equal(liveDriftStatus.tickets.byStatus.INTEGRATED, 1);
+      assert.equal(liveDriftStatus.verification.currentlyVerified, false);
+      assert.equal(liveDriftStatus.verification.workspaceMatchesManifest, false);
+      assert.equal(liveDriftStatus.verification.driftDetected, true);
+      assert.equal(liveDriftStatus.verification.lastVerifiedDelivery?.revisionId, revNested);
+
+      const nestedDriftEval = verifyDelivery({ workspacePath: calcDir, action: 'evaluate', dataRoot: nestedData });
+      assert.equal(nestedDriftEval.verdict, 'OPEN');
+      assert.equal(
+        (nestedDriftEval.currentWorkspace as { matchesManifest: boolean }).matchesManifest,
+        false
+      );
+
+      fs.writeFileSync(path.join(calcDir, 'constants.json'), '{"offset":0}\n');
+      fs.writeFileSync(path.join(outDir, 'app.js'), 'exports.v = 2;\n');
+      assert.equal(
+        verifyDelivery({ workspacePath: calcDir, action: 'evaluate', dataRoot: nestedData }).verdict,
+        'OPEN'
+      );
+      fs.writeFileSync(path.join(outDir, 'app.js'), 'exports.v = 1;\n');
+      assert.equal(
+        verifyDelivery({ workspacePath: calcDir, action: 'evaluate', dataRoot: nestedData }).verdict,
+        'VERIFIED'
+      );
+
+      const worktreeDir = path.join(tempRoot, 'linked-wt');
+      gitExec(repoRoot, 'worktree', 'add', '-q', '-b', 'wt-branch', worktreeDir);
+      const wtCalc = path.join(worktreeDir, 'calculator');
+      const wtData = path.join(tempRoot, 'wt-data');
+      fs.mkdirSync(wtData, { recursive: true });
+      fs.writeFileSync(path.join(wtCalc, 'constants.json'), '{"offset":0}\n');
+      bootstrapVerifiedBuild(wtCalc, wtData, { hasUi: false });
+      const wtc = ticketClaim({ workspacePath: wtCalc, ticketId: 'T-1', workerId: 'wt_dev', role: 'specialist', dataRoot: wtData });
+      ticketTransition({ workspacePath: wtCalc, ticketId: 'T-1', leaseId: (wtc.lease as { leaseId: string }).leaseId, workerId: 'wt_dev', targetStatus: 'IN_QA', dataRoot: wtData });
+      const wtq = ticketClaim({ workspacePath: wtCalc, ticketId: 'T-1', workerId: 'wt_qa', role: 'qa', dataRoot: wtData });
+      ticketTransition({ workspacePath: wtCalc, ticketId: 'T-1', leaseId: (wtq.lease as { leaseId: string }).leaseId, workerId: 'wt_qa', targetStatus: 'ACCEPTED', dataRoot: wtData });
+      const wti = ticketClaim({ workspacePath: wtCalc, ticketId: 'T-1', workerId: 'wt_int', role: 'integrator', dataRoot: wtData });
+      ticketTransition({ workspacePath: wtCalc, ticketId: 'T-1', leaseId: (wti.lease as { leaseId: string }).leaseId, workerId: 'wt_int', targetStatus: 'INTEGRATED', dataRoot: wtData });
+      const wtRev = gitExec(wtCalc, 'rev-parse', 'HEAD');
+      verifyDelivery({
+        workspacePath: wtCalc,
+        action: 'record_manifest',
+        manifest: { revisionId: wtRev, gitHead: wtRev, changedFiles: ['calculator.cjs'], artifactPaths: [], environment: 'wt' },
+        dataRoot: wtData
+      });
+      verifyDelivery({
+        workspacePath: wtCalc,
+        action: 'record_tests',
+        tests: { testerWorkerId: 'wt_tester', revisionId: wtRev, summary: 'ok', suites: [{ name: 'wt', kind: 'regression', requirementIds: ['REQ-01'], passed: true, details: 'ok' }] },
+        dataRoot: wtData
+      });
+      verifyDelivery({
+        workspacePath: wtCalc,
+        action: 'record_review',
+        review: { reviewType: 'maintainer', reviewerWorkerId: 'wt_m', revisionId: wtRev, verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] },
+        dataRoot: wtData
+      });
+      verifyDelivery({
+        workspacePath: wtCalc,
+        action: 'record_review',
+        review: { reviewType: 'edge_cases', reviewerWorkerId: 'wt_e', revisionId: wtRev, verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] },
+        dataRoot: wtData
+      });
+      assert.equal(verifyDelivery({ workspacePath: wtCalc, action: 'evaluate', dataRoot: wtData }).verdict, 'VERIFIED');
+      fs.writeFileSync(path.join(wtCalc, 'constants.json'), '{"offset":-9}\n');
+      assert.equal(verifyDelivery({ workspacePath: wtCalc, action: 'evaluate', dataRoot: wtData }).verdict, 'OPEN');
+
+      const uiDir = path.join(tempRoot, 'ui-repo');
+      const uiData = path.join(tempRoot, 'ui-data');
+      fs.mkdirSync(uiDir, { recursive: true });
+      fs.mkdirSync(uiData, { recursive: true });
+      gitExec(uiDir, 'init', '-q');
+      gitExec(uiDir, 'commit', '-qm', 'Init', '--allow-empty');
+      const { previewFile } = bootstrapVerifiedBuild(uiDir, uiData, { hasUi: true });
+
+      const uc = ticketClaim({ workspacePath: uiDir, ticketId: 'T-1', workerId: 'ui_builder', role: 'specialist', dataRoot: uiData });
+      fs.writeFileSync(path.join(uiDir, 'calculator.cjs'), 'module.exports = (a, b) => a + b;\n');
+      fs.writeFileSync(previewFile, '<button>TAMPERED MID-FLIGHT</button>');
+      assertErrorCode(
+        () =>
+          ticketTransition({
+            workspacePath: uiDir,
+            ticketId: 'T-1',
+            leaseId: (uc.lease as { leaseId: string }).leaseId,
+            workerId: 'ui_builder',
+            targetStatus: 'IN_QA',
+            dataRoot: uiData
+          }),
+        'PREVIEW_CHANGED'
+      );
+      fs.writeFileSync(previewFile, '<button>1 + 2 = 3</button>');
+      ticketTransition({
+        workspacePath: uiDir,
+        ticketId: 'T-1',
+        leaseId: (uc.lease as { leaseId: string }).leaseId,
+        workerId: 'ui_builder',
+        targetStatus: 'IN_QA',
+        dataRoot: uiData
+      });
+      const uq = ticketClaim({ workspacePath: uiDir, ticketId: 'T-1', workerId: 'ui_qa', role: 'qa', dataRoot: uiData });
+      ticketTransition({ workspacePath: uiDir, ticketId: 'T-1', leaseId: (uq.lease as { leaseId: string }).leaseId, workerId: 'ui_qa', targetStatus: 'ACCEPTED', dataRoot: uiData });
+      const uiInt = ticketClaim({ workspacePath: uiDir, ticketId: 'T-1', workerId: 'ui_int', role: 'integrator', dataRoot: uiData });
+      ticketTransition({ workspacePath: uiDir, ticketId: 'T-1', leaseId: (uiInt.lease as { leaseId: string }).leaseId, workerId: 'ui_int', targetStatus: 'INTEGRATED', dataRoot: uiData });
+      gitExec(uiDir, 'add', '.');
+      gitExec(uiDir, 'commit', '-qm', 'UI build 1');
+      const uiRev1 = gitExec(uiDir, 'rev-parse', 'HEAD');
+
+      verifyDelivery({
+        workspacePath: uiDir,
+        action: 'record_manifest',
+        manifest: { revisionId: uiRev1, gitHead: uiRev1, changedFiles: ['calculator.cjs'], artifactPaths: [], environment: 'local' },
+        dataRoot: uiData
+      });
+      verifyDelivery({
+        workspacePath: uiDir,
+        action: 'record_tests',
+        tests: { testerWorkerId: 'ui_tester', revisionId: uiRev1, summary: 'ok', suites: [{ name: 'ui', kind: 'e2e', requirementIds: ['REQ-01'], passed: true, details: 'ok' }] },
+        dataRoot: uiData
+      });
+      verifyDelivery({
+        workspacePath: uiDir,
+        action: 'record_review',
+        review: { reviewType: 'maintainer', reviewerWorkerId: 'ui_m', revisionId: uiRev1, verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] },
+        dataRoot: uiData
+      });
+      verifyDelivery({
+        workspacePath: uiDir,
+        action: 'record_review',
+        review: { reviewType: 'edge_cases', reviewerWorkerId: 'ui_e', revisionId: uiRev1, verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] },
+        dataRoot: uiData
+      });
+
+      const allFalseRubric = {
+        previewFidelity: false,
+        visualHierarchyLayout: false,
+        typographyContrast: false,
+        realisticContentEdgeLengths: false,
+        completeUiStates: false,
+        responsiveKeyboardAccess: false,
+        responsivenessPlatformFit: false
+      };
+      const allTrueRubric = {
+        previewFidelity: true,
+        visualHierarchyLayout: true,
+        typographyContrast: true,
+        realisticContentEdgeLengths: true,
+        completeUiStates: true,
+        responsiveKeyboardAccess: true,
+        responsivenessPlatformFit: true
+      };
+
+      assertErrorCode(
+        () =>
+          verifyDelivery({
+            workspacePath: uiDir,
+            action: 'record_visual_qa',
+            visualQa: { reviewerWorkerId: 'ui_vis', revisionId: uiRev1, surface: 'webapp', applicable: false, rubric: allFalseRubric, findings: [] },
+            dataRoot: uiData
+          }),
+        'VISUAL_QA_REQUIRED_FOR_UI'
+      );
+      assertErrorCode(
+        () =>
+          verifyDelivery({
+            workspacePath: uiDir,
+            action: 'record_visual_qa',
+            visualQa: { reviewerWorkerId: 'ui_builder', revisionId: uiRev1, surface: 'webapp', applicable: true, rubric: allTrueRubric, findings: [] },
+            dataRoot: uiData
+          }),
+        'VISUAL_REVIEWER_NOT_INDEPENDENT'
+      );
+      const unverifiedSurfaceRes = verifyDelivery({
+        workspacePath: uiDir,
+        action: 'record_visual_qa',
+        visualQa: { reviewerWorkerId: 'ui_vis', revisionId: uiRev1, surface: 'UNVERIFIED_VISUAL', applicable: true, rubric: allTrueRubric, findings: [] },
+        dataRoot: uiData
+      });
+      assert.equal(unverifiedSurfaceRes.passed, false);
+      assert.equal(verifyDelivery({ workspacePath: uiDir, action: 'evaluate', dataRoot: uiData }).verdict, 'OPEN');
+
+      verifyDelivery({
+        workspacePath: uiDir,
+        action: 'record_visual_qa',
+        visualQa: { reviewerWorkerId: 'ui_vis', revisionId: uiRev1, surface: 'Desktop browser', applicable: true, rubric: allTrueRubric, findings: [] },
+        dataRoot: uiData
+      });
+      assert.equal(verifyDelivery({ workspacePath: uiDir, action: 'evaluate', dataRoot: uiData }).verdict, 'VERIFIED');
+
+      fs.writeFileSync(previewFile, '<button>Revised Layout</button>');
+      const urlProp = proposalCreate({
+        workspacePath: uiDir,
+        scopeSummary: 'URL preview check',
+        exclusions: [],
+        risks: [],
+        preview: {
+          kind: 'interactive_ui',
+          location: 'https://example.invalid/preview',
+          summary: 'Remote preview',
+          journeys: ['add'],
+          simulationsLabeled: true,
+          isolatedFromProduction: true
+        },
+        dataRoot: uiData
+      });
+      assert.equal(urlProp.previewVerificationMode, 'url_metadata_only');
+      assert.ok(String(urlProp.previewVerificationNote).includes('does not fetch'));
+
+      const prop2 = proposalCreate({
+        workspacePath: uiDir,
+        scopeSummary: 'Revised local layout',
+        exclusions: [],
+        risks: [],
+        preview: {
+          kind: 'interactive_ui',
+          location: previewFile,
+          summary: 'New local layout',
+          journeys: ['add'],
+          simulationsLabeled: true,
+          isolatedFromProduction: true
+        },
+        dataRoot: uiData
+      });
+      assert.equal(prop2.previewVerificationMode, 'file_bytes');
+      proposalApprove({ workspacePath: uiDir, proposalHash: prop2.proposalHash as string, approved: true, dataRoot: uiData });
+      assert.equal(verifyDelivery({ workspacePath: uiDir, action: 'evaluate', dataRoot: uiData }).verdict, 'OPEN');
+
+      const limDir = path.join(tempRoot, 'limit-repo');
+      const limData = path.join(tempRoot, 'limit-data');
+      fs.mkdirSync(limDir, { recursive: true });
+      fs.mkdirSync(limData, { recursive: true });
+      gitExec(limDir, 'init', '-q');
+      gitExec(limDir, 'commit', '-qm', 'Init', '--allow-empty');
+      fs.writeFileSync(path.join(limDir, 'SECONDNATURE.md'), '# SECONDNATURE.md\n\n## Structural Limits\n- Max concurrent workers: 1\n');
+      bootstrapVerifiedBuild(limDir, limData, { hasUi: false, twoTickets: true });
+
+      const limClaim1 = ticketClaim({ workspacePath: limDir, ticketId: 'T-1', workerId: 'w1', role: 'specialist', dataRoot: limData });
+      assertErrorCode(
+        () => ticketClaim({ workspacePath: limDir, ticketId: 'T-2', workerId: 'w2', role: 'specialist', dataRoot: limData }),
+        'CONCURRENCY_LIMIT_EXCEEDED'
+      );
+      projectStatus({ workspacePath: limDir, pausePhase: 'PAUSED_USER', dataRoot: limData });
+      const resumedSame = projectStatus({ workspacePath: limDir, resume: true, dataRoot: limData }).status as {
+        config: { structuralLimits: { maxConcurrentWorkers: number } };
+        proposal: { approved: boolean };
+      };
+      assert.equal(resumedSame.config.structuralLimits.maxConcurrentWorkers, 1);
+      assert.equal(resumedSame.proposal.approved, true);
+      assertErrorCode(
+        () => ticketClaim({ workspacePath: limDir, ticketId: 'T-2', workerId: 'w2', role: 'specialist', dataRoot: limData }),
+        'CONCURRENCY_LIMIT_EXCEEDED'
+      );
+
+      projectStatus({ workspacePath: limDir, pausePhase: 'PAUSED_USER', dataRoot: limData });
+      fs.writeFileSync(path.join(limDir, 'SECONDNATURE.md'), '# SECONDNATURE.md\n\n## Structural Limits\n- Max concurrent workers: 3\n');
+      const resumedRelaxed = projectStatus({ workspacePath: limDir, resume: true, dataRoot: limData }).status as {
+        phase: string;
+        config: { structuralLimits: { maxConcurrentWorkers: number } };
+        proposal: { approved: boolean; invalidatedReason: string | null };
+      };
+      assert.equal(resumedRelaxed.phase, 'CHANGE_REVIEW');
+      assert.equal(resumedRelaxed.proposal.approved, false);
+      assert.ok(resumedRelaxed.proposal.invalidatedReason);
+      assertErrorCode(
+        () =>
+          ticketTransition({
+            workspacePath: limDir,
+            ticketId: 'T-1',
+            leaseId: (limClaim1.lease as { leaseId: string }).leaseId,
+            workerId: 'w1',
+            targetStatus: 'IN_QA',
+            dataRoot: limData
+          }),
+        'PROJECT_PAUSED_OR_BLOCKED'
+      );
+
+      const reProp = proposalCreate({
+        workspacePath: limDir,
+        scopeSummary: 'Approved 3-worker limit',
+        exclusions: [],
+        risks: [],
+        preview: {
+          kind: 'nonvisual_demo',
+          location: path.join(limData, 'preview.txt'),
+          summary: 'Preview',
+          journeys: ['add'],
+          simulationsLabeled: true,
+          isolatedFromProduction: true
+        },
+        dataRoot: limData
+      });
+      proposalApprove({ workspacePath: limDir, proposalHash: reProp.proposalHash as string, approved: true, dataRoot: limData });
+      ticketClaim({ workspacePath: limDir, ticketId: 'T-1', workerId: 'w1', role: 'specialist', dataRoot: limData });
+      const secondAfterReapproval = ticketClaim({ workspacePath: limDir, ticketId: 'T-2', workerId: 'w2', role: 'specialist', dataRoot: limData });
+      assert.equal((secondAfterReapproval.ticket as { status: string }).status, 'IN_PROGRESS');
+
+      const tgDir = path.join(tempRoot, 'targeted-c-repo');
+      const tgData = path.join(tempRoot, 'targeted-c-data');
+      fs.mkdirSync(tgDir, { recursive: true });
+      fs.mkdirSync(tgData, { recursive: true });
+      gitExec(tgDir, 'init', '-q');
+      gitExec(tgDir, 'commit', '-qm', 'Init', '--allow-empty');
+      bootstrapVerifiedBuild(tgDir, tgData, { hasUi: false });
+      const runCycle = (code: string, workerSuffix: string) => {
+        const sc = ticketClaim({ workspacePath: tgDir, ticketId: 'T-1', workerId: `dev_${workerSuffix}`, role: 'specialist', dataRoot: tgData });
+        fs.writeFileSync(path.join(tgDir, 'calculator.cjs'), code);
+        ticketTransition({ workspacePath: tgDir, ticketId: 'T-1', leaseId: (sc.lease as { leaseId: string }).leaseId, workerId: `dev_${workerSuffix}`, targetStatus: 'IN_QA', dataRoot: tgData });
+        const qc = ticketClaim({ workspacePath: tgDir, ticketId: 'T-1', workerId: `qa_${workerSuffix}`, role: 'qa', dataRoot: tgData });
+        ticketTransition({ workspacePath: tgDir, ticketId: 'T-1', leaseId: (qc.lease as { leaseId: string }).leaseId, workerId: `qa_${workerSuffix}`, targetStatus: 'ACCEPTED', dataRoot: tgData });
+        const ic = ticketClaim({ workspacePath: tgDir, ticketId: 'T-1', workerId: `int_${workerSuffix}`, role: 'integrator', dataRoot: tgData });
+        ticketTransition({ workspacePath: tgDir, ticketId: 'T-1', leaseId: (ic.lease as { leaseId: string }).leaseId, workerId: `int_${workerSuffix}`, targetStatus: 'INTEGRATED', dataRoot: tgData });
+      };
+      runCycle('module.exports = (a, b) => a + b;\n', '1');
+      gitExec(tgDir, 'add', '.');
+      gitExec(tgDir, 'commit', '-qm', 'Commit A');
+      const revA = gitExec(tgDir, 'rev-parse', 'HEAD');
+      verifyDelivery({ workspacePath: tgDir, action: 'record_manifest', manifest: { revisionId: revA, gitHead: revA, changedFiles: ['calculator.cjs'], artifactPaths: [], environment: 'local' }, dataRoot: tgData });
+      verifyDelivery({ workspacePath: tgDir, action: 'record_tests', tests: { testerWorkerId: 't_a', revisionId: revA, summary: 'ok', suites: [{ name: 'sum', kind: 'regression', requirementIds: ['REQ-01'], passed: true, details: '3' }] }, dataRoot: tgData });
+      verifyDelivery({ workspacePath: tgDir, action: 'record_review', review: { reviewType: 'maintainer', reviewerWorkerId: 'm_a', revisionId: revA, verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] }, dataRoot: tgData });
+      verifyDelivery({ workspacePath: tgDir, action: 'record_review', review: { reviewType: 'edge_cases', reviewerWorkerId: 'e_a', revisionId: revA, verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] }, dataRoot: tgData });
+      assert.equal(verifyDelivery({ workspacePath: tgDir, action: 'evaluate', dataRoot: tgData }).verdict, 'VERIFIED');
+
+      ticketTransition({
+        workspacePath: tgDir,
+        ticketId: 'T-1',
+        workerId: 'int_1',
+        targetStatus: 'REOPENED',
+        summary: 'Rename parameters',
+        evidence: 'Clarity tweak',
+        reopenScope: 'targeted',
+        invalidateGates: ['maintainer'],
+        dataRoot: tgData
+      });
+      runCycle('module.exports = (x, y) => x + y;\n', '2');
+      gitExec(tgDir, 'add', '.');
+      gitExec(tgDir, 'commit', '-qm', 'Commit B');
+      const revB = gitExec(tgDir, 'rev-parse', 'HEAD');
+      verifyDelivery({ workspacePath: tgDir, action: 'record_manifest', manifest: { revisionId: revB, gitHead: revB, changedFiles: ['calculator.cjs'], artifactPaths: [], environment: 'local' }, dataRoot: tgData });
+      verifyDelivery({ workspacePath: tgDir, action: 'record_tests', tests: { testerWorkerId: 't_b', revisionId: revB, summary: 'ok', suites: [{ name: 'sum', kind: 'regression', requirementIds: ['REQ-01'], passed: true, details: '3' }] }, dataRoot: tgData });
+      verifyDelivery({ workspacePath: tgDir, action: 'record_review', review: { reviewType: 'maintainer', reviewerWorkerId: 'm_b', revisionId: revB, verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] }, dataRoot: tgData });
+      assert.equal(verifyDelivery({ workspacePath: tgDir, action: 'evaluate', dataRoot: tgData }).verdict, 'VERIFIED');
+      assert.equal(verifyDelivery({ workspacePath: tgDir, action: 'evaluate', dataRoot: tgData }).verdict, 'VERIFIED');
+
+      fs.writeFileSync(path.join(tgDir, 'other.cjs'), 'exports.extra = 1;\n');
+      gitExec(tgDir, 'add', '.');
+      gitExec(tgDir, 'commit', '-qm', 'Commit C');
+      const revC = gitExec(tgDir, 'rev-parse', 'HEAD');
+      verifyDelivery({ workspacePath: tgDir, action: 'record_manifest', manifest: { revisionId: revC, gitHead: revC, changedFiles: ['calculator.cjs', 'other.cjs'], artifactPaths: [], environment: 'local' }, dataRoot: tgData });
+      verifyDelivery({ workspacePath: tgDir, action: 'record_tests', tests: { testerWorkerId: 't_c', revisionId: revC, summary: 'ok', suites: [{ name: 'sum', kind: 'regression', requirementIds: ['REQ-01'], passed: true, details: '3' }] }, dataRoot: tgData });
+      verifyDelivery({ workspacePath: tgDir, action: 'record_review', review: { reviewType: 'maintainer', reviewerWorkerId: 'm_c', revisionId: revC, verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] }, dataRoot: tgData });
+      const evalC = verifyDelivery({ workspacePath: tgDir, action: 'evaluate', dataRoot: tgData });
+      assert.equal(evalC.verdict, 'OPEN');
+      assert.ok((evalC.unmetConditions as string[]).some((msg) => msg.includes('edge_cases')));
+
+      const tgPaths = getProjectPaths(tgDir, tgData);
+      const legacyState = loadProjectState(tgPaths);
+      assert.ok(legacyState && legacyState.deliveryManifest);
+      delete legacyState.deliveryManifest.proposalHash;
+      legacyState.phase = 'VERIFIED';
+      saveProjectState(tgPaths, legacyState);
+      const legacyStatus = projectStatus({ workspacePath: tgDir, dataRoot: tgData }).status as {
+        phase: string;
+        verification: { currentlyVerified: boolean; lastVerifiedDelivery: { revisionId: string } | null };
+      };
+      assert.equal(legacyStatus.phase, 'UNVERIFIED');
+      assert.equal(legacyStatus.verification.currentlyVerified, false);
+      assert.equal(legacyStatus.verification.lastVerifiedDelivery?.revisionId, revB);
+      const legacyEval = verifyDelivery({ workspacePath: tgDir, action: 'evaluate', dataRoot: tgData });
+      assert.equal(legacyEval.verdict, 'OPEN');
+      assert.ok((legacyEval.unmetConditions as string[]).some((msg) => msg.includes('missing proposal binding')));
+
+      const badGitDir = path.join(tempRoot, 'corrupt-git');
+      const badGitData = path.join(tempRoot, 'corrupt-git-data');
+      fs.mkdirSync(badGitDir, { recursive: true });
+      fs.mkdirSync(badGitData, { recursive: true });
+      gitExec(badGitDir, 'init', '-q');
+      gitExec(badGitDir, 'commit', '-qm', 'Base', '--allow-empty');
+      bootstrapVerifiedBuild(badGitDir, badGitData, { hasUi: false });
+      const bgc = ticketClaim({ workspacePath: badGitDir, ticketId: 'T-1', workerId: 'bg_dev', role: 'specialist', dataRoot: badGitData });
+      fs.writeFileSync(path.join(badGitDir, 'calculator.cjs'), 'module.exports = (a, b) => a + b;\n');
+      fs.writeFileSync(path.join(badGitDir, 'obsolete.cjs'), 'module.exports = 0;\n');
+      gitExec(badGitDir, 'add', '.');
+      gitExec(badGitDir, 'commit', '-qm', 'Add files');
+      fs.unlinkSync(path.join(badGitDir, 'obsolete.cjs'));
+      gitExec(badGitDir, 'add', '-A');
+      gitExec(badGitDir, 'commit', '-qm', 'Delete obsolete file');
+      ticketTransition({ workspacePath: badGitDir, ticketId: 'T-1', leaseId: (bgc.lease as { leaseId: string }).leaseId, workerId: 'bg_dev', targetStatus: 'IN_QA', dataRoot: badGitData });
+      const bgq = ticketClaim({ workspacePath: badGitDir, ticketId: 'T-1', workerId: 'bg_qa', role: 'qa', dataRoot: badGitData });
+      ticketTransition({ workspacePath: badGitDir, ticketId: 'T-1', leaseId: (bgq.lease as { leaseId: string }).leaseId, workerId: 'bg_qa', targetStatus: 'ACCEPTED', dataRoot: badGitData });
+      const bgi = ticketClaim({ workspacePath: badGitDir, ticketId: 'T-1', workerId: 'bg_int', role: 'integrator', dataRoot: badGitData });
+      ticketTransition({ workspacePath: badGitDir, ticketId: 'T-1', leaseId: (bgi.lease as { leaseId: string }).leaseId, workerId: 'bg_int', targetStatus: 'INTEGRATED', dataRoot: badGitData });
+      const delHead = gitExec(badGitDir, 'rev-parse', 'HEAD');
+      verifyDelivery({
+        workspacePath: badGitDir,
+        action: 'record_manifest',
+        manifest: { revisionId: delHead, gitHead: delHead, changedFiles: ['calculator.cjs', 'obsolete.cjs'], artifactPaths: [], environment: 'local' },
+        dataRoot: badGitData
+      });
+      verifyDelivery({
+        workspacePath: badGitDir,
+        action: 'record_tests',
+        tests: { testerWorkerId: 'bg_t', revisionId: delHead, summary: 'ok', suites: [{ name: 'sum', kind: 'regression', requirementIds: ['REQ-01'], passed: true, details: '3' }] },
+        dataRoot: badGitData
+      });
+      verifyDelivery({
+        workspacePath: badGitDir,
+        action: 'record_review',
+        review: { reviewType: 'maintainer', reviewerWorkerId: 'bg_m', revisionId: delHead, verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] },
+        dataRoot: badGitData
+      });
+      verifyDelivery({
+        workspacePath: badGitDir,
+        action: 'record_review',
+        review: { reviewType: 'edge_cases', reviewerWorkerId: 'bg_e', revisionId: delHead, verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] },
+        dataRoot: badGitData
+      });
+      assert.equal(verifyDelivery({ workspacePath: badGitDir, action: 'evaluate', dataRoot: badGitData }).verdict, 'VERIFIED');
+
+      fs.writeFileSync(path.join(badGitDir, '.git', 'HEAD'), 'corrupt-head-pointer\n');
+      const corruptEval = verifyDelivery({ workspacePath: badGitDir, action: 'evaluate', dataRoot: badGitData });
+      assert.equal(corruptEval.verdict, 'OPEN');
+      assert.ok((corruptEval.unmetConditions as string[]).some((msg) => msg.includes('Unable to verify live workspace snapshot')));
+      const corruptStatus = projectStatus({ workspacePath: badGitDir, dataRoot: badGitData }).status as {
+        phase: string;
+        verification: { currentlyVerified: boolean; snapshotError: string | null };
+      };
+      assert.equal(corruptStatus.phase, 'UNVERIFIED');
+      assert.equal(corruptStatus.verification.currentlyVerified, false);
+      assert.ok(corruptStatus.verification.snapshotError);
+    } finally {
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('blocks hygieneFiles narrowing, resume phase escalation, and post-approval craft policy weakening', () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-v012-adv-'));
+    const gitExec = (cwd: string, ...args: string[]): string =>
+      execFileSync('git', args, {
+        cwd,
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          GIT_AUTHOR_NAME: 'Secondnature Test',
+          GIT_AUTHOR_EMAIL: 'test@example.com',
+          GIT_COMMITTER_NAME: 'Secondnature Test',
+          GIT_COMMITTER_EMAIL: 'test@example.com'
+        }
+      }).trim();
+    try {
+      const repoDir = path.join(tempRoot, 'repo');
+      const dataRoot = path.join(tempRoot, 'data');
+      fs.mkdirSync(repoDir, { recursive: true });
+      fs.mkdirSync(dataRoot, { recursive: true });
+      gitExec(repoDir, 'init', '-q');
+      fs.writeFileSync(path.join(repoDir, 'legacy.cjs'), '// pre-existing untouched comment\nmodule.exports = 1;\n');
+      gitExec(repoDir, 'add', '.');
+      gitExec(repoDir, 'commit', '-qm', 'Baseline');
+
+      const previewFile = path.join(dataRoot, 'preview.txt');
+      fs.writeFileSync(previewFile, '1 + 2 = 3');
+      projectInit({
+        workspacePath: repoDir,
+        originalRequest: 'Build an addition calculator',
+        assignmentType: 'full_build',
+        hasUi: false,
+        initialRequirements: [{ id: 'REQ-01', text: 'Add 1 and 2 to return 3', acceptanceCriteria: ['1+2=3'] }],
+        dataRoot
+      });
+      planSubmit({
+        workspacePath: repoDir,
+        slot: 'A',
+        workerId: 'pa',
+        title: 'Plan A',
+        summary: 'Pure',
+        architecture: 'Pure function',
+        tradeOffs: [],
+        risks: [],
+        dependencies: [],
+        dataRoot
+      });
+      planSubmit({
+        workspacePath: repoDir,
+        slot: 'B',
+        workerId: 'pb',
+        title: 'Plan B',
+        summary: 'Class',
+        architecture: 'Class wrapper',
+        tradeOffs: [],
+        risks: [],
+        dependencies: [],
+        dataRoot
+      });
+      planFinalize({
+        workspacePath: repoDir,
+        action: 'record_review',
+        reviewerWorkerId: 'critic',
+        decision: 'select_A',
+        selectedTitle: 'Plan A',
+        selectedArchitecture: 'Pure function',
+        rationale: 'Direct',
+        criteriaAssessment: { simplicity: 'high' },
+        dataRoot
+      });
+      ticketUpsert({
+        workspacePath: repoDir,
+        tickets: [
+          {
+            id: 'T-1',
+            title: 'Calculator',
+            description: 'Add two numbers',
+            discipline: 'logic',
+            requirementIds: ['REQ-01'],
+            ownedPaths: ['calculator.cjs'],
+            acceptanceCriteria: ['1+2=3']
+          }
+        ],
+        dataRoot
+      });
+      const prop = proposalCreate({
+        workspacePath: repoDir,
+        scopeSummary: 'Calculator build',
+        exclusions: [],
+        risks: [],
+        preview: {
+          kind: 'nonvisual_demo',
+          location: previewFile,
+          summary: 'Calculator preview',
+          journeys: ['add 1 and 2'],
+          simulationsLabeled: true,
+          isolatedFromProduction: true
+        },
+        dataRoot
+      });
+      proposalApprove({
+        workspacePath: repoDir,
+        proposalHash: prop.proposalHash as string,
+        approved: true,
+        dataRoot
+      });
+
+      const claim = ticketClaim({
+        workspacePath: repoDir,
+        ticketId: 'T-1',
+        workerId: 'adv_dev',
+        role: 'specialist',
+        dataRoot
+      });
+      fs.writeFileSync(path.join(repoDir, 'calculator.cjs'), 'module.exports = (a, b) => a + b;\n');
+      ticketTransition({
+        workspacePath: repoDir,
+        ticketId: 'T-1',
+        leaseId: (claim.lease as { leaseId: string }).leaseId,
+        workerId: 'adv_dev',
+        targetStatus: 'IN_QA',
+        dataRoot
+      });
+      const qaClaim = ticketClaim({
+        workspacePath: repoDir,
+        ticketId: 'T-1',
+        workerId: 'adv_qa',
+        role: 'qa',
+        dataRoot
+      });
+      ticketTransition({
+        workspacePath: repoDir,
+        ticketId: 'T-1',
+        leaseId: (qaClaim.lease as { leaseId: string }).leaseId,
+        workerId: 'adv_qa',
+        targetStatus: 'ACCEPTED',
+        dataRoot
+      });
+      const intClaim = ticketClaim({
+        workspacePath: repoDir,
+        ticketId: 'T-1',
+        workerId: 'adv_int',
+        role: 'integrator',
+        dataRoot
+      });
+      ticketTransition({
+        workspacePath: repoDir,
+        ticketId: 'T-1',
+        leaseId: (intClaim.lease as { leaseId: string }).leaseId,
+        workerId: 'adv_int',
+        targetStatus: 'INTEGRATED',
+        dataRoot
+      });
+
+      fs.writeFileSync(path.join(repoDir, 'dirty.cjs'), '// sneaky comment\nmodule.exports = 2;\n');
+      gitExec(repoDir, 'add', '.');
+      gitExec(repoDir, 'commit', '-qm', 'Add clean and commented files');
+      const dirtyHead = gitExec(repoDir, 'rev-parse', 'HEAD');
+
+      verifyDelivery({
+        workspacePath: repoDir,
+        action: 'record_manifest',
+        manifest: {
+          revisionId: dirtyHead,
+          gitHead: dirtyHead,
+          changedFiles: ['calculator.cjs'],
+          artifactPaths: [],
+          environment: 'local'
+        },
+        dataRoot
+      });
+      verifyDelivery({
+        workspacePath: repoDir,
+        action: 'record_tests',
+        tests: {
+          testerWorkerId: 'adv_tester',
+          revisionId: dirtyHead,
+          summary: 'ok',
+          suites: [{ name: 'sum', kind: 'regression', requirementIds: ['REQ-01'], passed: true, details: 'ok' }]
+        },
+        dataRoot
+      });
+      verifyDelivery({
+        workspacePath: repoDir,
+        action: 'record_review',
+        review: {
+          reviewType: 'maintainer',
+          reviewerWorkerId: 'adv_m',
+          revisionId: dirtyHead,
+          verdict: 'approve',
+          productFidelityChecked: true,
+          engineeringEconomyChecked: true,
+          usabilityChecked: true,
+          findings: []
+        },
+        dataRoot
+      });
+      verifyDelivery({
+        workspacePath: repoDir,
+        action: 'record_review',
+        review: {
+          reviewType: 'edge_cases',
+          reviewerWorkerId: 'adv_e',
+          revisionId: dirtyHead,
+          verdict: 'approve',
+          productFidelityChecked: true,
+          engineeringEconomyChecked: true,
+          usabilityChecked: true,
+          findings: []
+        },
+        dataRoot
+      });
+
+      const resumeBeforeEval = projectStatus({ workspacePath: repoDir, resume: true, dataRoot }).status as {
+        phase: string;
+      };
+      assert.notEqual(resumeBeforeEval.phase, 'VERIFIED');
+
+      const narrowedEval = verifyDelivery({
+        workspacePath: repoDir,
+        action: 'evaluate',
+        hygieneFiles: ['calculator.cjs'],
+        dataRoot
+      });
+      assert.equal(narrowedEval.verdict, 'OPEN');
+      assert.ok(
+        (narrowedEval.unmetConditions as string[]).some((msg) => msg.includes('Stray code comments detected'))
+      );
+      const violations = (narrowedEval.hygieneReport as { commentViolations: Array<{ file: string }> })
+        .commentViolations;
+      assert.ok(violations.some((v) => v.file === 'dirty.cjs'));
+      assert.ok(!violations.some((v) => v.file === 'legacy.cjs'));
+
+      const emptyHygieneEval = verifyDelivery({
+        workspacePath: repoDir,
+        action: 'evaluate',
+        hygieneFiles: [],
+        dataRoot
+      });
+      assert.equal(emptyHygieneEval.verdict, 'OPEN');
+
+      const resumeAfterFailedEval = projectStatus({ workspacePath: repoDir, resume: true, dataRoot }).status as {
+        phase: string;
+      };
+      assert.notEqual(resumeAfterFailedEval.phase, 'VERIFIED');
+
+      fs.writeFileSync(path.join(repoDir, 'dirty.cjs'), 'module.exports = 2;\n');
+      gitExec(repoDir, 'add', '.');
+      gitExec(repoDir, 'commit', '-qm', 'Remove stray comment');
+      const cleanHead = gitExec(repoDir, 'rev-parse', 'HEAD');
+      verifyDelivery({
+        workspacePath: repoDir,
+        action: 'record_manifest',
+        manifest: {
+          revisionId: cleanHead,
+          gitHead: cleanHead,
+          changedFiles: ['calculator.cjs', 'dirty.cjs'],
+          artifactPaths: [],
+          environment: 'local'
+        },
+        dataRoot
+      });
+      verifyDelivery({
+        workspacePath: repoDir,
+        action: 'record_tests',
+        tests: {
+          testerWorkerId: 'adv_tester_2',
+          revisionId: cleanHead,
+          summary: 'ok',
+          suites: [{ name: 'sum', kind: 'regression', requirementIds: ['REQ-01'], passed: true, details: 'ok' }]
+        },
+        dataRoot
+      });
+      verifyDelivery({
+        workspacePath: repoDir,
+        action: 'record_review',
+        review: {
+          reviewType: 'maintainer',
+          reviewerWorkerId: 'adv_m_2',
+          revisionId: cleanHead,
+          verdict: 'approve',
+          productFidelityChecked: true,
+          engineeringEconomyChecked: true,
+          usabilityChecked: true,
+          findings: []
+        },
+        dataRoot
+      });
+      verifyDelivery({
+        workspacePath: repoDir,
+        action: 'record_review',
+        review: {
+          reviewType: 'edge_cases',
+          reviewerWorkerId: 'adv_e_2',
+          revisionId: cleanHead,
+          verdict: 'approve',
+          productFidelityChecked: true,
+          engineeringEconomyChecked: true,
+          usabilityChecked: true,
+          findings: []
+        },
+        dataRoot
+      });
+      const verifiedEval = verifyDelivery({ workspacePath: repoDir, action: 'evaluate', dataRoot });
+      assert.equal(verifiedEval.verdict, 'VERIFIED');
+
+      projectStatus({ workspacePath: repoDir, pausePhase: 'PAUSED_USER', dataRoot });
+      const resumedClean = projectStatus({ workspacePath: repoDir, resume: true, dataRoot }).status as {
+        phase: string;
+      };
+      assert.equal(resumedClean.phase, 'VERIFIED');
+
+      fs.writeFileSync(
+        path.join(repoDir, 'SECONDNATURE.md'),
+        '# Policy\n\n- Engineering profile: adaptive\n'
+      );
+      const resumedTampered = projectStatus({ workspacePath: repoDir, resume: true, dataRoot }).status as {
+        phase: string;
+        proposal: { approved: boolean; invalidatedReason: string | null };
+      };
+      assert.equal(resumedTampered.phase, 'CHANGE_REVIEW');
+      assert.equal(resumedTampered.proposal.approved, false);
+      assert.ok(resumedTampered.proposal.invalidatedReason?.includes('craft policy'));
+    } finally {
+      fs.rmSync(tempRoot, { recursive: true, force: true });
     }
   });
 });

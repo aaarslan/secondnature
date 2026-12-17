@@ -267,6 +267,7 @@ export interface ParsedAgentFrontmatter {
 
 export interface InstallRecord {
   pluginName: string;
+  host?: 'antigravity';
   version: string;
   mode: InstallMode;
   targetDir: string;

@@ -9,6 +9,7 @@ const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..
 const OUTPUT_DIR = path.join(REPO_ROOT, 'dist-release');
 
 const SKIPPED_NAMES = new Set(['.DS_Store', '.secondnature-install.json']);
+const EXECUTABLE_PATHS = new Set(['server/dist/cli.js', 'cli/cli.js']);
 const BINARY_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.ico', '.zip', '.woff', '.woff2']);
 const UNIVERSAL_SECRET_PATTERNS = [
   ['macos-home-path', /\/Users\/[A-Za-z0-9._-]+\//g],
@@ -40,7 +41,7 @@ function copyNormalizedTree(srcDir, dstDir, rootDir = dstDir) {
     } else if (entry.isFile()) {
       fs.copyFileSync(srcPath, dstPath);
       const rel = path.relative(rootDir, dstPath).split(path.sep).join('/');
-      fs.chmodSync(dstPath, rel === 'server/dist/cli.js' ? 0o755 : 0o644);
+      fs.chmodSync(dstPath, EXECUTABLE_PATHS.has(rel) ? 0o755 : 0o644);
     }
   }
 }
@@ -84,6 +85,7 @@ function scanTreeForLeaks(rootDir) {
 function createZip(sourceDir, zipPath) {
   fs.rmSync(zipPath, { force: true });
   execFileSync('zip', ['-X', '-r', '-q', zipPath, '.'], { cwd: sourceDir, stdio: 'inherit' });
+  execFileSync('unzip', ['-t', '-q', zipPath], { stdio: 'inherit' });
 }
 
 function extractZip(zipPath, targetDir) {
@@ -93,6 +95,56 @@ function extractZip(zipPath, targetDir) {
 
 function sha256File(filePath) {
   return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
+}
+
+function collectRelativeFiles(rootDir) {
+  const files = [];
+  const walk = (dir) => {
+    const entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(fullPath);
+      } else if (entry.isFile()) {
+        files.push(path.relative(rootDir, fullPath).split(path.sep).join('/'));
+      }
+    }
+  };
+  walk(rootDir);
+  return files;
+}
+
+function assertServerDistParity(dirA, dirB) {
+  const distA = path.join(dirA, 'server', 'dist');
+  const distB = path.join(dirB, 'server', 'dist');
+  const filesA = collectRelativeFiles(distA);
+  const filesB = collectRelativeFiles(distB);
+  if (JSON.stringify(filesA) !== JSON.stringify(filesB)) {
+    throw new Error(
+      `server/dist file lists diverged between bundles:\n  A: ${filesA.join(', ')}\n  B: ${filesB.join(', ')}`
+    );
+  }
+  for (const rel of filesA) {
+    const hashA = sha256File(path.join(distA, rel));
+    const hashB = sha256File(path.join(distB, rel));
+    if (hashA !== hashB) {
+      throw new Error(`server/dist/${rel} checksum diverged between Antigravity and Codex bundles`);
+    }
+  }
+}
+
+function verifyStandaloneCliDoctor(extractedDir, label) {
+  const cliPath = path.join(extractedDir, 'cli', 'cli.js');
+  const stdout = execFileSync(process.execPath, [cliPath, 'doctor', '--plugin-dir', extractedDir, '--json'], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+  const report = JSON.parse(stdout);
+  if (report.status !== 'available') {
+    throw new Error(
+      `${label} standalone cli/cli.js doctor reported status "${report.status}": ${(report.issues ?? []).join('; ')}`
+    );
+  }
 }
 
 function formatMiB(bytes) {
@@ -132,11 +184,6 @@ async function main() {
     scanTreeForLeaks(codexStage);
 
     fs.mkdirSync(OUTPUT_DIR, { recursive: true });
-    for (const entry of fs.readdirSync(OUTPUT_DIR, { withFileTypes: true })) {
-      if (entry.isFile() && /^secondnature-.*\.zip$/.test(entry.name)) {
-        fs.rmSync(path.join(OUTPUT_DIR, entry.name), { force: true });
-      }
-    }
     const antigravityZipName = `secondnature-antigravity-v${version}.zip`;
     const codexZipName = `secondnature-codex-v${version}.zip`;
     const antigravityZipPath = path.join(OUTPUT_DIR, antigravityZipName);
@@ -152,6 +199,7 @@ async function main() {
 
     scanTreeForLeaks(antigravityVerifyDir);
     scanTreeForLeaks(codexVerifyDir);
+    assertServerDistParity(antigravityVerifyDir, codexVerifyDir);
 
     const agyResult = validateAntigravityBundle(antigravityVerifyDir, { runAgyValidate: true });
     if (!agyResult.valid) {
@@ -162,6 +210,9 @@ async function main() {
     if (!codexResult.valid) {
       throw new Error(`Unpacked Codex ZIP failed validation:\n${codexResult.issues.join('\n')}`);
     }
+
+    verifyStandaloneCliDoctor(antigravityVerifyDir, 'Antigravity');
+    verifyStandaloneCliDoctor(codexVerifyDir, 'Codex');
 
     const artifacts = [
       { name: antigravityZipName, path: antigravityZipPath, checks: agyResult.checks.length },

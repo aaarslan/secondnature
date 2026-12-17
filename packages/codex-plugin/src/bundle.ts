@@ -75,11 +75,28 @@ export function findCodexPluginPackageRoot(): string {
   throw new Error('Unable to locate @secondnature/codex-plugin package root');
 }
 
+export function findPackagedBundleRoot(): string | undefined {
+  const currentDir = path.dirname(fileURLToPath(import.meta.url));
+  const parentDir = path.resolve(currentDir, '..');
+  if (
+    path.basename(currentDir) === 'cli' &&
+    fs.existsSync(path.join(parentDir, 'plugin.json')) &&
+    fs.existsSync(path.join(parentDir, 'mcp.json'))
+  ) {
+    return parentDir;
+  }
+  return undefined;
+}
+
 export function getDefaultBundleOutputDir(): string {
   return path.join(findCodexPluginPackageRoot(), 'dist', 'bundle');
 }
 
 export function getDefaultBundlePluginDir(): string {
+  const packagedRoot = findPackagedBundleRoot();
+  if (packagedRoot) {
+    return packagedRoot;
+  }
   return path.join(getDefaultBundleOutputDir(), PLUGIN_NAME);
 }
 
@@ -412,6 +429,33 @@ function createBundleMarketplaceCatalog(marketplaceName: string): MarketplaceCat
   };
 }
 
+function stageBundleCli(packageRoot: string, stagedPluginDir: string, version: string): void {
+  const distDir = path.join(packageRoot, 'dist');
+  const cliTargetDir = path.join(stagedPluginDir, 'cli');
+  fs.mkdirSync(cliTargetDir, { recursive: true });
+  const requiredModules = ['cli.js', 'installer.js', 'validation.js', 'types.js', 'bundle.js', 'index.js'];
+  for (const filename of requiredModules) {
+    const src = path.join(distDir, filename);
+    if (!fs.existsSync(src) || !fs.statSync(src).isFile()) {
+      throw new Error(`Missing compiled Codex CLI module at ${src}. Run "npm --workspace=@secondnature/codex-plugin run build" first.`);
+    }
+    const dst = path.join(cliTargetDir, filename);
+    fs.copyFileSync(src, dst);
+    fs.chmodSync(dst, filename === 'cli.js' ? 0o755 : 0o644);
+  }
+  const cliPackageJson = {
+    name: 'secondnature-codex-cli',
+    version,
+    private: true,
+    type: 'module'
+  };
+  fs.writeFileSync(
+    path.join(cliTargetDir, 'package.json'),
+    `${JSON.stringify(cliPackageJson, null, 2)}\n`,
+    'utf8'
+  );
+}
+
 export function buildCodexBundle(options: BuildOptions = {}): BuildResult {
   const packageRoot = findCodexPluginPackageRoot();
   const repoRoot = path.resolve(packageRoot, '..', '..');
@@ -421,7 +465,7 @@ export function buildCodexBundle(options: BuildOptions = {}): BuildResult {
   const methodologyDir = path.resolve(options.methodologyDir ?? path.join(repoRoot, 'packages', 'methodology'));
   const assetsDir = path.resolve(options.assetsDir ?? path.join(repoRoot, 'assets'));
   const outputDir = path.resolve(options.outputDir ?? getDefaultBundleOutputDir());
-  const version = options.version ?? pkgMeta.version ?? '0.1.1';
+  const version = options.version ?? pkgMeta.version ?? '0.1.2';
   const marketplaceName = normalizeMarketplaceName(options.marketplaceName) ?? MARKETPLACE_DEFAULT_NAME;
 
   const manifestPath = path.join(methodologyDir, 'manifest.json');
@@ -547,6 +591,7 @@ export function buildCodexBundle(options: BuildOptions = {}): BuildResult {
     }
 
     const bundledPackages = stageCoreServer(coreDir, path.join(stagedPluginDir, 'server'), version);
+    stageBundleCli(packageRoot, stagedPluginDir, version);
 
     const validation = validatePluginBundle(stagedPluginDir);
     if (!validation.valid) {

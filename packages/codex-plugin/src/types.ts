@@ -2,9 +2,9 @@ export const PLUGIN_NAME = 'secondnature';
 export const PLUGIN_DISPLAY_NAME = 'Secondnature';
 export const PLUGIN_SHORT_DESCRIPTION = 'Preview, build, and verify';
 export const PLUGIN_LONG_DESCRIPTION = [
-  'Secondnature brings structured software engineering workflows to your local coding assistant. Compare independent architecture plans, review an interactive preview locked to an approval hash before implementation starts, coordinate scoped development tasks, and evaluate completed work with end-of-phase testing, independent reviews, and live workspace digest checks.',
-  'Use the complete build workflow or invoke standalone research, design, review, and optimization skills. Project records are stored locally outside your repository.',
-  'Free, open source, and MIT-licensed. Requires Node.js 22 or later in a local execution environment.'
+  'Secondnature brings structured software engineering workflows to your local coding assistant. Compare independent architecture plans, review an interactive preview locked to an approval hash before implementation starts, coordinate scoped development tasks, and evaluate completed work with end-of-phase testing, independent reviews, and live workspace and artifact digest checks.',
+  'Use the complete build workflow or invoke standalone research, design, review, and optimization skills. Project records are stored locally outside your repository and containing Git worktree.',
+  'Free, open source, and MIT-licensed with no additional Secondnature subscription (standard host usage applies). Requires Node.js 22 or later in a local execution environment.'
 ].join('\n\n');
 export const PLUGIN_DESCRIPTION =
   'Structured software engineering workflow with blind competing plans, interactive preview approval, independent QA, and workspace-digest verification for local coding assistants.';
@@ -177,6 +177,7 @@ export interface InstalledAgentRecord {
 }
 
 export interface InstallRecord {
+  host?: 'codex';
   pluginName: string;
   version: string;
   mode: InstallMode;

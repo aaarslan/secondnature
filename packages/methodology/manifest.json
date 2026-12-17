@@ -1,5 +1,5 @@
 {
-  "version": "0.1.1",
+  "version": "0.1.2",
   "skills": [
     {
       "name": "secondnature",
@@ -31,7 +31,7 @@
     {
       "id": "orchestrator",
       "name": "Secondnature Orchestrator",
-      "description": "Primary conversation coordinator managing the 13-step Secondnature workflow, human approval gates, and clean context-rot-free summaries via secondnature-core MCP.",
+      "description": "Primary conversation coordinator managing the 13-step Secondnature workflow, human approval gates, and concise isolated-context summaries via secondnature-core MCP.",
       "path": "roles/orchestrator.md",
       "readOnly": false,
       "independent": false

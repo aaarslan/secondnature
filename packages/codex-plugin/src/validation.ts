@@ -801,13 +801,35 @@ export function validatePluginBundle(pluginDir: string): BundleValidationResult 
     }
   }
 
+  const cliDir = path.join(resolvedPluginDir, 'cli');
+  const cliEntrypoint = path.join(cliDir, 'cli.js');
+  const cliPackageJson = path.join(cliDir, 'package.json');
+  const requiresBundledCli = version !== undefined && version !== '0.1.0' && version !== '0.1.1';
+  if (fs.existsSync(cliDir)) {
+    const cliErrors: string[] = [];
+    if (!fs.existsSync(cliEntrypoint) || !fs.statSync(cliEntrypoint).isFile()) {
+      cliErrors.push('Missing bundled CLI entrypoint at cli/cli.js');
+    }
+    if (!fs.existsSync(cliPackageJson) || !fs.statSync(cliPackageJson).isFile()) {
+      cliErrors.push('Missing bundled CLI manifest at cli/package.json');
+    }
+    if (cliErrors.length === 0) {
+      recordCheck('bundle-cli', true, 'Standalone installer/doctor CLI verified at cli/cli.js');
+    } else {
+      recordCheck('bundle-cli', false, cliErrors.join('; '));
+    }
+  } else if (requiresBundledCli) {
+    recordCheck('bundle-cli', false, 'Missing standalone installer/doctor CLI directory at cli/');
+  }
+
   const portableScanFiles = [
     pluginJsonPath,
     compatPath,
     mcpPath,
     ...collectFilesRecursive(path.join(resolvedPluginDir, 'assets'), (p) => p.endsWith('.svg')),
     ...collectFilesRecursive(skillsDir, (p) => p.endsWith('.md') || p.endsWith('.html') || p.endsWith('.json')),
-    ...collectFilesRecursive(agentTemplatesDir, (p) => p.endsWith('.toml'))
+    ...collectFilesRecursive(agentTemplatesDir, (p) => p.endsWith('.toml')),
+    ...collectFilesRecursive(cliDir, (p) => p.endsWith('.js') || p.endsWith('.json'))
   ].filter((p) => fs.existsSync(p));
 
   const hardcodedPathFindings: string[] = [];

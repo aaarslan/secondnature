@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="light dark">
   <script>try{const s=localStorage.getItem('color-scheme');if(s==='light'||s==='dark')document.querySelector('meta[name="color-scheme"]').content=s;}catch{}</script>
   <title>Terms of Use — Secondnature</title>
-  <meta name="description" content="Open-source license terms, local execution responsibilities, and warranty notice for Secondnature.">
+  <meta name="description" content="Open-source MIT license terms, local execution responsibilities, host boundaries, and warranty notice for Secondnature.">
   <link rel="canonical" href="https://secondnature.dev/terms">
   <link rel="icon" type="image/svg+xml" href="/assets/icon.svg">
   <link rel="apple-touch-icon" href="/assets/icon.png">
@@ -24,7 +24,7 @@
       </a>
 
       <nav class="site-nav" aria-label="Primary">
-        <a href="/#workflow">Workflow</a>
+        <a href="/#demo">Demo</a>
         <a href="/#guardrails">Guardrails</a>
         <a href="/#install">Install</a>
         <a href="/support">Support</a>
@@ -71,7 +71,7 @@
         <section class="doc-card">
           <h2>2. Local execution and review responsibility</h2>
           <p>
-            Secondnature runs locally inside your coding host to structure planning, preview approval, implementation coordination, and delivery digest verification. While <code>secondnature-core</code> deterministically enforces workflow gates, approval hashes, and live workspace digests, generated code, test execution, and reviews are produced by AI models running under your host’s permissions.
+            Secondnature runs locally inside your coding host to structure planning, preview approval, implementation coordination, and live workspace and artifact digest verification. While <code>secondnature-core</code> deterministically checks external storage boundaries, approval hashes, reviewer distinctness, and workspace digests, generated code, test execution, and review judgment are produced by AI models running under your host’s permissions.
           </p>
           <p>
             You remain responsible for reviewing generated code, commands, dependencies, and previews before approving implementation, merging changes, or deploying software to production.
@@ -79,9 +79,9 @@
         </section>
 
         <section class="doc-card">
-          <h2>3. Independent third-party hosts</h2>
+          <h2>3. Independent third-party hosts and billing</h2>
           <p>
-            Secondnature is an independent open-source project and is not affiliated with, endorsed by, or sponsored by OpenAI or Google. Your use of Codex, ChatGPT, Google Antigravity, Node.js, or Git is governed by each respective provider’s terms, usage limits, and billing policies.
+            Secondnature is an independent open-source project and is not affiliated with, listed by, endorsed by, or sponsored by OpenAI or Google. Secondnature charges no separate subscription; your use of Codex, ChatGPT, Google Antigravity, Node.js, or Git — including model usage and quotas — is governed by each respective provider’s terms and billing policies.
           </p>
         </section>
 

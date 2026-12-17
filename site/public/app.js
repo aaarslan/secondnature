@@ -47,14 +47,31 @@ window.addEventListener('storage', (event) => {
 });
 
 function setupTabs(shell) {
-  const tablist = shell.querySelector('[role="tablist"]');
-  if (!tablist) {
+  const tablist = shell.querySelector(':scope > [role="tablist"]');
+  const panelContainer = shell.querySelector(':scope > .tabpanels');
+  if (!tablist || !panelContainer) {
     return;
   }
-  const tabs = [...tablist.querySelectorAll('[role="tab"]')];
-  const panels = [...shell.querySelectorAll('[role="tabpanel"]')];
+  const tabs = [...tablist.querySelectorAll(':scope > [role="tab"]')];
+  const panels = [...panelContainer.querySelectorAll(':scope > [role="tabpanel"]')];
+  const prevBtn = shell.querySelector(':scope > .demo-controls [data-step-nav="prev"]');
+  const nextBtn = shell.querySelector(':scope > .demo-controls [data-step-nav="next"]');
+  const stepCounter = shell.querySelector(':scope > .demo-controls [data-step-counter]');
+
+  function syncStepper(activeIndex) {
+    if (prevBtn instanceof HTMLButtonElement) {
+      prevBtn.disabled = activeIndex <= 0;
+    }
+    if (nextBtn instanceof HTMLButtonElement) {
+      nextBtn.disabled = activeIndex >= tabs.length - 1;
+    }
+    if (stepCounter) {
+      stepCounter.textContent = `Step ${activeIndex + 1} of ${tabs.length}`;
+    }
+  }
 
   function activateTab(selectedTab, shouldFocus) {
+    const activeIndex = tabs.indexOf(selectedTab);
     for (const tab of tabs) {
       const isSelected = tab === selectedTab;
       tab.setAttribute('aria-selected', String(isSelected));
@@ -71,14 +88,20 @@ function setupTabs(shell) {
         panel.removeAttribute('tabindex');
       }
     }
-    selectedTab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    syncStepper(activeIndex >= 0 ? activeIndex : 0);
+    selectedTab.scrollIntoView({ block: 'nearest', inline: 'nearest', container: 'nearest' });
     if (shouldFocus) {
       selectedTab.focus({ preventScroll: true });
     }
   }
 
-  for (const tab of tabs) {
+  let initialIndex = 0;
+  for (let i = 0; i < tabs.length; i += 1) {
+    const tab = tabs[i];
     const isInitial = tab.getAttribute('aria-selected') === 'true';
+    if (isInitial) {
+      initialIndex = i;
+    }
     tab.tabIndex = isInitial ? 0 : -1;
     tab.addEventListener('click', () => activateTab(tab, false));
     tab.addEventListener('keydown', (event) => {
@@ -99,6 +122,24 @@ function setupTabs(shell) {
         if (nextTab) {
           activateTab(nextTab, true);
         }
+      }
+    });
+  }
+  syncStepper(initialIndex);
+
+  if (prevBtn instanceof HTMLButtonElement) {
+    prevBtn.addEventListener('click', () => {
+      const current = tabs.findIndex((item) => item.getAttribute('aria-selected') === 'true');
+      if (current > 0) {
+        activateTab(tabs[current - 1], false);
+      }
+    });
+  }
+  if (nextBtn instanceof HTMLButtonElement) {
+    nextBtn.addEventListener('click', () => {
+      const current = tabs.findIndex((item) => item.getAttribute('aria-selected') === 'true');
+      if (current >= 0 && current < tabs.length - 1) {
+        activateTab(tabs[current + 1], false);
       }
     });
   }
@@ -155,9 +196,8 @@ function reportCopy(button, ok) {
 
 function legacyCopy(text) {
   const previousFocus = document.activeElement;
-  const field = Object.assign(document.createElement('textarea'), { value: text });
+  const field = Object.assign(document.createElement('textarea'), { value: text, className: 'sr-copy-field' });
   field.setAttribute('readonly', '');
-  field.style.cssText = 'position:fixed;inset-block-start:0;opacity:0';
   document.body.append(field);
   field.select();
   try {

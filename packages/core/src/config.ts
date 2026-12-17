@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -28,7 +29,16 @@ function parsePositiveInt(text: string): number | undefined {
 }
 
 function parseCommentPolicy(value: string): CommentPolicy | undefined {
-  const lower = value.toLowerCase();
+  const lower = value.trim().toLowerCase();
+  if (/^(?:none|zero|no comment)\b/.test(lower)) {
+    return 'none';
+  }
+  if (/^(?:minimal|sparse)\b/.test(lower)) {
+    return 'minimal';
+  }
+  if (/^(?:allow|allowed|yes|standard)\b/.test(lower)) {
+    return 'allowed';
+  }
   if (lower.includes('none') || lower.includes('zero') || lower.includes('no comment')) {
     return 'none';
   }
@@ -42,7 +52,13 @@ function parseCommentPolicy(value: string): CommentPolicy | undefined {
 }
 
 function parseTestingTiming(value: string): TestingTiming | undefined {
-  const lower = value.toLowerCase();
+  const lower = value.trim().toLowerCase();
+  if (/^(?:end of initial|end_of_initial|deferred)\b/.test(lower)) {
+    return 'end_of_initial_phase';
+  }
+  if (/^(?:continuous|per-ticket|per ticket)\b/.test(lower)) {
+    return 'continuous';
+  }
   if (lower.includes('end of initial') || lower.includes('end_of_initial') || lower.includes('deferred')) {
     return 'end_of_initial_phase';
   }
@@ -53,7 +69,16 @@ function parseTestingTiming(value: string): TestingTiming | undefined {
 }
 
 function parseEngineeringProfile(value: string): EngineeringProfile | undefined {
-  const lower = value.toLowerCase();
+  const lower = value.trim().toLowerCase();
+  if (/^strict\b/.test(lower)) {
+    return 'strict';
+  }
+  if (/^adaptive\b/.test(lower)) {
+    return 'adaptive';
+  }
+  if (/^custom\b/.test(lower)) {
+    return 'custom';
+  }
   if (lower.includes('adaptive') || lower.includes('convention') || lower.includes('repo')) {
     return 'adaptive';
   }
@@ -136,16 +161,35 @@ export function parseSecondnatureMarkdown(content: string, sourcePath?: string):
   if (sourcePath) {
     config.sourcePath = sourcePath;
   }
+  config.sourceHash = crypto.createHash('sha256').update(content).digest('hex');
 
   let explicitProfile: EngineeringProfile | undefined;
   let explicitCommentPolicy: CommentPolicy | undefined;
   let explicitTestingTiming: TestingTiming | undefined;
   let currentSection = '';
+  let inCodeFence = false;
+  let fenceChar = '';
   const lines = content.split(/\r?\n/);
 
   for (const rawLine of lines) {
     const trimmed = rawLine.trim();
     if (!trimmed) {
+      continue;
+    }
+
+    if (!inCodeFence) {
+      const openFence = trimmed.match(/^(`{3,}|~{3,})/);
+      if (openFence && openFence[1]) {
+        inCodeFence = true;
+        fenceChar = openFence[1][0] ?? '`';
+        continue;
+      }
+    } else {
+      const closeFence = fenceChar === '~' ? /^~{3,}\s*$/ : /^`{3,}\s*$/;
+      if (closeFence.test(trimmed)) {
+        inCodeFence = false;
+        fenceChar = '';
+      }
       continue;
     }
 
@@ -156,6 +200,15 @@ export function parseSecondnatureMarkdown(content: string, sourcePath?: string):
     }
 
     const cleaned = trimmed.replace(/^[-*]\s+/, '').trim();
+    const isReferenceSection =
+      currentSection.includes('reference') ||
+      currentSection.includes('precedence') ||
+      currentSection.includes('discovery');
+    if (isReferenceSection || cleaned.startsWith('`')) {
+      config.rawNotes.push(cleaned);
+      continue;
+    }
+
     const colonIdx = cleaned.indexOf(':');
     const key = colonIdx >= 0 ? cleaned.slice(0, colonIdx).trim().toLowerCase() : '';
     const value = colonIdx >= 0 ? cleaned.slice(colonIdx + 1).trim() : cleaned;

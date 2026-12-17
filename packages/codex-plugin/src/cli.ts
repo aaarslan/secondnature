@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { buildCodexBundle } from './bundle.js';
+import { buildCodexBundle, findPackagedBundleRoot } from './bundle.js';
 import {
   installCodexPlugin,
   runDoctor,
@@ -81,8 +81,8 @@ function printUsage(): void {
     'Usage: secondnature-codex <command> [options]',
     '',
     'Commands:',
-    '  build      Assemble dist/bundle/secondnature and local marketplace catalog',
-    '  install    Install Secondnature into a personal or repo Codex marketplace',
+    '  build      Assemble dist/bundle/secondnature and local marketplace catalog (source checkout only)',
+    '  install    Install Secondnature into personal (~/.agents/plugins) or repo (.codex/plugins) scope',
     '  upgrade    Upgrade an existing Secondnature install preserving private data',
     '  uninstall  Remove Secondnature files while preserving private project records',
     '  doctor     Inspect an installed plugin or standalone bundle directory',
@@ -91,7 +91,7 @@ function printUsage(): void {
     '  --mode <personal|repo>       Marketplace scope (default: personal)',
     '  --target-dir <dir>           Override target home or repository root',
     '  --marketplace-name <name>    Marketplace catalog name (default: secondnature)',
-    '  --bundle-dir <dir>           Path to built secondnature plugin bundle',
+    '  --bundle-dir <dir>           Path to built or extracted secondnature plugin bundle',
     '  --output <dir>               Output directory for build command',
     '  --plugin-dir <dir>           Inspect a standalone plugin directory with doctor',
     '  --with-agents                Opt in to installing/upgrading/removing .codex/agents/*.toml',
@@ -121,6 +121,11 @@ function main(): void {
   }
 
   if (command === 'build') {
+    if (findPackagedBundleRoot()) {
+      throw new Error(
+        'The "build" command requires a Secondnature source checkout. From an extracted release archive, use "install", "upgrade", "uninstall", or "doctor".'
+      );
+    }
     const result = buildCodexBundle({
       outputDir: getStringFlag(flags, 'output') ?? getStringFlag(flags, 'output-dir'),
       coreDir: getStringFlag(flags, 'core-dir'),

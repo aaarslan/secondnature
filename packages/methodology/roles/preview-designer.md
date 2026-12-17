@@ -46,7 +46,7 @@ Once the isolated preview is written and verified, submit (or hand off to the or
   - `journeys`: concrete list of user journeys and failure/recovery flows covered
   - `simulationsLabeled`: `true` (mandatory for UI previews)
   - `isolatedFromProduction`: `true` (mandatory for UI previews)
-  - `contentHash`: optional explicit hash (computed automatically by `secondnature-core` when `location` exists on disk)
+  - `contentHash`: optional explicit hash (for local files inside `recordPaths.previewsDir`, `secondnature-core` hashes the actual file bytes on disk and re-verifies them across approval, ticket transitions, and delivery evaluation; URL-only or non-file preview locations are recorded as metadata-only because remote bytes cannot be verified locally)
 
 ## Targeted Revisions
 

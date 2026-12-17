@@ -13,7 +13,7 @@
   <img src="https://img.shields.io/badge/Antigravity_App-Ready-15803D?style=flat-square" alt="Antigravity App Ready">
 </p>
 
-**Secondnature** turns the AI coding assistant you already use into a disciplined software team — inside **one conversation, in one host, with zero context rot**. Bring an idea and Secondnature runs primary-source research, blind competing architecture plans, an isolated interactive preview with exact-hash approval, clean zero-comment implementation, independent QA, end-of-phase high-value testing, two independent final reviews, and live running-app visual inspection. Free, MIT-licensed, and forkable, with no Secondnature cloud service, no extra subscription, and no separate API key.
+**Secondnature** turns the AI coding assistant you already use into a disciplined software team — inside **one conversation, in one host, with focused, isolated subagent contexts**. Bring an idea and Secondnature runs primary-source research, blind competing architecture plans, an isolated interactive preview with exact-hash approval, clean zero-comment implementation, independent QA, end-of-phase high-value testing, two independent final reviews, and live running-app visual inspection. Free, MIT-licensed, and forkable, with no Secondnature cloud service, no additional subscription, and no separate API key (standard host model usage still applies).
 
 ---
 
@@ -29,7 +29,7 @@ Most AI coding sessions jump straight into code, drift from the original request
 | Premature per-ticket unit tests that rot and stall builds | **Deferred end-of-phase high-value tests** — specialists build clean, settled interfaces first; once integrated, an independent tester authors real E2E journeys, boundary integration tests, failure/recovery checks, and focused regressions. |
 | Model rubber-stamps its own diff | **Independent QA + two verbatim final reviews** — `author != reviewer` is enforced on every ticket, followed by two isolated final reviewers running verbatim **Maintainer PR Review** and **Evidence-Based Edge-Case Discovery** prompts. |
 | Generic AI templates, broken states, or sterile boxes | **Live Visual UX/UI Inspection + AI Slop Audit** — inspects the actual running build against a 7-dimension rubric, the Shipped Product Test, and a 7-point AI Slop Audit across viewports, keyboard navigation, and light/dark themes. |
-| Context rot and markdown sprawl inside your repo | **Private 4-record anti-drift memory outside git** — `brief.md`, `decisions.md`, `plan.md`, and `tasks.json` live outside your repository so your git tree stays clean and every requirement traces to the delivered revision. |
+| Context bloat and markdown sprawl inside your repo | **Private 4-record anti-drift memory outside your Git worktree** — `brief.md`, `decisions.md`, `plan.md`, and `tasks.json` are enforced outside your workspace and containing Git worktree so your repo stays clean and every requirement traces to the delivered revision. |
 
 ---
 
@@ -68,30 +68,65 @@ flowchart LR
 - **Node.js >= 22.0.0** (pure ESM, zero native C++ addons)
 - **Local Codex** (`codex-cli` or Codex in the ChatGPT desktop app)
 
-### 1. Build and Package the Self-Contained Bundle
+### Route A — Install from a Release (v0.1.2+ Archive, No Source Checkout Required)
+
+1. **Download and verify checksums:** Download [`secondnature-codex-v0.1.2.zip`](https://github.com/aaarslan/secondnature/releases/download/v0.1.2/secondnature-codex-v0.1.2.zip) and [`SHA256SUMS.txt`](https://github.com/aaarslan/secondnature/releases/download/v0.1.2/SHA256SUMS.txt) from the [`v0.1.2` GitHub Release](https://github.com/aaarslan/secondnature/releases/tag/v0.1.2) into the same folder, verify the archive hash, and extract cleanly:
 
 ```bash
-npm install && npm run build && npm run package:codex
+# macOS
+shasum -a 256 -c --ignore-missing SHA256SUMS.txt
+# Linux
+sha256sum -c --ignore-missing SHA256SUMS.txt
+
+unzip secondnature-codex-v0.1.2.zip -d ./secondnature-codex-v0.1.2
+node ./secondnature-codex-v0.1.2/cli/cli.js doctor --plugin-dir ./secondnature-codex-v0.1.2
 ```
 
-This compiles `@secondnature/core` and `@secondnature/codex-plugin`, assembles the self-contained plugin at `packages/codex-plugin/dist/bundle/secondnature/` (including root `plugin.json`, `.codex-plugin/plugin.json` compatibility manifest, `mcp.json` launching `secondnature-core`, all 5 skills, staged references, and optional agent templates), generates the local marketplace catalog at `packages/codex-plugin/dist/bundle/.agents/plugins/marketplace.json`, and validates every manifest, entrypoint, and link.
-
-### 2. Install and Activate in Codex
-
-Install into either your **personal marketplace** (all local projects) or a **repository marketplace** (scoped to one project). Both modes preserve unrelated plugins already listed in `marketplace.json`.
-
-#### Option A — Personal Marketplace (All Projects)
+2. **Install into Personal Scope (all local projects) or Repository Scope (one project):**
 
 ```bash
+# Personal scope (~/.agents/plugins/secondnature + ~/.agents/plugins/marketplace.json)
+node ./secondnature-codex-v0.1.2/cli/cli.js install --mode personal --marketplace-name secondnature --with-agents
+codex plugin add secondnature@secondnature
+
+# Repository scope (<repo>/.codex/plugins/secondnature + <repo>/.agents/plugins/marketplace.json)
+node ./secondnature-codex-v0.1.2/cli/cli.js install --mode repo --target-dir /path/to/your-repo --marketplace-name secondnature --with-agents
+codex plugin marketplace add /path/to/your-repo
+codex plugin add secondnature@secondnature
+```
+
+- Repository mode installs Codex into `<repo>/.codex/plugins/secondnature/` (with `<repo>/.agents/plugins/marketplace.json` pointing to `./.codex/plugins/secondnature`), avoiding any collision with Google Antigravity workspace installs at `<repo>/.agents/plugins/secondnature/`.
+- `--with-agents` opts in to installing `.codex/agents/secondnature-*.toml` role templates without overwriting colliding non-Secondnature `.toml` files unless `--force` is passed.
+- In the **ChatGPT / Codex desktop app**, restart or refresh the local plugin picker after activating.
+- **First invocation:** Open your project in Codex and ask e.g. `Use Secondnature to design and build ...` (or narrow to `secondnature-research`, `secondnature-design`, `secondnature-review`, or `secondnature-optimize`).
+
+3. **Diagnose, Upgrade, Uninstall, and Recover (from an extracted v0.1.2 archive):**
+
+```bash
+# Verify installed state
+node ./secondnature-codex-v0.1.2/cli/cli.js doctor --mode personal
+node ./secondnature-codex-v0.1.2/cli/cli.js doctor --mode repo --target-dir /path/to/your-repo
+
+# Atomic upgrade (also migrates verified v0.1.1 repo installs from .agents/plugins/secondnature to .codex/plugins/secondnature)
+node ./secondnature-codex-v0.1.2/cli/cli.js upgrade --mode personal
+codex plugin remove secondnature@secondnature && codex plugin add secondnature@secondnature
+
+# Clean uninstall (add --with-agents to remove Secondnature-managed .toml templates)
+node ./secondnature-codex-v0.1.2/cli/cli.js uninstall --mode personal
+codex plugin remove secondnature@secondnature
+```
+
+- **Ownership & recovery safety:** Before mutating any target directory, the installer validates ownership via `.secondnature-install.json` and bundle structure, refusing symlinks, malformed records, foreign plugins, unknown directories, or cross-host installs without modifying them. Interrupted replacements roll back atomically from backup; run `doctor` to inspect leftover `.secondnature-staging-*` / `.secondnature-backup-*` entries if a process was killed externally.
+
+### Route B — Build from Source
+
+```bash
+npm ci && npm run build && npm run package:codex
 node packages/codex-plugin/dist/cli.js install --mode personal --marketplace-name secondnature --with-agents
 codex plugin add secondnature@secondnature
 ```
 
-- Writes the bundle to `~/.agents/plugins/secondnature/` and registers it in `~/.agents/plugins/marketplace.json` (auto-discovered by Codex).
-- `--marketplace-name` defaults to `secondnature` and is persisted in `.secondnature-install.json` for future `upgrade`, `doctor`, and `uninstall` runs.
-- `--with-agents` explicitly opts in to installing Secondnature's `.codex/agents/secondnature-*.toml` subagent role templates. Secondnature never writes `.codex/agents/` silently and backs off without overwriting colliding non-Secondnature `.toml` files unless you pass `--force`.
-
-#### Option B — Repository Marketplace (Single Project)
+For repository scope from source:
 
 ```bash
 node packages/codex-plugin/dist/cli.js install --mode repo --target-dir /path/to/your-repo --marketplace-name secondnature --with-agents
@@ -99,75 +134,66 @@ codex plugin marketplace add /path/to/your-repo
 codex plugin add secondnature@secondnature
 ```
 
-- Writes the bundle to `<repo>/.agents/plugins/secondnature/` and updates `<repo>/.agents/plugins/marketplace.json`.
-- Repository marketplaces are not auto-discovered by Codex and must be registered once with `codex plugin marketplace add <repo>`.
-- In the **ChatGPT / Codex desktop app**, restart or refresh the local plugin picker after activating.
-
-### 3. Verify, Upgrade, and Uninstall
-
-#### Health Check (`doctor`)
-
-```bash
-node packages/codex-plugin/dist/cli.js doctor --mode personal
-node packages/codex-plugin/dist/cli.js doctor --mode repo --target-dir /path/to/your-repo
-node packages/codex-plugin/dist/cli.js doctor --plugin-dir packages/codex-plugin/dist/bundle/secondnature
-```
-
-Reports `available`, `unavailable`, or `issues` across Node.js runtime, manifests, `mcp.json`, bundled `secondnature-core` server, skills, staged references, relative links, portable paths, optional agent templates, and marketplace registration.
-
-#### Upgrade (Preserves Project State)
-
-```bash
-npm run package:codex
-node packages/codex-plugin/dist/cli.js upgrade --mode personal
-codex plugin remove secondnature@secondnature && codex plugin add secondnature@secondnature
-```
-
-`upgrade` atomically replaces only Secondnature-owned plugin files and managed agent templates while keeping unrelated marketplace entries, `SECONDNATURE.md`, and private project records untouched. Because Codex caches installed plugin runtimes by version under `$CODEX_HOME/plugins/cache/`, run `codex plugin remove && codex plugin add` after an in-place upgrade to refresh the cache.
-
-#### Clean Uninstall
-
-```bash
-node packages/codex-plugin/dist/cli.js uninstall --mode personal
-codex plugin remove secondnature@secondnature
-```
-
-Pass `--with-agents` (or `--remove-agents`) to also delete Secondnature-owned `.codex/agents/secondnature-*.toml` files. Uninstalling strictly preserves private project records (`brief.md`, `decisions.md`, `plan.md`, `tasks.json`), `SECONDNATURE.md`, unrelated marketplace entries, and unrelated custom agents.
+`doctor`, `upgrade`, and `uninstall` accept the same flags via `node packages/codex-plugin/dist/cli.js <command>`. Uninstalling strictly preserves private project records (`brief.md`, `decisions.md`, `plan.md`, `tasks.json`), `SECONDNATURE.md`, unrelated marketplace entries, and unrelated custom agents.
 
 ---
 
 ## Quick Start (Google Antigravity App)
 
-> **Status:** Native Antigravity plugin packaging, strict `agy 1.5.31` schema validation (`0` errors, `0` warnings), bundled stdio MCP runtime, and **full live end-to-end Antigravity App qualification** (`0` bundled subagent crashes, metadata-only blind planners, human `proposalHash` approval gate, batched verification wave, targeted visual reopen, `0` comments, and authoritative `VERIFIED` delivery) are verified.
+> **Status:** Native Antigravity plugin packaging, strict `agy` schema validation (`0` errors, `0` warnings), bundled stdio MCP runtime, and standalone release CLI (`cli/cli.js` in `v0.1.2`) are verified locally. Full live end-to-end Antigravity App workflow qualification was previously completed on `v0.1.1` (`agy 1.5.31`).
 
-### 1. Build and Package the Native Bundle
+### Prerequisites
+
+- **Node.js >= 22.0.0** on `PATH`
+- **Google Antigravity** (App and/or `agy` CLI)
+
+### Route A — Install from a Release (v0.1.2+ Archive, No Source Checkout Required)
+
+1. **Download and verify checksums:** Download [`secondnature-antigravity-v0.1.2.zip`](https://github.com/aaarslan/secondnature/releases/download/v0.1.2/secondnature-antigravity-v0.1.2.zip) and [`SHA256SUMS.txt`](https://github.com/aaarslan/secondnature/releases/download/v0.1.2/SHA256SUMS.txt) from the [`v0.1.2` GitHub Release](https://github.com/aaarslan/secondnature/releases/tag/v0.1.2) into the same folder, verify the archive hash, and extract cleanly:
 
 ```bash
-npm install && npm run build && npm run package:antigravity
+# macOS
+shasum -a 256 -c --ignore-missing SHA256SUMS.txt
+# Linux
+sha256sum -c --ignore-missing SHA256SUMS.txt
+
+unzip secondnature-antigravity-v0.1.2.zip -d ./secondnature-antigravity-v0.1.2
+node ./secondnature-antigravity-v0.1.2/cli/cli.js doctor --plugin-dir ./secondnature-antigravity-v0.1.2
 ```
 
-This assembles the self-contained Antigravity plugin at `packages/antigravity-plugin/dist/bundle/secondnature/` (`plugin.json`, `assets/logo.svg`, `mcp_config.json` launching bundled `secondnature-core` under server key `secondnature` with 12 `sn_*` tools + 3 `secondnature://references/*` MCP resources, all 5 skills + staged references, all 14 `agents/secondnature-*.md` subagents with `inheritMcp: true` — keeping dynamically injected MCP tools out of static `tools:` frontmatter — `model: flash` for mechanical roles `ticket-planner`, `integrator`, and `ticket-qa`, `model: inherit` for architectural/coding/preview/review roles, read-only shell under `sandbox` for discovery/review/QA/visual roles, and shell-free blind planners, plus session-scoped `rules/AGENTS.md`) and validates it locally (including `agy plugin validate --strict --json` when `agy` is available).
-
-### 2. Install, Verify, Upgrade, and Uninstall
+2. **Install Globally or into a Workspace:**
 
 ```bash
 # Global install (~/.gemini/config/plugins/secondnature)
-node packages/antigravity-plugin/dist/cli.js install --mode global
+node ./secondnature-antigravity-v0.1.2/cli/cli.js install --mode global
 
 # Workspace install (<repo>/.agents/plugins/secondnature)
-node packages/antigravity-plugin/dist/cli.js install --mode workspace --target-dir /path/to/your-repo
-
-# Health check & strict Antigravity CLI validation
-node packages/antigravity-plugin/dist/cli.js doctor --plugin-dir packages/antigravity-plugin/dist/bundle/secondnature
-agy plugin validate --strict --json packages/antigravity-plugin/dist/bundle/secondnature
-
-# Upgrade (atomic swap) or clean uninstall
-node packages/antigravity-plugin/dist/cli.js upgrade --mode global
-node packages/antigravity-plugin/dist/cli.js uninstall --mode global
+node ./secondnature-antigravity-v0.1.2/cli/cli.js install --mode workspace --target-dir /path/to/your-repo
 ```
 
-- Manage or toggle the installed plugin from Antigravity's **Customizations** UI via `[Secondnature](customization://secondnature)` (keyed on the install directory name). Secondnature never reads or modifies `~/.gemini/config/config.json`.
-- `install`, `upgrade`, and `uninstall` strictly preserve unrelated plugins, `SECONDNATURE.md`, and private 4-record project state outside git.
+- **Activation & first invocation:** Manage or toggle the plugin in Antigravity's **Customizations** pane via `[Secondnature](customization://secondnature)` (keyed on the install directory name). Secondnature never reads or modifies `~/.gemini/config/config.json`. Start a session with e.g. `Use Secondnature to build ...`.
+- **Diagnose, upgrade, uninstall, and recovery:**
+
+```bash
+node ./secondnature-antigravity-v0.1.2/cli/cli.js doctor --mode global
+agy plugin validate --strict --json ~/.gemini/config/plugins/secondnature
+node ./secondnature-antigravity-v0.1.2/cli/cli.js upgrade --mode global
+node ./secondnature-antigravity-v0.1.2/cli/cli.js uninstall --mode global
+```
+
+- If a workspace still contains a legacy `v0.1.1` Codex repo install at `<repo>/.agents/plugins/secondnature`, the Antigravity installer refuses to overwrite or delete it, names `Secondnature for Codex` as the owner, and directs you to upgrade Codex to `v0.1.2` (moving Codex to `.codex/plugins/secondnature`), install Antigravity globally (`--mode global`), or pass a separate `--plugins-dir`.
+
+### Route B — Build from Source
+
+```bash
+npm ci && npm run build && npm run package:antigravity
+node packages/antigravity-plugin/dist/cli.js install --mode global
+# or workspace scope:
+node packages/antigravity-plugin/dist/cli.js install --mode workspace --target-dir /path/to/your-repo
+node packages/antigravity-plugin/dist/cli.js doctor --mode global
+```
+
+`install`, `upgrade`, and `uninstall` verify directory ownership before mutating, swap atomically with rollback protection, and strictly preserve unrelated plugins, `~/.gemini/config/config.json`, `SECONDNATURE.md`, and private 4-record project state outside your workspace and Git worktree.
 
 ---
 
@@ -194,8 +220,6 @@ Secondnature works out of the box with high-craft defaults. To tailor convention
 
 ## Code Craft
 - Engineering profile: strict
-- Comments in generated code: none
-- Testing timing: end of initial implementation phase
 - Prefer native platform tooling, existing repository conventions, and minimal dependencies
 
 ## Workflow & Autonomy
@@ -213,9 +237,9 @@ Secondnature works out of the box with high-craft defaults. To tailor convention
 - Lease TTL seconds: 1800
 ```
 
-- **Engineering profiles:** `strict` (default — zero comments in generated code because the code is the coding agent's memory and stale comments mislead implementation models, plus deferred end-of-phase high-value tests), `adaptive` (follows existing repository conventions with `allowed` comments and `continuous` testing), or `custom` (any explicit combination of comment and test overrides).
+- **Engineering profiles:** `strict` (default — sets `none` comments and deferred `end of initial implementation phase` testing), `adaptive` (changing `Engineering profile: strict` to `Engineering profile: adaptive` alone permits `allowed` comments and `continuous` testing; matching local repository conventions also depends on the coding agent), or `custom` (add explicit `Comments in generated code: none | minimal | allowed` and/or `Testing timing: end of initial implementation phase | continuous` lines to override the preset).
 
-**Precedence:** Host/OS permissions -> Explicit user request & approved requirements -> Hard structural safety ceilings -> `SECONDNATURE.md` preferences -> Built-in defaults. A specification sheet can tune craft style and bounded limits within safety ceilings, never grant missing host permissions, bypass approval, or mark an unperformed check complete.
+**Precedence:** Host/OS sandboxing, file/command permissions, and account billing/usage settings -> Explicit user request & approved requirements -> Hard structural safety ceilings enforced by `secondnature-core` -> `SECONDNATURE.md` preferences -> Built-in Secondnature defaults. A specification sheet can tune craft style and bounded limits within safety ceilings, never grant missing host permissions, bypass approval, or mark an unperformed check complete.
 
 ---
 
@@ -227,9 +251,9 @@ Secondnature splits into **three lean layers** (detailed in [ARCHITECTURE.md](AR
 2. **Layer 2 — `secondnature-core` (TypeScript / Node.js >= 22 stdio MCP):** 12 focused `sn_*` tools plus 3 MCP reference resources (`secondnature://references/{visual-ux-rubric,preview-shell,secondnature-config}`) managing deterministic state transitions, exact `recordPaths` / `deliveryManifestChangedFiles`, multi-run archiving (`startNewRun: true`) and in-place standalone-to-`full_build` upgrades, revision-bound approvals, sealed plan slots, file ownership locks, batched integrator sibling lease release, bounded retries with human `unblockTicketId` recovery for `ESCALATED` tickets, crash recovery, and diff-only static comment/bloat hygiene (JSX/CSS/shell/HTML accurate).
 3. **Layer 3 — Engineering Methodology & Craft:** Five progressive-disclosure skills, 14 specialist role prompts, the 7-dimension Visual UX/UI Rubric + AI Slop Audit, neutral interactive preview shell, and `SECONDNATURE.md` configuration.
 
-### Private 4-Record State (Outside Your Git Tree)
+### Private 4-Record State (Enforced Outside Your Workspace & Git Worktree)
 
-Project memory is stored atomically outside your repository (`$SECONDNATURE_DATA_DIR/projects/<repo-id>/`, `$PLUGIN_DATA/projects/<repo-id>/`, or `~/.local/share/secondnature/projects/<repo-id>/`) so Secondnature never clutters git status:
+Project memory is stored atomically outside your workspace and containing Git worktree (`$SECONDNATURE_DATA_DIR/projects/<repo-id>/`, `$PLUGIN_DATA/projects/<repo-id>/`, or `~/.local/share/secondnature/projects/<repo-id>/`). Before creating any directory, lock, preview, archive, or record, `secondnature-core` validates that the resolved storage root (including across symlinks and non-existing descendants) does not overlap the workspace, containing Git worktree, or `.git` directory, rejecting unsafe paths with `UNSAFE_DATA_ROOT` without deleting or silently moving legacy files:
 
 | Record | Contents |
 | --- | --- |
@@ -242,9 +266,9 @@ Project memory is stored atomically outside your repository (`$SECONDNATURE_DATA
 
 | Boundary | Enforced By | What It Covers |
 | --- | --- | --- |
-| **Workflow, approval & digest guardrails** | `secondnature-core` (deterministic) | Verbatim intent capture, multi-run archiving (`startNewRun: true`) & standalone-to-`full_build` upgrade, `proposalHash` approval lock with withdrawal revocation, live preview-file & scope-hash freshness checks, sealed Planner A/B slots, disjoint `ownedPaths` locks, batched integrator sibling lease release, `author != reviewer`, concurrency/depth/per-issue retry/reopen (`default 3`, ceiling `1–15`)/disk caps with human `unblockTicketId` recovery, live workspace + artifact content digest verification (`VERIFIED` invalidated immediately on uncommitted edits, artifact drift, or new commits), scoped `reopenScope: "targeted"` + `invalidateGates` verification carryover, crash-recovery lease reconciliation, and diff-only comment/bloat hygiene scanning. |
+| **Workflow, approval & digest guardrails** | `secondnature-core` (deterministic) | External storage enforcement (`UNSAFE_DATA_ROOT`), verbatim intent capture, multi-run archiving (`startNewRun: true`) & standalone-to-`full_build` upgrade, `proposalHash` approval lock binding claims, leases, and evidence (with withdrawal revocation, replacement invalidation, and live local preview byte verification — URL-only previews are labeled metadata-only), preserved approved `limitOverrides` across pause/resume/restart, sealed Planner A/B slots, disjoint `ownedPaths` locks, batched integrator sibling lease release, `author != reviewer` on Ticket QA and Visual QA (plus `hasUi: true` rejecting `applicable: false` and `UNVERIFIED_VISUAL`), concurrency/depth/per-issue retry/reopen (`default 3`, ceiling `1–15`)/disk caps with human `unblockTicketId` recovery, nested/linked Git worktree root digest resolution, readable declared `artifactPaths`, single-use `reopenScope: "targeted"` carryover bound to `(prior -> target, proposalHash, previewHash)`, live workspace + artifact digest verification at manifest capture, evidence recording, live `sn_project_status` inspection, and `evaluate` (detecting post-verification edits, missing/changed deliverables, or new commits and reporting `UNVERIFIED` / `OPEN`), conservative legacy record revalidation, crash-recovery lease reconciliation, and diff-only comment/bloat hygiene scanning. |
 | **Evidence substance** | Independent host subagents (pinned by core) | Running real test suites, reviewing code for defects/edge cases, and inspecting live rendered UIs. `secondnature-core` enforces reviewer independence, required check structure, and live digest match; the agents produce the underlying test and review evidence. |
-| **OS safety, execution & spend** | Host (Codex / Antigravity) & OS | OS sandboxing, filesystem/network/command approval prompts, subagent isolation, graphical browser surfaces, and account quotas/billing. Secondnature never enables overages, provisions paid services, or alters billing. |
+| **OS safety, execution & spend** | Host (Codex / Antigravity) & OS | OS sandboxing, filesystem/network/command approval prompts, subagent isolation, graphical browser surfaces, and account quotas/billing. Secondnature charges no additional subscription; standard host usage still applies, and Secondnature never enables overages, provisions paid services, or alters billing. |
 
 ### Verified Local Codex Findings (`codex-cli 0.177.4 / 0.178.0`)
 

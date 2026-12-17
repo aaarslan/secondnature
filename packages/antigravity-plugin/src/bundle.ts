@@ -234,11 +234,28 @@ export function findAntigravityPluginPackageRoot(): string {
   throw new Error('Unable to locate @secondnature/antigravity-plugin package root');
 }
 
+export function findPackagedBundleRoot(): string | undefined {
+  const currentDir = path.dirname(fileURLToPath(import.meta.url));
+  const parentDir = path.resolve(currentDir, '..');
+  if (
+    path.basename(currentDir) === 'cli' &&
+    fs.existsSync(path.join(parentDir, 'plugin.json')) &&
+    fs.existsSync(path.join(parentDir, 'mcp_config.json'))
+  ) {
+    return parentDir;
+  }
+  return undefined;
+}
+
 export function getDefaultBundleOutputDir(): string {
   return path.join(findAntigravityPluginPackageRoot(), 'dist', 'bundle');
 }
 
 export function getDefaultBundlePluginDir(): string {
+  const packagedRoot = findPackagedBundleRoot();
+  if (packagedRoot) {
+    return packagedRoot;
+  }
   return path.join(getDefaultBundleOutputDir(), PLUGIN_NAME);
 }
 
@@ -370,7 +387,7 @@ function renderPluginRulesMarkdown(): string {
     '',
     '- Never read, modify, or overwrite `~/.gemini/config/config.json`, and never call restricted Language Server mutation RPCs from terminal commands.',
     '- Direct users to manage this plugin via `[Secondnature](customization://secondnature)` (always keyed on the install directory name, never `plugin://`).',
-    '- Strictly preserve unrelated installed plugins, workspace `SECONDNATURE.md`, and private 4-record project state outside git.'
+    '- Strictly preserve unrelated installed plugins, workspace `SECONDNATURE.md`, and private 4-record project state outside the workspace and containing Git worktree.'
   ].join('\n') + '\n';
 }
 
@@ -384,13 +401,14 @@ function renderPluginReadme(version: string): string {
     '',
     '- **5 Skills:** `secondnature`, `secondnature-research`, `secondnature-design`, `secondnature-review`, and `secondnature-optimize`.',
     '- **14 Bundled Subagents:** Shell-free blind planners (`secondnature-planner-a`, `secondnature-planner-b`) and `secondnature-discipline-lead`, no-write read-only shell roles (`secondnature-researcher`, `secondnature-plan-critic`, `secondnature-ticket-planner`, `secondnature-final-review-maintainer`, `secondnature-final-review-edge-cases`, `secondnature-ticket-qa`, `secondnature-visual-ux-inspector`), and sandboxed builders (`secondnature-preview-designer`, `secondnature-specialist`, `secondnature-integrator`, `secondnature-e2e-tester`). All 14 set `inheritMcp: true` without listing dynamic MCP tool names in static `tools:` frontmatter; mechanical roles (`ticket-planner`, `integrator`, `ticket-qa`) use `model: flash` while architectural, coding, preview, and final review roles use `model: inherit`. Built-in `browser` capture is invoked directly by the top-level orchestrator.',
-    '- **MCP Server (`secondnature` -> runtime `secondnature_secondnature`):** Local Node.js >= 22 stdio `secondnature-core` server providing 12 deterministic `sn_*` workflow, approval, lease, review, and hygiene tools plus 3 MCP reference resources (`secondnature://references/{visual-ux-rubric,preview-shell,secondnature-config}`) with private 4-record state outside git.',
+    '- **MCP Server (`secondnature` -> runtime `secondnature_secondnature`):** Local Node.js >= 22 stdio `secondnature-core` server providing 12 deterministic `sn_*` workflow, approval, lease, review, and hygiene tools plus 3 MCP reference resources (`secondnature://references/{visual-ux-rubric,preview-shell,secondnature-config}`) with private 4-record state enforced outside the workspace and containing Git worktree.',
+    '- **Standalone CLI (`cli/cli.js`):** Self-contained `install`, `upgrade`, `uninstall`, and `doctor` commands runnable directly from an extracted release archive.',
     '- **Scoped Always-On Rules (`rules/AGENTS.md`):** Skill routing, active-session-only deterministic gates & craft defaults, and Antigravity lifecycle safety.',
     '',
     '## Requirements',
     '',
     '- Node.js >= 22.0.0 on `PATH`.',
-    '- Zero external API keys or cloud services required.',
+    '- No additional Secondnature subscription or external API keys required; standard host model usage still applies.',
     '',
     '## Documentation',
     '',
@@ -582,6 +600,35 @@ function createAntigravityMcpConfig(): AntigravityMcpConfigFile {
   };
 }
 
+function stageBundleCli(packageRoot: string, stagedPluginDir: string, version: string): void {
+  const distDir = path.join(packageRoot, 'dist');
+  const cliTargetDir = path.join(stagedPluginDir, 'cli');
+  fs.mkdirSync(cliTargetDir, { recursive: true });
+  const requiredModules = ['cli.js', 'installer.js', 'validation.js', 'types.js', 'bundle.js', 'index.js'];
+  for (const filename of requiredModules) {
+    const src = path.join(distDir, filename);
+    if (!fs.existsSync(src) || !fs.statSync(src).isFile()) {
+      throw new Error(
+        `Missing compiled Antigravity CLI module at ${src}. Run "npm --workspace=@secondnature/antigravity-plugin run build" first.`
+      );
+    }
+    const dst = path.join(cliTargetDir, filename);
+    fs.copyFileSync(src, dst);
+    fs.chmodSync(dst, filename === 'cli.js' ? 0o755 : 0o644);
+  }
+  const cliPackageJson = {
+    name: 'secondnature-antigravity-cli',
+    version,
+    private: true,
+    type: 'module'
+  };
+  fs.writeFileSync(
+    path.join(cliTargetDir, 'package.json'),
+    `${JSON.stringify(cliPackageJson, null, 2)}\n`,
+    'utf8'
+  );
+}
+
 export function buildAntigravityBundle(options: BuildOptions = {}): BuildResult {
   const packageRoot = findAntigravityPluginPackageRoot();
   const repoRoot = path.resolve(packageRoot, '..', '..');
@@ -591,7 +638,7 @@ export function buildAntigravityBundle(options: BuildOptions = {}): BuildResult 
   const methodologyDir = path.resolve(options.methodologyDir ?? path.join(repoRoot, 'packages', 'methodology'));
   const assetsDir = path.resolve(options.assetsDir ?? path.join(repoRoot, 'assets'));
   const outputDir = path.resolve(options.outputDir ?? getDefaultBundleOutputDir());
-  const version = options.version ?? pkgMeta.version ?? '0.1.1';
+  const version = options.version ?? pkgMeta.version ?? '0.1.2';
 
   const manifestPath = path.join(methodologyDir, 'manifest.json');
   if (!fs.existsSync(manifestPath)) {
@@ -717,6 +764,7 @@ export function buildAntigravityBundle(options: BuildOptions = {}): BuildResult 
     }
 
     const bundledPackages = stageCoreServer(coreDir, path.join(stagedPluginDir, 'server'), version);
+    stageBundleCli(packageRoot, stagedPluginDir, version);
 
     const validation = validateAntigravityBundle(stagedPluginDir, {
       runAgyValidate: options.runAgyValidate,

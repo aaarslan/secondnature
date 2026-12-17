@@ -2,7 +2,15 @@ import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { CommentPolicy, CommentViolation, DeliverySnapshot, GitBaseline, HygieneReport } from './types.js';
+import {
+  ArtifactIssue,
+  CommentPolicy,
+  CommentViolation,
+  DeliverySnapshot,
+  GitBaseline,
+  HygieneReport,
+  SecondnatureError
+} from './types.js';
 
 const C_STYLE_EXTENSIONS = new Set([
   '.ts',
@@ -777,17 +785,145 @@ export function measureWorkspaceFootprint(workspacePath: string): {
   return { diskUsageMb, duplicateRepoDirs, sourceFiles };
 }
 
-function runGitRaw(workspacePath: string, args: string[]): string | undefined {
+interface GitExecResult {
+  ok: boolean;
+  stdout: string;
+  stderr: string;
+  code?: string;
+  status?: number | null;
+}
+
+interface GitRepoContext {
+  isGitRepo: boolean;
+  topLevel?: string;
+  relPrefix: string;
+  gitDir?: string;
+  gitCommonDir?: string;
+}
+
+const MAX_SYMLINK_DEPTH = 40;
+
+function realpathNativeSafe(targetPath: string): string {
+  if (typeof fs.realpathSync.native === 'function') {
+    return fs.realpathSync.native(targetPath);
+  }
+  return fs.realpathSync(targetPath);
+}
+
+export function resolveRealOrNormalized(targetPath: string, depth = 0): string {
+  if (depth > MAX_SYMLINK_DEPTH) {
+    throw new SecondnatureError('SYMLINK_LOOP', 'Too many symbolic links encountered while resolving path.', {
+      targetPath
+    });
+  }
+  const resolved = path.resolve(targetPath);
+  const parsed = path.parse(resolved);
+  const segments = resolved.slice(parsed.root.length).split(path.sep).filter((segment) => segment.length > 0);
+  let current = parsed.root;
+
+  for (let i = 0; i < segments.length; i += 1) {
+    const segment = segments[i] as string;
+    const candidate = path.join(current, segment);
+    let stat: fs.Stats;
+    try {
+      stat = fs.lstatSync(candidate);
+    } catch (error) {
+      const err = error as NodeJS.ErrnoException;
+      if (err.code === 'ENOENT' || err.code === 'ENOTDIR') {
+        const remaining = segments.slice(i);
+        const base = fs.existsSync(current) ? realpathNativeSafe(current) : current;
+        return path.join(base, ...remaining);
+      }
+      throw error;
+    }
+
+    if (stat.isSymbolicLink()) {
+      const linkTarget = fs.readlinkSync(candidate);
+      const expanded = path.resolve(current, linkTarget);
+      const remaining = segments.slice(i + 1);
+      const combined = remaining.length > 0 ? path.join(expanded, ...remaining) : expanded;
+      return resolveRealOrNormalized(combined, depth + 1);
+    }
+
+    current = candidate;
+  }
+
   try {
-    return execFileSync('git', args, {
-      cwd: workspacePath,
+    return realpathNativeSafe(current);
+  } catch {
+    return current;
+  }
+}
+
+function normalizeForContainment(inputPath: string): string {
+  const normalized = path.resolve(inputPath);
+  if (process.platform === 'win32' || process.platform === 'darwin') {
+    return normalized.toLowerCase();
+  }
+  return normalized;
+}
+
+export function isPathInsideDir(targetPath: string, parentDir: string): boolean {
+  const rel = path.relative(normalizeForContainment(parentDir), normalizeForContainment(targetPath));
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+function findAncestorGitMarker(startDir: string): string | undefined {
+  let cursor = path.resolve(startDir);
+  while (true) {
+    const marker = path.join(cursor, '.git');
+    try {
+      fs.lstatSync(marker);
+      return cursor;
+    } catch {}
+    const parent = path.dirname(cursor);
+    if (parent === cursor) {
+      return undefined;
+    }
+    cursor = parent;
+  }
+}
+
+function runGitDetailed(cwd: string, args: string[]): GitExecResult {
+  try {
+    const stdout = execFileSync('git', args, {
+      cwd,
       encoding: 'utf8',
       maxBuffer: 16 * 1024 * 1024,
-      stdio: ['ignore', 'pipe', 'ignore']
+      stdio: ['ignore', 'pipe', 'pipe']
     });
-  } catch {
-    return undefined;
+    return { ok: true, stdout, stderr: '' };
+  } catch (error) {
+    const err = error as NodeJS.ErrnoException & {
+      stdout?: string | Buffer;
+      stderr?: string | Buffer;
+      status?: number | null;
+    };
+    const stdout =
+      typeof err.stdout === 'string'
+        ? err.stdout
+        : Buffer.isBuffer(err.stdout)
+          ? err.stdout.toString('utf8')
+          : '';
+    const stderr =
+      typeof err.stderr === 'string'
+        ? err.stderr
+        : Buffer.isBuffer(err.stderr)
+          ? err.stderr.toString('utf8')
+          : err.message ?? '';
+    return {
+      ok: false,
+      stdout,
+      stderr,
+      code: err.code,
+      status: err.status ?? null
+    };
   }
+}
+
+function runGitRaw(workspacePath: string, args: string[]): string | undefined {
+  const res = runGitDetailed(workspacePath, args);
+  return res.ok ? res.stdout : undefined;
 }
 
 function runGitReadOnly(workspacePath: string, args: string[]): string | undefined {
@@ -795,27 +931,144 @@ function runGitReadOnly(workspacePath: string, args: string[]): string | undefin
   return raw === undefined ? undefined : raw.trim();
 }
 
-function parsePorcelainPath(line: string): string | undefined {
-  if (line.length < 4) {
-    return undefined;
+function getGitRepoContext(workspacePath: string, strict: boolean): GitRepoContext {
+  const realWorkspace = resolveRealOrNormalized(workspacePath);
+  const ancestorGitRoot = findAncestorGitMarker(realWorkspace);
+  const insideRes = runGitDetailed(realWorkspace, ['rev-parse', '--is-inside-work-tree']);
+
+  if (!insideRes.ok) {
+    const notRepo = /not a git repository/i.test(insideRes.stderr);
+    if (strict && (ancestorGitRoot !== undefined || (!notRepo && insideRes.code !== 'ENOENT'))) {
+      throw new SecondnatureError(
+        'SNAPSHOT_FAILED',
+        `Failed to inspect Git repository state for workspace: ${insideRes.stderr.trim() || insideRes.code || 'git command failed'}`,
+        { workspacePath: realWorkspace, ancestorGitRoot: ancestorGitRoot ?? null }
+      );
+    }
+    if (ancestorGitRoot !== undefined) {
+      const realAncestor = resolveRealOrNormalized(ancestorGitRoot);
+      return {
+        isGitRepo: false,
+        topLevel: realAncestor,
+        relPrefix: path.relative(realAncestor, realWorkspace).replace(/\\/g, '/')
+      };
+    }
+    return { isGitRepo: false, relPrefix: '' };
   }
-  let raw = line.slice(3).trim();
-  if (!raw) {
-    return undefined;
+
+  if (insideRes.stdout.trim() !== 'true') {
+    return { isGitRepo: false, relPrefix: '' };
   }
-  if (raw.includes(' -> ')) {
-    raw = raw.split(' -> ').pop() ?? raw;
+
+  const topRes = runGitDetailed(realWorkspace, ['rev-parse', '--show-toplevel']);
+  if (!topRes.ok || !topRes.stdout.trim()) {
+    if (strict) {
+      throw new SecondnatureError(
+        'SNAPSHOT_FAILED',
+        `Failed to resolve Git worktree root: ${topRes.stderr.trim() || 'empty --show-toplevel'}`,
+        { workspacePath: realWorkspace }
+      );
+    }
+    return { isGitRepo: false, relPrefix: '' };
   }
-  if (raw.startsWith('"') && raw.endsWith('"') && raw.length >= 2) {
-    raw = raw.slice(1, -1);
+
+  const topLevel = resolveRealOrNormalized(topRes.stdout.trim());
+  const relPrefix = path.relative(topLevel, realWorkspace).replace(/\\/g, '/');
+  const gitDirRes = runGitDetailed(realWorkspace, ['rev-parse', '--git-dir']);
+  const gitCommonRes = runGitDetailed(realWorkspace, ['rev-parse', '--git-common-dir']);
+  const gitDir =
+    gitDirRes.ok && gitDirRes.stdout.trim()
+      ? resolveRealOrNormalized(path.resolve(realWorkspace, gitDirRes.stdout.trim()))
+      : undefined;
+  const gitCommonDir =
+    gitCommonRes.ok && gitCommonRes.stdout.trim()
+      ? resolveRealOrNormalized(path.resolve(realWorkspace, gitCommonRes.stdout.trim()))
+      : undefined;
+
+  return {
+    isGitRepo: true,
+    topLevel,
+    relPrefix: relPrefix === '.' ? '' : relPrefix,
+    gitDir,
+    gitCommonDir
+  };
+}
+
+export function findContainingGitRoots(workspacePath: string): {
+  isGitRepo: boolean;
+  worktreeRoot?: string;
+  gitDir?: string;
+  gitCommonDir?: string;
+  protectedRoots: string[];
+} {
+  const realWorkspace = resolveRealOrNormalized(workspacePath);
+  const ctx = getGitRepoContext(realWorkspace, false);
+  const protectedSet = new Set<string>([realWorkspace]);
+  if (ctx.topLevel) {
+    protectedSet.add(ctx.topLevel);
   }
-  return raw.replace(/\\/g, '/');
+  if (ctx.gitDir) {
+    protectedSet.add(ctx.gitDir);
+  }
+  if (ctx.gitCommonDir) {
+    protectedSet.add(ctx.gitCommonDir);
+  }
+  const ancestorGitRoot = findAncestorGitMarker(realWorkspace);
+  if (ancestorGitRoot) {
+    const realAncestor = resolveRealOrNormalized(ancestorGitRoot);
+    protectedSet.add(realAncestor);
+    const dotGitPath = path.join(realAncestor, '.git');
+    try {
+      const st = fs.lstatSync(dotGitPath);
+      if (st.isDirectory()) {
+        protectedSet.add(resolveRealOrNormalized(dotGitPath));
+      } else if (st.isFile()) {
+        const raw = fs.readFileSync(dotGitPath, 'utf8');
+        const match = raw.match(/^gitdir:\s*(.+)$/im);
+        if (match && match[1]) {
+          protectedSet.add(resolveRealOrNormalized(path.resolve(realAncestor, match[1].trim())));
+        }
+      }
+    } catch {}
+  }
+  return {
+    isGitRepo: ctx.isGitRepo,
+    worktreeRoot: ctx.topLevel,
+    gitDir: ctx.gitDir,
+    gitCommonDir: ctx.gitCommonDir,
+    protectedRoots: [...protectedSet]
+  };
+}
+
+function toWorkspaceRelativePath(gitRelPath: string, relPrefix: string): string | undefined {
+  const normalized = gitRelPath.replace(/\\/g, '/').replace(/^\/+/, '');
+  if (!relPrefix) {
+    return normalized;
+  }
+  if (normalized === relPrefix) {
+    return '.';
+  }
+  if (normalized.startsWith(`${relPrefix}/`)) {
+    return normalized.slice(relPrefix.length + 1);
+  }
+  return undefined;
+}
+
+function toGitRelativePath(workspaceRelPath: string, relPrefix: string): string {
+  const normalized = workspaceRelPath.replace(/\\/g, '/').replace(/^\.\//, '');
+  if (!relPrefix) {
+    return normalized;
+  }
+  if (normalized === '.' || normalized === '') {
+    return relPrefix;
+  }
+  return `${relPrefix}/${normalized}`;
 }
 
 export function captureGitBaseline(workspacePath: string): GitBaseline {
   const footprint = measureWorkspaceFootprint(workspacePath);
-  const inside = runGitReadOnly(workspacePath, ['rev-parse', '--is-inside-work-tree']);
-  if (inside !== 'true') {
+  const gitCtx = getGitRepoContext(workspacePath, false);
+  if (!gitCtx.isGitRepo || !gitCtx.topLevel) {
     return {
       isGitRepo: false,
       dirtyFiles: {},
@@ -824,21 +1077,22 @@ export function captureGitBaseline(workspacePath: string): GitBaseline {
     };
   }
 
-  const headCommit = runGitReadOnly(workspacePath, ['rev-parse', '--verify', '--quiet', 'HEAD']);
+  const headCommit = runGitReadOnly(gitCtx.topLevel, ['rev-parse', '--verify', '--quiet', 'HEAD']);
   const statusOutput =
-    runGitRaw(workspacePath, ['-c', 'core.quotepath=false', 'status', '--porcelain', '-uall']) ?? '';
+    runGitRaw(gitCtx.topLevel, ['-c', 'core.quotepath=false', 'status', '--porcelain=v1', '-z', '-uall']) ?? '';
   const dirtyFiles: Record<string, string> = {};
 
-  for (const line of statusOutput.split(/\r?\n/)) {
-    const rel = parsePorcelainPath(line);
-    if (!rel) {
-      continue;
-    }
-    const full = path.join(workspacePath, rel);
-    if (fs.existsSync(full) && fs.statSync(full).isFile()) {
-      dirtyFiles[rel] = sha256Hex(fs.readFileSync(full));
-    } else {
-      dirtyFiles[rel] = 'deleted';
+  for (const gitRel of parsePorcelainZ(statusOutput)) {
+    const full = path.join(gitCtx.topLevel, gitRel);
+    try {
+      const stat = fs.statSync(full);
+      if (stat.isFile()) {
+        dirtyFiles[gitRel] = sha256Hex(fs.readFileSync(full));
+      } else {
+        dirtyFiles[gitRel] = 'deleted';
+      }
+    } catch {
+      dirtyFiles[gitRel] = 'deleted';
     }
   }
 
@@ -855,62 +1109,83 @@ function getModifiedWorkspaceFiles(workspacePath: string, baseline: GitBaseline)
   if (!baseline.isGitRepo) {
     return undefined;
   }
+  const gitCtx = getGitRepoContext(workspacePath, false);
+  if (!gitCtx.isGitRepo || !gitCtx.topLevel) {
+    return undefined;
+  }
   const changed = new Set<string>();
+  const addIfInWorkspace = (gitRel: string): void => {
+    const wsRel = toWorkspaceRelativePath(gitRel, gitCtx.relPrefix);
+    if (wsRel && wsRel !== '.') {
+      changed.add(wsRel);
+    }
+  };
   const statusOutput =
-    runGitRaw(workspacePath, ['-c', 'core.quotepath=false', 'status', '--porcelain', '-uall']) ?? '';
-  for (const line of statusOutput.split(/\r?\n/)) {
-    const rel = parsePorcelainPath(line);
-    if (!rel) {
+    runGitRaw(gitCtx.topLevel, ['-c', 'core.quotepath=false', 'status', '--porcelain=v1', '-z', '-uall']) ?? '';
+  for (const gitRel of parsePorcelainZ(statusOutput)) {
+    const full = path.join(gitCtx.topLevel, gitRel);
+    try {
+      if (!fs.statSync(full).isFile()) {
+        continue;
+      }
+      const currentHash = sha256Hex(fs.readFileSync(full));
+      if (baseline.dirtyFiles[gitRel] !== currentHash) {
+        addIfInWorkspace(gitRel);
+      }
+    } catch {
       continue;
-    }
-    const full = path.join(workspacePath, rel);
-    if (!fs.existsSync(full) || !fs.statSync(full).isFile()) {
-      continue;
-    }
-    const currentHash = sha256Hex(fs.readFileSync(full));
-    if (baseline.dirtyFiles[rel] !== currentHash) {
-      changed.add(rel);
     }
   }
   if (baseline.headCommit) {
     const diffFromBaselineHead =
-      runGitRaw(workspacePath, ['-c', 'core.quotepath=false', 'diff', '--name-only', baseline.headCommit, 'HEAD']) ??
-      '';
-    for (const line of diffFromBaselineHead.split(/\r?\n/)) {
-      const rel = line.trim().replace(/\\/g, '/');
-      if (rel) {
-        changed.add(rel);
+      runGitRaw(gitCtx.topLevel, [
+        '-c',
+        'core.quotepath=false',
+        'diff',
+        '--name-only',
+        '-z',
+        baseline.headCommit,
+        'HEAD'
+      ]) ?? '';
+    for (const raw of diffFromBaselineHead.split('\0')) {
+      const gitRel = raw.trim().replace(/\\/g, '/');
+      if (gitRel) {
+        addIfInWorkspace(gitRel);
       }
     }
-  } else if (runGitReadOnly(workspacePath, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']) !== undefined) {
-    const trackedFiles = runGitRaw(workspacePath, ['-c', 'core.quotepath=false', 'ls-files']) ?? '';
-    for (const line of trackedFiles.split(/\r?\n/)) {
-      const rel = line.trim().replace(/\\/g, '/');
-      if (!rel) {
+  } else if (runGitReadOnly(gitCtx.topLevel, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']) !== undefined) {
+    const trackedFiles = runGitRaw(gitCtx.topLevel, ['-c', 'core.quotepath=false', 'ls-files', '-z']) ?? '';
+    for (const raw of trackedFiles.split('\0')) {
+      const gitRel = raw.trim().replace(/\\/g, '/');
+      if (!gitRel) {
         continue;
       }
-      const full = path.join(workspacePath, rel);
-      if (!fs.existsSync(full) || !fs.statSync(full).isFile()) {
+      const full = path.join(gitCtx.topLevel, gitRel);
+      try {
+        if (!fs.statSync(full).isFile()) {
+          continue;
+        }
+        const currentHash = sha256Hex(fs.readFileSync(full));
+        if (baseline.dirtyFiles[gitRel] !== currentHash) {
+          addIfInWorkspace(gitRel);
+        }
+      } catch {
         continue;
-      }
-      const currentHash = sha256Hex(fs.readFileSync(full));
-      if (baseline.dirtyFiles[rel] !== currentHash) {
-        changed.add(rel);
       }
     }
   }
   return changed;
 }
 
-function resolveDiffBaseRef(workspacePath: string, baseline: GitBaseline): string | undefined {
+function resolveDiffBaseRef(gitTopLevel: string, baseline: GitBaseline): string | undefined {
   if (
     baseline.headCommit &&
-    runGitReadOnly(workspacePath, ['rev-parse', '--verify', '--quiet', `${baseline.headCommit}^{commit}`]) !==
+    runGitReadOnly(gitTopLevel, ['rev-parse', '--verify', '--quiet', `${baseline.headCommit}^{commit}`]) !==
       undefined
   ) {
     return baseline.headCommit;
   }
-  if (runGitReadOnly(workspacePath, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']) !== undefined) {
+  if (runGitReadOnly(gitTopLevel, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']) !== undefined) {
     return 'HEAD';
   }
   return undefined;
@@ -942,20 +1217,25 @@ function getAddedLineNumbersForFile(
   if (!baseline.isGitRepo) {
     return undefined;
   }
-  const baseRef = resolveDiffBaseRef(workspacePath, baseline);
+  const gitCtx = getGitRepoContext(workspacePath, false);
+  if (!gitCtx.isGitRepo || !gitCtx.topLevel) {
+    return undefined;
+  }
+  const baseRef = resolveDiffBaseRef(gitCtx.topLevel, baseline);
   if (!baseRef) {
     return undefined;
   }
-  const inBaseCommit = runGitReadOnly(workspacePath, ['cat-file', '-e', `${baseRef}:${relPath}`]) !== undefined;
-  const isTracked = runGitReadOnly(workspacePath, ['ls-files', '--error-unmatch', '--', relPath]) !== undefined;
+  const gitRel = toGitRelativePath(relPath, gitCtx.relPrefix);
+  const inBaseCommit = runGitReadOnly(gitCtx.topLevel, ['cat-file', '-e', `${baseRef}:${gitRel}`]) !== undefined;
+  const isTracked = runGitReadOnly(gitCtx.topLevel, ['ls-files', '--error-unmatch', '--', gitRel]) !== undefined;
   if (!inBaseCommit || !isTracked) {
     return undefined;
   }
-  const diffOutput = runGitRaw(workspacePath, ['diff', '--unified=0', baseRef, '--', relPath]);
+  const diffOutput = runGitRaw(gitCtx.topLevel, ['diff', '--unified=0', baseRef, '--', gitRel]);
   if (diffOutput === undefined) {
     return undefined;
   }
-  if (!baseline.headCommit && !(relPath in baseline.dirtyFiles) && diffOutput.trim().length === 0) {
+  if (!baseline.headCommit && !(gitRel in baseline.dirtyFiles) && diffOutput.trim().length === 0) {
     return undefined;
   }
   return parseUnifiedZeroAddedLines(diffOutput);
@@ -1047,30 +1327,62 @@ export function normalizeRepoPath(workspacePath: string, inputPath: string): str
   return relative.replace(/\/+$/, '');
 }
 
-function hashPathForDigest(targetPath: string): string {
+function hashWorkspacePathForDigest(targetPath: string): string {
   let lstat: fs.Stats;
   try {
     lstat = fs.lstatSync(targetPath);
-  } catch {
-    return 'missing';
+  } catch (error) {
+    const err = error as NodeJS.ErrnoException;
+    if (err.code === 'ENOENT' || err.code === 'ENOTDIR') {
+      return 'missing';
+    }
+    throw new SecondnatureError(
+      'SNAPSHOT_FAILED',
+      `Failed to inspect workspace path for digest: ${targetPath} (${err.code ?? err.message})`,
+      { targetPath, errno: err.code ?? null }
+    );
   }
 
   if (lstat.isSymbolicLink()) {
     try {
       return `symlink:${fs.readlinkSync(targetPath)}`;
-    } catch {
-      return 'symlink:unreadable';
+    } catch (error) {
+      const err = error as NodeJS.ErrnoException;
+      throw new SecondnatureError(
+        'SNAPSHOT_FAILED',
+        `Failed to read symbolic link during snapshot: ${targetPath} (${err.code ?? err.message})`,
+        { targetPath, errno: err.code ?? null }
+      );
     }
   }
 
   if (lstat.isFile()) {
-    return `file:${sha256Hex(fs.readFileSync(targetPath))}`;
+    try {
+      return `file:${sha256Hex(fs.readFileSync(targetPath))}`;
+    } catch (error) {
+      const err = error as NodeJS.ErrnoException;
+      throw new SecondnatureError(
+        'SNAPSHOT_FAILED',
+        `Failed to read file during workspace snapshot: ${targetPath} (${err.code ?? err.message})`,
+        { targetPath, errno: err.code ?? null }
+      );
+    }
   }
 
   if (lstat.isDirectory()) {
     const entries: string[] = [];
     const walk = (dir: string): void => {
-      const children = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+      let children: fs.Dirent[];
+      try {
+        children = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+      } catch (error) {
+        const err = error as NodeJS.ErrnoException;
+        throw new SecondnatureError(
+          'SNAPSHOT_FAILED',
+          `Failed to list directory during workspace snapshot: ${dir} (${err.code ?? err.message})`,
+          { targetPath: dir, errno: err.code ?? null }
+        );
+      }
       for (const child of children) {
         if (child.name === '.git' || child.name === '.DS_Store') {
           continue;
@@ -1080,13 +1392,28 @@ function hashPathForDigest(targetPath: string): string {
         if (child.isSymbolicLink()) {
           try {
             entries.push(`${rel}:symlink:${fs.readlinkSync(full)}`);
-          } catch {
-            entries.push(`${rel}:symlink:unreadable`);
+          } catch (error) {
+            const err = error as NodeJS.ErrnoException;
+            throw new SecondnatureError(
+              'SNAPSHOT_FAILED',
+              `Failed to read symbolic link during snapshot: ${full} (${err.code ?? err.message})`,
+              { targetPath: full, errno: err.code ?? null }
+            );
           }
         } else if (child.isDirectory()) {
+          entries.push(`${rel}:dir`);
           walk(full);
         } else if (child.isFile()) {
-          entries.push(`${rel}:file:${sha256Hex(fs.readFileSync(full))}`);
+          try {
+            entries.push(`${rel}:file:${sha256Hex(fs.readFileSync(full))}`);
+          } catch (error) {
+            const err = error as NodeJS.ErrnoException;
+            throw new SecondnatureError(
+              'SNAPSHOT_FAILED',
+              `Failed to read file during snapshot: ${full} (${err.code ?? err.message})`,
+              { targetPath: full, errno: err.code ?? null }
+            );
+          }
         }
       }
     };
@@ -1095,6 +1422,173 @@ function hashPathForDigest(targetPath: string): string {
   }
 
   return 'other';
+}
+
+type ArtifactHashOutcome =
+  | { ok: true; hash: string }
+  | { ok: false; code: ArtifactIssue['code']; reason: string };
+
+function hashReadableArtifactTarget(
+  targetPath: string,
+  visitedRealDirs: Set<string>,
+  depth = 0
+): ArtifactHashOutcome {
+  if (depth > MAX_SYMLINK_DEPTH) {
+    return { ok: false, code: 'ARTIFACT_BROKEN_SYMLINK', reason: 'symbolic link loop detected' };
+  }
+  let lstat: fs.Stats;
+  try {
+    lstat = fs.lstatSync(targetPath);
+  } catch (error) {
+    const err = error as NodeJS.ErrnoException;
+    if (err.code === 'ENOENT' || err.code === 'ENOTDIR') {
+      return { ok: false, code: 'ARTIFACT_MISSING', reason: 'artifact does not exist' };
+    }
+    return {
+      ok: false,
+      code: 'ARTIFACT_UNREADABLE',
+      reason: `unable to stat artifact (${err.code ?? err.message})`
+    };
+  }
+
+  if (lstat.isSymbolicLink()) {
+    let linkTarget: string;
+    try {
+      linkTarget = fs.readlinkSync(targetPath);
+    } catch (error) {
+      const err = error as NodeJS.ErrnoException;
+      return {
+        ok: false,
+        code: 'ARTIFACT_UNREADABLE',
+        reason: `unable to read symlink (${err.code ?? err.message})`
+      };
+    }
+    let resolvedReal: string;
+    try {
+      fs.statSync(targetPath);
+      resolvedReal = realpathNativeSafe(targetPath);
+    } catch (error) {
+      const err = error as NodeJS.ErrnoException;
+      if (err.code === 'ENOENT' || err.code === 'ELOOP' || err.code === 'ENOTDIR') {
+        return {
+          ok: false,
+          code: 'ARTIFACT_BROKEN_SYMLINK',
+          reason: `broken symbolic link (${linkTarget})`
+        };
+      }
+      return {
+        ok: false,
+        code: 'ARTIFACT_UNREADABLE',
+        reason: `unreadable symbolic link target (${err.code ?? err.message})`
+      };
+    }
+    if (visitedRealDirs.has(resolvedReal)) {
+      return { ok: false, code: 'ARTIFACT_BROKEN_SYMLINK', reason: `cyclic symbolic link (${linkTarget})` };
+    }
+    const nextVisited = new Set(visitedRealDirs);
+    const targetOutcome = hashReadableArtifactTarget(resolvedReal, nextVisited, depth + 1);
+    if (!targetOutcome.ok) {
+      return targetOutcome;
+    }
+    return { ok: true, hash: `symlink(${linkTarget})->${targetOutcome.hash}` };
+  }
+
+  if (lstat.isFile()) {
+    try {
+      return { ok: true, hash: `file:${sha256Hex(fs.readFileSync(targetPath))}` };
+    } catch (error) {
+      const err = error as NodeJS.ErrnoException;
+      return {
+        ok: false,
+        code: 'ARTIFACT_UNREADABLE',
+        reason: `unable to read file (${err.code ?? err.message})`
+      };
+    }
+  }
+
+  if (lstat.isDirectory()) {
+    let realDir: string;
+    try {
+      realDir = realpathNativeSafe(targetPath);
+    } catch (error) {
+      const err = error as NodeJS.ErrnoException;
+      return {
+        ok: false,
+        code: 'ARTIFACT_UNREADABLE',
+        reason: `unable to resolve directory (${err.code ?? err.message})`
+      };
+    }
+    if (visitedRealDirs.has(realDir)) {
+      return { ok: false, code: 'ARTIFACT_BROKEN_SYMLINK', reason: 'cyclic directory reference' };
+    }
+    const nextVisited = new Set(visitedRealDirs);
+    nextVisited.add(realDir);
+
+    let children: fs.Dirent[];
+    try {
+      children = fs.readdirSync(targetPath, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    } catch (error) {
+      const err = error as NodeJS.ErrnoException;
+      return {
+        ok: false,
+        code: 'ARTIFACT_UNREADABLE',
+        reason: `unable to read directory (${err.code ?? err.message})`
+      };
+    }
+
+    const entries: string[] = [];
+    for (const child of children) {
+      const childPath = path.join(targetPath, child.name);
+      const outcome = hashReadableArtifactTarget(childPath, nextVisited, depth + 1);
+      if (!outcome.ok) {
+        return {
+          ok: false,
+          code: outcome.code,
+          reason: `${child.name}: ${outcome.reason}`
+        };
+      }
+      entries.push(`${child.name}:${outcome.hash}`);
+    }
+    return { ok: true, hash: `dir:${sha256Hex(entries.join('\n'))}` };
+  }
+
+  return { ok: false, code: 'ARTIFACT_UNSUPPORTED_TYPE', reason: 'artifact is not a regular file or directory' };
+}
+
+function hashDeclaredArtifacts(
+  workspacePath: string,
+  rawPaths: string[]
+): { artifactHashes: Record<string, string>; artifactIssues: ArtifactIssue[] } {
+  const entries = new Map<string, string>();
+  const issues: ArtifactIssue[] = [];
+
+  for (const raw of rawPaths) {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      continue;
+    }
+    const resolved = path.isAbsolute(trimmed) ? path.resolve(trimmed) : path.resolve(workspacePath, trimmed);
+    const rel = path.relative(workspacePath, resolved).replace(/\\/g, '/');
+    const key = rel === '' ? '.' : rel.startsWith('..') || path.isAbsolute(rel) ? resolved : rel;
+    const outcome = hashReadableArtifactTarget(resolved, new Set());
+    if (outcome.ok) {
+      entries.set(key, outcome.hash);
+    } else {
+      issues.push({
+        path: trimmed,
+        resolvedPath: resolved,
+        code: outcome.code,
+        reason: outcome.reason
+      });
+      entries.set(key, `invalid:${outcome.code}:${outcome.reason}`);
+    }
+  }
+
+  const sorted: Record<string, string> = {};
+  for (const key of [...entries.keys()].sort()) {
+    sorted[key] = entries.get(key) as string;
+  }
+  return { artifactHashes: sorted, artifactIssues: issues };
 }
 
 function parsePorcelainZ(raw: string): string[] {
@@ -1127,8 +1621,13 @@ function collectNonGitWorkspaceFileHashes(workspacePath: string): Record<string,
     let entries: fs.Dirent[];
     try {
       entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
-    } catch {
-      return;
+    } catch (error) {
+      const err = error as NodeJS.ErrnoException;
+      throw new SecondnatureError(
+        'SNAPSHOT_FAILED',
+        `Failed to read workspace directory during snapshot: ${dir} (${err.code ?? err.message})`,
+        { dir, errno: err.code ?? null }
+      );
     }
     for (const entry of entries) {
       if (entry.name === '.DS_Store') {
@@ -1137,18 +1636,19 @@ function collectNonGitWorkspaceFileHashes(workspacePath: string): Record<string,
       const fullPath = path.join(dir, entry.name);
       const rel = path.relative(workspacePath, fullPath).replace(/\\/g, '/');
       if (entry.isSymbolicLink()) {
-        hashes[rel] = hashPathForDigest(fullPath);
+        hashes[rel] = hashWorkspacePathForDigest(fullPath);
         continue;
       }
       if (entry.isDirectory()) {
         if (IGNORED_SCAN_DIRS.has(entry.name)) {
           continue;
         }
+        hashes[`${rel}/`] = 'dir';
         walk(fullPath);
         continue;
       }
       if (entry.isFile()) {
-        hashes[rel] = hashPathForDigest(fullPath);
+        hashes[rel] = hashWorkspacePathForDigest(fullPath);
       }
     }
   };
@@ -1160,7 +1660,7 @@ function collectNonGitWorkspaceFileHashes(workspacePath: string): Record<string,
   return sorted;
 }
 
-function hashDeclaredPaths(workspacePath: string, rawPaths: string[]): Record<string, string> {
+function hashDeclaredChangedPaths(workspacePath: string, rawPaths: string[]): Record<string, string> {
   const entries = new Map<string, string>();
   for (const raw of rawPaths) {
     const trimmed = raw.trim();
@@ -1170,7 +1670,7 @@ function hashDeclaredPaths(workspacePath: string, rawPaths: string[]): Record<st
     const resolved = path.isAbsolute(trimmed) ? path.resolve(trimmed) : path.resolve(workspacePath, trimmed);
     const rel = path.relative(workspacePath, resolved).replace(/\\/g, '/');
     const key = rel === '' ? '.' : rel.startsWith('..') || path.isAbsolute(rel) ? resolved : rel;
-    entries.set(key, hashPathForDigest(resolved));
+    entries.set(key, hashWorkspacePathForDigest(resolved));
   }
   const sorted: Record<string, string> = {};
   for (const key of [...entries.keys()].sort()) {
@@ -1185,28 +1685,83 @@ export function captureDeliverySnapshot(
   artifactPaths: string[] = []
 ): DeliverySnapshot {
   const capturedAt = new Date().toISOString();
-  const artifactHashes = hashDeclaredPaths(workspacePath, artifactPaths);
-  const declaredChangedHashes = hashDeclaredPaths(workspacePath, changedFiles);
+  const { artifactHashes, artifactIssues } = hashDeclaredArtifacts(workspacePath, artifactPaths);
+  const declaredChangedHashes = hashDeclaredChangedPaths(workspacePath, changedFiles);
   const artifactDigest = sha256Hex(JSON.stringify(artifactHashes));
-  const inside = runGitReadOnly(workspacePath, ['rev-parse', '--is-inside-work-tree']);
+  const gitCtx = getGitRepoContext(workspacePath, true);
 
-  if (inside === 'true') {
-    const gitHead = runGitReadOnly(workspacePath, ['rev-parse', '--verify', '--quiet', 'HEAD']);
-    const headTree = runGitReadOnly(workspacePath, ['rev-parse', '--verify', '--quiet', 'HEAD^{tree}']);
-    const statusRaw =
-      runGitRaw(workspacePath, ['-c', 'core.quotepath=false', 'status', '--porcelain=v1', '-z', '-uall']) ?? '';
-    const indexRaw = gitHead
-      ? runGitRaw(workspacePath, ['-c', 'core.quotepath=false', 'diff', '--cached', '--raw', '--no-renames', '-z']) ??
-        ''
-      : runGitRaw(workspacePath, ['-c', 'core.quotepath=false', 'ls-files', '--stage', '-z']) ?? '';
+  if (gitCtx.isGitRepo && gitCtx.topLevel) {
+    const headRes = runGitDetailed(gitCtx.topLevel, ['rev-parse', '--verify', '--quiet', 'HEAD']);
+    let gitHead: string | undefined;
+    let headTree: string | undefined;
+    if (headRes.ok && headRes.stdout.trim()) {
+      gitHead = headRes.stdout.trim();
+      const treeRes = runGitDetailed(gitCtx.topLevel, ['rev-parse', '--verify', '--quiet', 'HEAD^{tree}']);
+      if (!treeRes.ok || !treeRes.stdout.trim()) {
+        throw new SecondnatureError(
+          'SNAPSHOT_FAILED',
+          `Failed to resolve Git HEAD tree: ${treeRes.stderr.trim() || 'missing tree'}`,
+          { gitWorktreeRoot: gitCtx.topLevel }
+        );
+      }
+      headTree = treeRes.stdout.trim();
+    } else {
+      const symbolicRes = runGitDetailed(gitCtx.topLevel, ['symbolic-ref', '--quiet', 'HEAD']);
+      if (!symbolicRes.ok) {
+        throw new SecondnatureError(
+          'SNAPSHOT_FAILED',
+          `Failed to inspect Git HEAD state: ${headRes.stderr.trim() || symbolicRes.stderr.trim() || 'corrupt HEAD'}`,
+          { gitWorktreeRoot: gitCtx.topLevel }
+        );
+      }
+    }
+
+    const statusRes = runGitDetailed(gitCtx.topLevel, [
+      '-c',
+      'core.quotepath=false',
+      'status',
+      '--porcelain=v1',
+      '-z',
+      '-uall'
+    ]);
+    if (!statusRes.ok) {
+      throw new SecondnatureError(
+        'SNAPSHOT_FAILED',
+        `Failed to capture Git working-tree status: ${statusRes.stderr.trim() || 'git status failed'}`,
+        { gitWorktreeRoot: gitCtx.topLevel }
+      );
+    }
+
+    const indexRes = gitHead
+      ? runGitDetailed(gitCtx.topLevel, [
+          '-c',
+          'core.quotepath=false',
+          'diff',
+          '--cached',
+          '--raw',
+          '--no-renames',
+          '-z'
+        ])
+      : runGitDetailed(gitCtx.topLevel, ['-c', 'core.quotepath=false', 'ls-files', '--stage', '-z']);
+    if (!indexRes.ok) {
+      throw new SecondnatureError(
+        'SNAPSHOT_FAILED',
+        `Failed to capture Git index state: ${indexRes.stderr.trim() || 'git index inspection failed'}`,
+        { gitWorktreeRoot: gitCtx.topLevel }
+      );
+    }
+
+    const statusRaw = statusRes.stdout;
+    const indexRaw = indexRes.stdout;
     const dirtyPaths = parsePorcelainZ(statusRaw);
     const dirtyFileHashes: Record<string, string> = {};
-    for (const rel of dirtyPaths) {
-      dirtyFileHashes[rel] = hashPathForDigest(path.join(workspacePath, rel));
+    for (const gitRel of dirtyPaths) {
+      dirtyFileHashes[gitRel] = hashWorkspacePathForDigest(path.join(gitCtx.topLevel, gitRel));
     }
     const digest = sha256Hex(
       JSON.stringify({
         mode: 'git',
+        workspaceSubpath: gitCtx.relPrefix,
         gitHead: gitHead ?? null,
         headTree: headTree ?? null,
         statusHash: sha256Hex(statusRaw),
@@ -1220,11 +1775,13 @@ export function captureDeliverySnapshot(
       digest,
       artifactDigest,
       isGitRepo: true,
+      gitWorktreeRoot: gitCtx.topLevel,
       gitHead,
       headTree,
       dirty: dirtyPaths.length > 0,
       dirtyPaths,
       artifactHashes,
+      artifactIssues,
       capturedAt
     };
   }
@@ -1245,6 +1802,7 @@ export function captureDeliverySnapshot(
     dirty: false,
     dirtyPaths: [],
     artifactHashes,
+    artifactIssues,
     capturedAt
   };
 }

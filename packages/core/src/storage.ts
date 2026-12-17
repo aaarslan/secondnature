@@ -2,12 +2,19 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { sha256Hex } from './hygiene.js';
+import {
+  findContainingGitRoots,
+  isPathInsideDir,
+  resolveRealOrNormalized,
+  sha256Hex
+} from './hygiene.js';
 import { DEFAULT_STRUCTURAL_LIMITS, ProjectState, SecondnatureError } from './types.js';
 
 const LOCK_TIMEOUT_MS = 5000;
 const LOCK_STALE_MS = 30000;
 const LOCK_RETRY_MS = 25;
+
+export type DataRootSource = 'explicit' | 'SECONDNATURE_DATA_DIR' | 'PLUGIN_DATA' | 'default';
 
 export interface ProjectPaths {
   projectDir: string;
@@ -18,33 +25,94 @@ export interface ProjectPaths {
   lockPath: string;
   previewsDir: string;
   runsDir: string;
+  workspacePath?: string;
+  dataRoot?: string;
+  dataRootSource?: DataRootSource;
+}
+
+export function resolveDataRootWithSource(overrideRoot?: string): { root: string; source: DataRootSource } {
+  if (overrideRoot && overrideRoot.trim().length > 0) {
+    return { root: path.resolve(overrideRoot), source: 'explicit' };
+  }
+  if (process.env.SECONDNATURE_DATA_DIR && process.env.SECONDNATURE_DATA_DIR.trim().length > 0) {
+    return { root: path.resolve(process.env.SECONDNATURE_DATA_DIR), source: 'SECONDNATURE_DATA_DIR' };
+  }
+  if (process.env.PLUGIN_DATA && process.env.PLUGIN_DATA.trim().length > 0) {
+    return { root: path.resolve(process.env.PLUGIN_DATA), source: 'PLUGIN_DATA' };
+  }
+  return { root: path.join(os.homedir(), '.local', 'share', 'secondnature'), source: 'default' };
 }
 
 export function resolveDataRoot(overrideRoot?: string): string {
-  if (overrideRoot && overrideRoot.trim().length > 0) {
-    return path.resolve(overrideRoot);
-  }
-  if (process.env.SECONDNATURE_DATA_DIR && process.env.SECONDNATURE_DATA_DIR.trim().length > 0) {
-    return path.resolve(process.env.SECONDNATURE_DATA_DIR);
-  }
-  if (process.env.PLUGIN_DATA && process.env.PLUGIN_DATA.trim().length > 0) {
-    return path.resolve(process.env.PLUGIN_DATA);
-  }
-  return path.join(os.homedir(), '.local', 'share', 'secondnature');
+  return resolveDataRootWithSource(overrideRoot).root;
 }
 
 export function computeProjectId(workspacePath: string): string {
-  const real = fs.existsSync(workspacePath)
-    ? fs.realpathSync(workspacePath)
-    : path.resolve(workspacePath);
+  const real = resolveRealOrNormalized(workspacePath);
   return sha256Hex(real).slice(0, 16);
 }
 
+function formatDataRootSource(source: DataRootSource): string {
+  if (source === 'explicit') {
+    return 'explicit dataRoot / --data-dir';
+  }
+  if (source === 'default') {
+    return 'default (~/.local/share/secondnature)';
+  }
+  return `environment variable ${source}`;
+}
+
+export function assertExternalStoragePaths(
+  workspacePath: string,
+  dataRootPath: string,
+  source: DataRootSource,
+  paths: Pick<ProjectPaths, 'projectDir' | 'previewsDir' | 'runsDir' | 'lockPath' | 'tasksPath'>
+): void {
+  const gitRoots = findContainingGitRoots(workspacePath);
+  const realDataRoot = resolveRealOrNormalized(dataRootPath);
+  const candidateChecks: Array<{ label: string; realPath: string }> = [
+    { label: 'dataRoot', realPath: realDataRoot },
+    { label: 'projectDir', realPath: resolveRealOrNormalized(paths.projectDir) },
+    { label: 'previewsDir', realPath: resolveRealOrNormalized(paths.previewsDir) },
+    { label: 'runsDir', realPath: resolveRealOrNormalized(paths.runsDir) },
+    { label: 'lockPath', realPath: resolveRealOrNormalized(paths.lockPath) },
+    { label: 'tasksPath', realPath: resolveRealOrNormalized(paths.tasksPath) }
+  ];
+
+  for (const protectedRoot of gitRoots.protectedRoots) {
+    for (const candidate of candidateChecks) {
+      const insideProtected = isPathInsideDir(candidate.realPath, protectedRoot);
+      const encompassesProtected =
+        candidate.label === 'projectDir' && isPathInsideDir(protectedRoot, candidate.realPath);
+      if (insideProtected || encompassesProtected) {
+        const legacyExists = fs.existsSync(paths.tasksPath) || fs.existsSync(paths.projectDir);
+        const legacyGuidance = legacyExists
+          ? ' Existing files at that location were left untouched; move or back them up manually to an external directory outside the repository before resuming.'
+          : ' No directories, locks, or records were created.';
+        throw new SecondnatureError(
+          'UNSAFE_DATA_ROOT',
+          `Refusing to store Secondnature workflow state inside the workspace or containing Git worktree (${candidate.label} "${candidate.realPath}" overlaps protected root "${protectedRoot}", configured via ${formatDataRootSource(source)}). Configure an external directory outside the repository (for example, unset ${source === 'SECONDNATURE_DATA_DIR' || source === 'PLUGIN_DATA' ? source : 'SECONDNATURE_DATA_DIR'} or point it to ~/.local/share/secondnature).${legacyGuidance}`,
+          {
+            source,
+            configuredDataRoot: dataRootPath,
+            resolvedDataRoot: realDataRoot,
+            unsafeTarget: candidate.label,
+            unsafeResolvedPath: candidate.realPath,
+            protectedRoot,
+            gitWorktreeRoot: gitRoots.worktreeRoot ?? null,
+            legacyRecordsPresent: legacyExists
+          }
+        );
+      }
+    }
+  }
+}
+
 export function getProjectPaths(workspacePath: string, dataRoot?: string): ProjectPaths {
-  const root = resolveDataRoot(dataRoot);
+  const { root, source } = resolveDataRootWithSource(dataRoot);
   const projectId = computeProjectId(workspacePath);
   const projectDir = path.join(root, 'projects', projectId);
-  return {
+  const paths: ProjectPaths = {
     projectDir,
     briefPath: path.join(projectDir, 'brief.md'),
     decisionsPath: path.join(projectDir, 'decisions.md'),
@@ -52,16 +120,34 @@ export function getProjectPaths(workspacePath: string, dataRoot?: string): Proje
     tasksPath: path.join(projectDir, 'tasks.json'),
     lockPath: path.join(projectDir, '.lock'),
     previewsDir: path.join(projectDir, 'previews'),
-    runsDir: path.join(projectDir, 'runs')
+    runsDir: path.join(projectDir, 'runs'),
+    workspacePath: resolveRealOrNormalized(workspacePath),
+    dataRoot: root,
+    dataRootSource: source
   };
+  assertExternalStoragePaths(workspacePath, root, source, paths);
+  return paths;
+}
+
+function assertPathsSafeBeforeWrite(paths: ProjectPaths): void {
+  if (paths.workspacePath && paths.dataRoot) {
+    assertExternalStoragePaths(
+      paths.workspacePath,
+      paths.dataRoot,
+      paths.dataRootSource ?? 'explicit',
+      paths
+    );
+  }
 }
 
 export function ensureProjectLayout(paths: ProjectPaths): void {
+  assertPathsSafeBeforeWrite(paths);
   fs.mkdirSync(paths.projectDir, { recursive: true });
   fs.mkdirSync(paths.previewsDir, { recursive: true });
 }
 
 export function archiveCurrentRun(paths: ProjectPaths): string {
+  assertPathsSafeBeforeWrite(paths);
   const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
   const shortId = crypto.randomBytes(4).toString('hex');
   const runName = `${timestamp}-${shortId}`;
@@ -177,6 +263,7 @@ function sleepSync(ms: number): void {
 }
 
 export function withProjectLock<T>(paths: ProjectPaths, fn: () => T): T {
+  assertPathsSafeBeforeWrite(paths);
   fs.mkdirSync(paths.projectDir, { recursive: true });
   const deadline = Date.now() + LOCK_TIMEOUT_MS;
   let acquired = false;
@@ -389,6 +476,8 @@ export function renderPlanMarkdown(state: ProjectState): string {
       `- Isolated from production: \`${state.preview.isolatedFromProduction}\``,
       `- Simulations labeled: \`${state.preview.simulationsLabeled}\``,
       `- Content hash: \`${state.preview.contentHash}\``,
+      ...(state.preview.verificationMode ? [`- Verification mode: \`${state.preview.verificationMode}\``] : []),
+      ...(state.preview.verificationNote ? [`- Verification note: ${state.preview.verificationNote}`] : []),
       '',
       state.preview.summary,
       ''

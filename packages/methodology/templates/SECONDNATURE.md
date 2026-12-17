@@ -21,8 +21,6 @@ A specification sheet tailors craft style, stack preferences, and bounded limits
 ## Code Craft
 
 - Engineering profile: strict
-- Comments in generated code: none
-- Testing timing: end of initial implementation phase
 - Prefer native platform tooling, existing repository conventions, and minimal dependencies
 - Delete confirmed obsolete code within scope directly rather than archiving duplicate copies
 
@@ -58,8 +56,9 @@ A specification sheet tailors craft style, stack preferences, and bounded limits
 
 ## Configurable Values Reference
 
-- Supported engineering profiles — `strict` (default: zero comments and deferred end-of-phase testing because code is the coding agent's memory and stale comments can mislead implementation models), `adaptive` (follows existing repository conventions with `allowed` comments and `continuous` testing), or `custom` (any explicit combination of comment and testing overrides)
-- Supported code comment modes — `none` (default, keeps only mandatory legal/compiler directives), `minimal`, or `allowed`
-- Supported test schedule modes — `end of initial implementation phase` (default) or `continuous`
+- Supported engineering profiles — `strict` (default: `none` comments and `end of initial implementation phase` testing), `adaptive` (permits `allowed` comments and `continuous` testing; matching local repository conventions also depends on the coding agent), or `custom` (explicit combination via optional `Comments in generated code:` and `Testing timing:` lines below)
+- Optional explicit overrides (omit when using `strict` or `adaptive` directly; when present, they override the preset above and switch the effective profile to `custom` unless they match `strict` or `adaptive` exactly):
+  - `Comments in generated code: none | minimal | allowed` (`none` keeps only mandatory legal headers, shebangs, and compiler/linter directives)
+  - `Testing timing: end of initial implementation phase | continuous`
 - Supported workflow toggles — replace `always require` with `skip` only when intentionally opting out for a specialized workspace
 - Hard safety ceilings enforced by `secondnature-core` — concurrent workers `1-10`, delegation depth `1-4`, correction attempts `1-5` per issue, project reopens `1-15`, disk growth `32-2048 MB`, preview size `1-100 MB`, lease TTL `60-7200 s`

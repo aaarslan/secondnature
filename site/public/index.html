@@ -6,11 +6,11 @@
   <meta name="color-scheme" content="light dark">
   <script>try{const s=localStorage.getItem('color-scheme');if(s==='light'||s==='dark')document.querySelector('meta[name="color-scheme"]').content=s;}catch{}</script>
   <title>Secondnature — Give your coding agent a definition of done.</title>
-  <meta name="description" content="Turn a single request into a reviewed plan, an interactive preview locked to your approval, working software, and digest-verified proof that it meets your requirements. Free, MIT-licensed plugin for Local Codex and Google Antigravity.">
+  <meta name="description" content="Turn a single request into a reviewed plan, an isolated preview locked to your approval, working software, and live workspace-digest verification. Free, MIT-licensed plugin for Local Codex and Google Antigravity.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://secondnature.dev/">
   <meta property="og:title" content="Secondnature — Give your coding agent a definition of done.">
-  <meta property="og:description" content="Turn a single request into a reviewed plan, an interactive preview, working software, and evidence that it meets your requirements. Works locally with Codex and Google Antigravity.">
+  <meta property="og:description" content="Turn a single request into a reviewed plan, an isolated preview, working software, and live workspace-digest checks. Runs locally inside Codex and Google Antigravity.">
   <meta property="og:image" content="https://secondnature.dev/assets/banner.jpg">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Secondnature — Give your coding agent a definition of done.">
@@ -33,7 +33,7 @@
       </a>
 
       <nav class="site-nav" aria-label="Primary">
-        <a href="#workflow">Workflow</a>
+        <a href="#demo">Demo</a>
         <a href="#guardrails">Guardrails</a>
         <a href="#install">Install</a>
         <a href="#customize">Customize</a>
@@ -74,11 +74,11 @@
           <p class="eyebrow">MIT Open Source · Local Codex &amp; Google Antigravity</p>
           <h1>Give your coding agent a definition of done.</h1>
           <p class="hero-lead">
-            Turn a single request into a reviewed architecture plan, an interactive preview locked to your approval, working software, and verifiable proof that it meets your requirements — running locally inside the assistant you already use.
+            Compare independent plans, approve an isolated preview locked to a hash before coding starts, run independent QA and reviews, and catch post-verification file drift before calling work done — running locally inside Codex or Google Antigravity.
           </p>
           <div class="hero-cta">
             <a class="btn btn-primary" href="#install">Install Secondnature</a>
-            <a class="btn btn-secondary" href="#workflow">See how it works</a>
+            <a class="btn btn-secondary" href="#demo">See the digest gate in action</a>
           </div>
           <dl class="hero-facts" aria-label="Core specifications">
             <div>
@@ -90,12 +90,12 @@
               <dd>Node.js &ge; 22 · Stdio MCP</dd>
             </div>
             <div>
-              <dt>Extra billing</dt>
-              <dd>Zero · MIT Licensed</dd>
+              <dt>Pricing</dt>
+              <dd>MIT · No Secondnature fee</dd>
             </div>
             <div>
-              <dt>Repo clutter</dt>
-              <dd>Zero · Private state</dd>
+              <dt>Project state</dt>
+              <dd>Enforced outside Git worktree</dd>
             </div>
           </dl>
         </div>
@@ -113,135 +113,186 @@
       </div>
     </section>
 
-    <section class="section" id="workflow" aria-labelledby="workflow-heading">
+    <section class="section" id="demo" aria-labelledby="demo-heading">
       <div class="container">
         <div class="section-head">
-          <h2 id="workflow-heading">How one request becomes verified software</h2>
+          <h2 id="demo-heading">Watch the digest gate catch a silent regression</h2>
           <p>
-            Heavy discovery, planning, coding, testing, and review run in clean isolated subagents while your main conversation stays calm, concise, and anchored to your verbatim request.
+            In a nested monorepo package (<code>packages/calculator</code>), editing an already-dirty dependency leaves <code>git status --porcelain</code> looking identical while breaking runtime math. Step through how Secondnature v0.1.2 catches it, refuses stale <code>VERIFIED</code> status, and re-verifies after repair.
           </p>
         </div>
 
-        <div class="tabs-shell" data-tabs="workflow">
-          <div class="tablist" role="tablist" focusgroup="tablist nomemory" aria-label="Secondnature engineering stages">
-            <button type="button" role="tab" id="wf-tab-1" aria-selected="true" focusgroupstart>1. Intake &amp; Research</button>
-            <button type="button" role="tab" id="wf-tab-2" aria-selected="false">2. Blind Plans &amp; Critic</button>
-            <button type="button" role="tab" id="wf-tab-3" aria-selected="false">3. Preview &amp; Approval</button>
-            <button type="button" role="tab" id="wf-tab-4" aria-selected="false">4. Build &amp; Ticket QA</button>
-            <button type="button" role="tab" id="wf-tab-5" aria-selected="false">5. Reviews &amp; Digest Gate</button>
+        <p class="demo-disclosure">
+          <strong>Local fixture replay:</strong> Captured locally from the Secondnature v0.1.2 <code>secondnature-core</code> engine with sanitized fixture paths and simulated worker/reviewer records (not a live Codex or Antigravity LLM session).
+        </p>
+
+        <div class="tabs-shell" data-tabs="demo">
+          <div class="tablist" role="tablist" focusgroup="tablist nomemory" aria-label="Nested calculator verification walkthrough">
+            <button type="button" role="tab" id="demo-tab-1" aria-selected="true" focusgroupstart>1. Baseline verified (3)</button>
+            <button type="button" role="tab" id="demo-tab-2" aria-selected="false">2. Dirty edit breaks math (&minus;1)</button>
+            <button type="button" role="tab" id="demo-tab-3" aria-selected="false">3. Repaired &amp; rechecked (3)</button>
           </div>
 
           <div class="tabpanels">
-            <div role="tabpanel" aria-labelledby="wf-tab-1" tabindex="0">
-              <div class="panel-card stage-grid">
-                <div>
-                  <h3>Preserve verbatim intent and verify real prerequisites</h3>
+            <div role="tabpanel" aria-labelledby="demo-tab-1" tabindex="0">
+              <div class="panel-card demo-grid">
+                <div class="demo-col">
+                  <div class="demo-header-row">
+                    <h3>Nested package verified on <code>rev-1</code></h3>
+                    <span class="verdict-badge verdict-badge-pass">VERIFIED</span>
+                  </div>
                   <p>
-                    Secondnature captures your exact request in private storage outside git, loads any optional <code>SECONDNATURE.md</code> profile and limits, snapshots git and disk baselines, and runs a read-only Researcher to inspect existing conventions and current primary documentation.
+                    <code>packages/calculator/constants.json</code> already has a pre-existing dirty edit (<code>offset: 0</code>) before the build begins. <code>secondnature-core</code> resolves Git paths against the containing worktree root and hashes the actual bytes of both tracked changes and declared artifacts.
                   </p>
-                  <p>
-                    Routine reversible engineering decisions are resolved autonomously; you are asked only about consequential product, platform, or UX trade-offs.
-                  </p>
+                  <dl class="demo-kv">
+                    <div>
+                      <dt>Workspace</dt>
+                      <dd><code>packages/calculator</code></dd>
+                    </div>
+                    <div>
+                      <dt><code>add(1, 2)</code> result</dt>
+                      <dd class="demo-val-ok">3 (matches REQ-01)</dd>
+                    </div>
+                    <div>
+                      <dt>Revision</dt>
+                      <dd><code>rev-1</code></dd>
+                    </div>
+                    <div>
+                      <dt>Workspace digest</dt>
+                      <dd><code>8074a9982217…</code></dd>
+                    </div>
+                  </dl>
                 </div>
-                <div class="gate-box">
-                  <span class="gate-label">Engine Gate</span>
-                  <ul>
-                    <li><code>sn_project_init</code> — locks verbatim request &amp; baseline</li>
-                    <li><code>sn_record_research</code> — stores dated primary-source conclusions</li>
-                    <li><code>sn_update_brief</code> — freezes active requirements &amp; <code>briefHash</code></li>
-                  </ul>
+
+                <div class="demo-col">
+                  <pre role="region" aria-label="Baseline verified engine output" tabindex="0"><code>$ cat packages/calculator/constants.json
+{ "offset": 0, "note": "pre-existing dirty change" }
+
+$ sn_verify_delivery({ action: "evaluate" })
+{
+  "verdict": "VERIFIED",
+  "revisionId": "rev-1",
+  "workspaceDigest": "8074a9982217...",
+  "unmetConditions": []
+}</code></pre>
                 </div>
               </div>
             </div>
 
-            <div role="tabpanel" aria-labelledby="wf-tab-2" hidden="until-found">
-              <div class="panel-card stage-grid">
-                <div>
-                  <h3>Two blind competing architects, judged by an independent Critic</h3>
+            <div role="tabpanel" aria-labelledby="demo-tab-2" hidden="until-found">
+              <div class="panel-card demo-grid">
+                <div class="demo-col">
+                  <div class="demo-header-row">
+                    <h3>Second edit breaks <code>add(1, 2)</code> &rarr; stale verdict refused</h3>
+                    <span class="verdict-badge verdict-badge-open">OPEN · DRIFT CAUGHT</span>
+                  </div>
                   <p>
-                    <strong>Planner A</strong> optimizes for simplicity, native platform fit, and long-term maintainability. <strong>Planner B</strong> optimizes for elevated product experience, responsiveness, and clean extensibility. Neither can see the other’s design.
+                    A second edit changes <code>constants.json</code> to <code>offset: -4</code>. Git porcelain status still shows <code>M packages/calculator/constants.json</code>, yet <code>add(1, 2)</code> now returns <strong>&minus;1</strong> instead of <strong>3</strong>. Both <code>sn_project_status</code> and <code>evaluate</code> recompute the live file-content digest, drop live status to <code>UNVERIFIED</code> / <code>OPEN</code>, and preserve immutable <code>lastVerifiedDelivery</code> (<code>rev-1</code>) separately.
                   </p>
-                  <p>
-                    Both submit strictly into sealed private slots and return metadata-only JSON. A fresh <strong>Plan Critic</strong> unlocks both, scores them across 8 objective criteria, and selects A, selects B, combines the strongest parts, or rejects both.
-                  </p>
+                  <dl class="demo-kv">
+                    <div>
+                      <dt><code>add(1, 2)</code> result</dt>
+                      <dd class="demo-val-bad">&minus;1 (broken)</dd>
+                    </div>
+                    <div>
+                      <dt>Live <code>sn_project_status</code></dt>
+                      <dd class="demo-val-bad"><code>phase: "UNVERIFIED"</code> (0 VERIFIED)</dd>
+                    </div>
+                    <div>
+                      <dt><code>evaluate</code> verdict</dt>
+                      <dd class="demo-val-bad"><code>OPEN</code></dd>
+                    </div>
+                    <div>
+                      <dt>Historical record</dt>
+                      <dd><code>lastVerifiedDelivery: "rev-1"</code></dd>
+                    </div>
+                  </dl>
                 </div>
-                <div class="gate-box">
-                  <span class="gate-label">Engine Gate</span>
-                  <ul>
-                    <li><code>sn_plan_submit</code> — writes sealed slot A or B bound to <code>briefHash</code></li>
-                    <li><code>sn_plan_finalize(unlock)</code> — unlocks both slots only to Critic</li>
-                    <li><code>sn_plan_finalize(record_review)</code> — persists verdict into <code>plan.md</code></li>
-                  </ul>
+
+                <div class="demo-col">
+                  <pre role="region" aria-label="Drift refusal engine output" tabindex="0"><code>$ node -e "import('./calc.mjs').then(m =&gt; console.log(m.add(1, 2)))"
+-1
+
+$ sn_project_status() -&gt; phase: "UNVERIFIED", byStatus: { INTEGRATED: 1 }
+
+$ sn_verify_delivery({ action: "evaluate" })
+{
+  "verdict": "OPEN",
+  "unmetConditions": [
+    "Uncommitted workspace changes detected after deliveryManifest (packages/calculator/calc.mjs, packages/calculator/constants.json).",
+    "Workspace content digest no longer matches the recorded deliveryManifest; record a fresh manifest and rerun verification."
+  ]
+}</code></pre>
                 </div>
               </div>
             </div>
 
-            <div role="tabpanel" aria-labelledby="wf-tab-3" hidden="until-found">
-              <div class="panel-card stage-grid">
-                <div>
-                  <h3>Inspect a live interactive preview before a line of production code is written</h3>
+            <div role="tabpanel" aria-labelledby="demo-tab-3" hidden="until-found">
+              <div class="panel-card demo-grid">
+                <div class="demo-col">
+                  <div class="demo-header-row">
+                    <h3>Repaired offset &amp; freshly verified on <code>rev-2</code></h3>
+                    <span class="verdict-badge verdict-badge-pass">VERIFIED</span>
+                  </div>
                   <p>
-                    The Ticket Planner generates a right-sized, cycle-free dependency graph with disjoint file ownership. In parallel, the Preview Designer builds a compact, visibly labeled interactive HTML preview (or non-UI input/output/failure demo) in private preview storage.
+                    Restoring <code>offset: 0</code> repairs <code>add(1, 2)</code> back to <strong>3</strong>. Recording a fresh <code>deliveryManifest</code> (<code>rev-2</code>), re-running tests, and recording independent reviews against the new digest returns both live status and <code>evaluate</code> to <code>VERIFIED</code>.
                   </p>
-                  <p>
-                    Secondnature locks the brief, plan, ticket scope, and on-disk preview hash into a SHA-256 <code>proposalHash</code> and stops. Editing the preview or ticket scope invalidates the proposal automatically, and withdrawing approval immediately revokes active leases.
-                  </p>
+                  <dl class="demo-kv">
+                    <div>
+                      <dt><code>add(1, 2)</code> result</dt>
+                      <dd class="demo-val-ok">3 (repaired)</dd>
+                    </div>
+                    <div>
+                      <dt>Revision</dt>
+                      <dd><code>rev-2</code></dd>
+                    </div>
+                    <div>
+                      <dt>New workspace digest</dt>
+                      <dd><code>06ceb0a22f96…</code></dd>
+                    </div>
+                    <div>
+                      <dt>Live status &amp; verdict</dt>
+                      <dd class="demo-val-ok"><code>VERIFIED</code> (<code>unmetConditions: []</code>)</dd>
+                    </div>
+                  </dl>
                 </div>
-                <div class="gate-box">
-                  <span class="gate-label">Engine Gate</span>
-                  <ul>
-                    <li><code>sn_ticket_upsert</code> — enforces DAG acyclicity &amp; invalidates stale approvals on scope drift</li>
-                    <li><code>sn_proposal_create</code> — hashes live preview files &amp; computes <code>proposalHash</code></li>
-                    <li><code>sn_proposal_approve</code> — re-verifies preview/scope hashes &amp; supports revocation</li>
-                  </ul>
-                </div>
-              </div>
-            </div>
 
-            <div role="tabpanel" aria-labelledby="wf-tab-4" hidden="until-found">
-              <div class="panel-card stage-grid">
-                <div>
-                  <h3>Clean production code and real author &ne; reviewer QA</h3>
-                  <p>
-                    Specialists claim scoped file-ownership leases and write clean, self-explanatory code under your configured engineering profile (<code>strict</code> zero-comment default, or <code>adaptive</code> for existing repository conventions).
-                  </p>
-                  <p>
-                    Each completed ticket moves to an independent Ticket QA subagent with a distinct worker ID. QA validates behavior, interfaces, and diff-only hygiene under bounded per-issue retries so failures never loop forever.
-                  </p>
-                </div>
-                <div class="gate-box">
-                  <span class="gate-label">Engine Gate</span>
-                  <ul>
-                    <li><code>sn_ticket_claim</code> — enforces live approval, preview/scope freshness, concurrency &amp; disk caps</li>
-                    <li><code>sn_ticket_transition</code> — enforces <code>author != reviewer</code> &amp; diff hygiene scan</li>
-                    <li>Bounded recovery — per-issue retry cap, <code>maxProjectReopens: 3</code> &amp; human unblock</li>
-                  </ul>
-                </div>
-              </div>
-            </div>
+                <div class="demo-col">
+                  <pre role="region" aria-label="Repaired verification engine output" tabindex="0"><code>$ node -e "import('./calc.mjs').then(m =&gt; console.log(m.add(1, 2)))"
+3
 
-            <div role="tabpanel" aria-labelledby="wf-tab-5" hidden="until-found">
-              <div class="panel-card stage-grid">
-                <div>
-                  <h3>End-of-phase tests, dual reviews, live Visual QA, and workspace digest verification</h3>
-                  <p>
-                    After one batched integration pass, an independent tester authors focused E2E, integration, and regression tests traced to every active requirement, then refreshes the manifest digest if new test files were added.
-                  </p>
-                  <p>
-                    One batched verification wave runs <strong>Maintainer PR Review</strong>, <strong>Evidence-Based Edge-Case Discovery</strong>, and <strong>Live Visual QA</strong> on that pinned digest. Before awarding <code>VERIFIED</code>, the engine recomputes the live Git <code>HEAD</code>, working-tree, and artifact digest — any uncommitted edit or later commit reopens the verdict immediately.
-                  </p>
-                </div>
-                <div class="gate-box">
-                  <span class="gate-label">Engine Gate</span>
-                  <ul>
-                    <li><code>sn_verify_delivery(record_manifest)</code> — computes live <code>workspaceDigest</code> &amp; checks <code>gitHead</code></li>
-                    <li><code>sn_verify_delivery(record_tests / review / visual_qa)</code> — rejects <code>WORKSPACE_DRIFT</code></li>
-                    <li><code>sn_verify_delivery(evaluate)</code> — recomputes live digest before awarding <code>VERIFIED</code></li>
-                  </ul>
+$ sn_verify_delivery({ action: "record_manifest", manifest: { revisionId: "rev-2", ... } })
+$ sn_verify_delivery({ action: "record_tests" / "record_review" })
+$ sn_verify_delivery({ action: "evaluate" })
+{
+  "verdict": "VERIFIED",
+  "revisionId": "rev-2",
+  "workspaceDigest": "06ceb0a22f96...",
+  "unmetConditions": []
+}</code></pre>
                 </div>
               </div>
             </div>
           </div>
+
+          <div class="demo-controls">
+            <span class="demo-step-counter" data-step-counter>Step 1 of 3</span>
+            <div class="demo-btn-group">
+              <button type="button" class="btn btn-secondary btn-sm" data-step-nav="prev" disabled>Previous step</button>
+              <button type="button" class="btn btn-primary btn-sm" data-step-nav="next">Next step</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="workflow-strip" id="workflow">
+          <h3>Full 5-stage lifecycle behind every build</h3>
+          <ol class="workflow-steps">
+            <li><strong>1. Intake &amp; Research</strong>Lock verbatim request, external private records, and primary-source research.</li>
+            <li><strong>2. Blind Plans &amp; Critic</strong>Two isolated planners submit to sealed slots; an independent Critic judges both.</li>
+            <li><strong>3. Preview &amp; Approval</strong>Inspect an isolated preview and approve the exact <code>proposalHash</code> before edits unlock.</li>
+            <li><strong>4. Build &amp; Ticket QA</strong>Scoped ownership leases, clean craft defaults, and <code>author != reviewer</code> QA.</li>
+            <li><strong>5. Tests, Reviews &amp; Digest</strong>End-of-phase tests, dual reviews, live Visual QA, and live digest evaluation.</li>
+          </ol>
         </div>
       </div>
     </section>
@@ -251,50 +302,50 @@
         <div class="section-head">
           <h2 id="guardrails-heading">Executable enforcement, not prompt wishful thinking</h2>
           <p>
-            A thin local Node.js stdio MCP engine (<code>secondnature-core</code>, 12 focused tools, zero native addons) enforces the state, approval, and freshness invariants that prompt instructions alone drop under pressure.
+            A thin local Node.js stdio MCP engine (<code>secondnature-core</code>, 12 tools, zero native addons) checks state, approval, storage, and digest invariants at every gate instead of relying on prompt memory alone.
           </p>
         </div>
 
         <div class="card-grid">
           <article class="feature-card">
-            <h3>Live approval lock &amp; revocation</h3>
+            <h3>Proposal &amp; replacement binding</h3>
             <p>
-              <code>sn_ticket_claim</code> and <code>sn_ticket_transition</code> reject work unless approval matches the exact <code>proposalHash</code>, unchanged ticket scope, and on-disk preview hash — and withdrawing approval immediately clears access and active leases.
+              Claims, leases, transitions, and evidence bind to the approved <code>proposalHash</code> and live local preview bytes on disk. Replacement proposals revoke stale leases and clear prior verification evidence; URL-only previews are labeled metadata-only.
             </p>
           </article>
 
           <article class="feature-card">
-            <h3>Workspace digest verification</h3>
+            <h3>Live workspace &amp; artifact digests</h3>
             <p>
-              <code>sn_verify_delivery</code> binds evidence to a real digest of Git <code>HEAD</code>, tracked and untracked files, deletions, renames, and declared build artifacts. Modifying a single byte after tests or reviews immediately invalidates <code>VERIFIED</code>.
+              <code>sn_verify_delivery</code> and <code>sn_project_status</code> compute live content digests relative to the containing Git worktree root and reject missing or unreadable declared build artifacts. Drift is reported at capture, recording, status inspection, and evaluation.
             </p>
           </article>
 
           <article class="feature-card">
-            <h3>Strict default, adaptive preset</h3>
+            <h3>Enforced external project state</h3>
             <p>
-              The code is the coding agent’s memory: stale comments mislead models into trusting wrong assumptions. Secondnature defaults to <code>strict</code> (diff-only zero-comment checks + deferred end-of-phase tests), with an optional <code>adaptive</code> profile in <code>SECONDNATURE.md</code>.
+              <code>brief.md</code>, <code>decisions.md</code>, <code>plan.md</code>, and <code>tasks.json</code> are enforced outside your workspace and containing Git worktree (including through symlinks or non-existing paths) before writing, never silently moving or deleting legacy files.
             </p>
           </article>
 
           <article class="feature-card">
-            <h3>Independent QA &amp; dual reviews</h3>
+            <h3>Independent QA &amp; UI Visual QA</h3>
             <p>
-              No agent can accept its own work. Every substantive build passes independent Ticket QA followed by isolated Maintainer PR Review and Evidence-Based Edge-Case Discovery, with targeted reopens for localized fixes.
+              Authors cannot accept their own tickets or record Visual QA on their own UI builds. On UI builds, missing inspection, <code>applicable: false</code>, or <code>UNVERIFIED_VISUAL</code> keeps delivery <code>OPEN</code>; non-UI builds are cleanly exempt.
             </p>
           </article>
 
           <article class="feature-card">
-            <h3>7-dimension Visual UX &amp; AI Slop Audit</h3>
+            <h3>Single-use targeted reopens &amp; limits</h3>
             <p>
-              Inspects the actual running app across desktop and mobile in Light and Dark themes — failing on raw edge-hugging selects, broken contrast, wireframe clutter, or missing icons rather than trusting text summaries.
+              Localized fixes can carry unaffected reviews strictly from revision A to authorized B under the same proposal and preview before retiring carryover so a third commit C cannot inherit A’s evidence. Approved limit overrides stay pinned across pause, resume, and restarts.
             </p>
           </article>
 
           <article class="feature-card">
-            <h3>Private 4-record memory outside git</h3>
+            <h3>Safe cross-host installation</h3>
             <p>
-              <code>brief.md</code>, <code>decisions.md</code>, <code>plan.md</code>, and <code>tasks.json</code> live atomically in private local plugin data outside your repository, keeping <code>git status</code> spotless and every requirement traceable.
+              Codex repository installs live at <code>.codex/plugins/secondnature</code> and Antigravity workspace installs live at <code>.agents/plugins/secondnature</code>. Both installers verify ownership before mutating, refuse symlinks or foreign collisions, and roll back interrupted swaps.
             </p>
           </article>
         </div>
@@ -304,23 +355,27 @@
     <section class="section" id="install" aria-labelledby="install-heading">
       <div class="container">
         <div class="section-head">
-          <h2 id="install-heading">Install locally in under a minute</h2>
+          <h2 id="install-heading">Install locally for Codex or Antigravity</h2>
           <p>
-            Requires Node.js &ge; 22 and your existing Codex or Google Antigravity setup. Download versioned release archives or build directly from the open-source repository.
+            Requires Node.js &ge; 22 on <code>PATH</code> and your existing Local Codex or Google Antigravity setup. Choose either the standalone release-archive route or build directly from the open-source repository.
           </p>
         </div>
 
         <div class="release-bar">
           <div>
-            <h3>Verified release archives &amp; checksums</h3>
+            <h3>Download verified v0.1.2 release archives</h3>
             <p>
-              Packaged with automated leak scanning, clean-extraction validation, and SHA-256 verification: <code>secondnature-codex-v0.1.1.zip</code>, <code>secondnature-antigravity-v0.1.1.zip</code>, and <code>SHA256SUMS.txt</code>.
+              Each <a href="https://github.com/aaarslan/secondnature/releases/tag/v0.1.2" target="_blank" rel="noopener noreferrer"><code>v0.1.2</code></a> ZIP includes the bundled stdio MCP runtime and standalone <code>cli/cli.js</code> installer and doctor — no source checkout required.
             </p>
           </div>
-          <a class="btn btn-primary btn-sm" href="https://github.com/aaarslan/secondnature/releases" target="_blank" rel="noopener noreferrer">View GitHub Releases</a>
+          <div class="release-bar-actions">
+            <a class="btn btn-primary btn-sm" href="https://github.com/aaarslan/secondnature/releases/download/v0.1.2/secondnature-codex-v0.1.2.zip" target="_blank" rel="noopener noreferrer">Codex ZIP (v0.1.2)</a>
+            <a class="btn btn-primary btn-sm" href="https://github.com/aaarslan/secondnature/releases/download/v0.1.2/secondnature-antigravity-v0.1.2.zip" target="_blank" rel="noopener noreferrer">Antigravity ZIP (v0.1.2)</a>
+            <a class="btn btn-secondary btn-sm" href="https://github.com/aaarslan/secondnature/releases/download/v0.1.2/SHA256SUMS.txt" target="_blank" rel="noopener noreferrer">SHA256SUMS.txt</a>
+          </div>
         </div>
 
-        <div class="tabs-shell" data-tabs="install">
+        <div class="tabs-shell" data-tabs="install-host">
           <div class="tablist" role="tablist" focusgroup="tablist nomemory" aria-label="Choose your AI coding host">
             <button type="button" role="tab" id="host-codex-tab" aria-selected="true" focusgroupstart>Local Codex (CLI &amp; Desktop App)</button>
             <button type="button" role="tab" id="host-agy-tab" aria-selected="false">Google Antigravity App</button>
@@ -328,102 +383,282 @@
 
           <div class="tabpanels">
             <div role="tabpanel" aria-labelledby="host-codex-tab" tabindex="0">
-              <div class="panel-card install-card">
-                <div class="install-step">
-                  <div class="install-step-head">
-                    <h3 id="codex-build-label">1. Clone, build, and package the Codex bundle</h3>
-                    <span class="copy-wrap">
-                      <button type="button" class="copy-btn" command="--copy" commandfor="cmd-codex-build" aria-label="Copy Codex build commands">
-                        <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                          <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
-                          <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
-                        </svg>
-                        <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                          <path d="M3.2 8.4l3 3 6.6-6.8"/>
-                        </svg>
-                      </button>
-                      <span class="copy-tip" role="status"></span>
-                    </span>
+              <div class="panel-card">
+                <div class="subtabs-shell" data-tabs="codex-route">
+                  <div class="tablist" role="tablist" focusgroup="tablist nomemory" aria-label="Codex installation route">
+                    <button type="button" role="tab" id="codex-release-tab" aria-selected="true" focusgroupstart>Install from a release (v0.1.2)</button>
+                    <button type="button" role="tab" id="codex-source-tab" aria-selected="false">Build from source</button>
                   </div>
-                  <pre role="region" aria-labelledby="codex-build-label" tabindex="0"><code id="cmd-codex-build">git clone https://github.com/aaarslan/secondnature.git
-cd secondnature
-npm install &amp;&amp; npm run build &amp;&amp; npm run package:codex</code></pre>
-                </div>
 
-                <div class="install-step">
-                  <div class="install-step-head">
-                    <h3 id="codex-install-label">2. Install into your personal Codex marketplace and activate</h3>
-                    <span class="copy-wrap">
-                      <button type="button" class="copy-btn" command="--copy" commandfor="cmd-codex-install" aria-label="Copy Codex install commands">
-                        <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                          <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
-                          <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
-                        </svg>
-                        <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                          <path d="M3.2 8.4l3 3 6.6-6.8"/>
-                        </svg>
-                      </button>
-                      <span class="copy-tip" role="status"></span>
-                    </span>
-                  </div>
-                  <pre role="region" aria-labelledby="codex-install-label" tabindex="0"><code id="cmd-codex-install">node packages/codex-plugin/dist/cli.js install --mode personal --marketplace-name secondnature --with-agents
+                  <div class="tabpanels">
+                    <div role="tabpanel" aria-labelledby="codex-release-tab" tabindex="0">
+                      <div class="install-card">
+                        <ul class="install-meta">
+                          <li><strong>Prerequisites:</strong> Node.js &ge; 22, <code>unzip</code>, and local <code>codex</code> CLI (or ChatGPT/Codex desktop app). No cloned repository required for v0.1.2+ archives.</li>
+                          <li><strong>Destinations:</strong> Personal scope installs to <code>~/.agents/plugins/secondnature</code>; repo scope installs to <code>&lt;repo&gt;/.codex/plugins/secondnature</code> with <code>&lt;repo&gt;/.agents/plugins/marketplace.json</code> pointing to <code>./.codex/plugins/secondnature</code>.</li>
+                        </ul>
+
+                        <div class="install-step">
+                          <div class="install-step-head">
+                            <h3 id="codex-rel-verify-label">1. Verify checksums, extract, and run bundled doctor</h3>
+                            <span class="copy-wrap">
+                              <button type="button" class="copy-btn" command="--copy" commandfor="cmd-codex-rel-verify" aria-label="Copy Codex release verification commands">
+                                <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                  <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
+                                  <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
+                                </svg>
+                                <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                  <path d="M3.2 8.4l3 3 6.6-6.8"/>
+                                </svg>
+                              </button>
+                              <span class="copy-tip" role="status"></span>
+                            </span>
+                          </div>
+                          <pre role="region" aria-labelledby="codex-rel-verify-label" tabindex="0"><code id="cmd-codex-rel-verify">shasum -a 256 -c --ignore-missing SHA256SUMS.txt
+unzip secondnature-codex-v0.1.2.zip -d ./secondnature-codex-v0.1.2
+node ./secondnature-codex-v0.1.2/cli/cli.js doctor --plugin-dir ./secondnature-codex-v0.1.2</code></pre>
+                        </div>
+
+                        <div class="install-step">
+                          <div class="install-step-head">
+                            <h3 id="codex-rel-install-label">2. Install, activate in Codex, and verify</h3>
+                            <span class="copy-wrap">
+                              <button type="button" class="copy-btn" command="--copy" commandfor="cmd-codex-rel-install" aria-label="Copy Codex release install commands">
+                                <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                  <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
+                                  <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
+                                </svg>
+                                <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                  <path d="M3.2 8.4l3 3 6.6-6.8"/>
+                                </svg>
+                              </button>
+                              <span class="copy-tip" role="status"></span>
+                            </span>
+                          </div>
+                          <pre role="region" aria-labelledby="codex-rel-install-label" tabindex="0"><code id="cmd-codex-rel-install">node ./secondnature-codex-v0.1.2/cli/cli.js install --mode personal --marketplace-name secondnature --with-agents
+codex plugin add secondnature@secondnature
+node ./secondnature-codex-v0.1.2/cli/cli.js doctor --mode personal</code></pre>
+                        </div>
+
+                        <div class="install-step">
+                          <div class="install-step-head">
+                            <h3 id="codex-rel-lifecycle-label">3. Repository scope, upgrade, and clean uninstall</h3>
+                            <span class="copy-wrap">
+                              <button type="button" class="copy-btn" command="--copy" commandfor="cmd-codex-rel-lifecycle" aria-label="Copy Codex lifecycle commands">
+                                <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                  <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
+                                  <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
+                                </svg>
+                                <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                  <path d="M3.2 8.4l3 3 6.6-6.8"/>
+                                </svg>
+                              </button>
+                              <span class="copy-tip" role="status"></span>
+                            </span>
+                          </div>
+                          <pre role="region" aria-labelledby="codex-rel-lifecycle-label" tabindex="0"><code id="cmd-codex-rel-lifecycle">node ./secondnature-codex-v0.1.2/cli/cli.js install --mode repo --target-dir /path/to/repo --with-agents
+codex plugin marketplace add /path/to/repo &amp;&amp; codex plugin add secondnature@secondnature
+node ./secondnature-codex-v0.1.2/cli/cli.js upgrade --mode personal
+codex plugin remove secondnature@secondnature &amp;&amp; codex plugin add secondnature@secondnature
+node ./secondnature-codex-v0.1.2/cli/cli.js uninstall --mode personal</code></pre>
+                        </div>
+
+                        <p class="install-note">
+                          On Linux use <code>sha256sum -c --ignore-missing SHA256SUMS.txt</code>. Start your first session with: <code>Use Secondnature to design and build…</code> Upgrading a verified v0.1.1 repo install migrates it cleanly to <code>.codex/plugins/secondnature</code> while leaving Antigravity plugins, unrelated marketplace entries, <code>SECONDNATURE.md</code>, and private records untouched.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div role="tabpanel" aria-labelledby="codex-source-tab" hidden="until-found">
+                      <div class="install-card">
+                        <div class="install-step">
+                          <div class="install-step-head">
+                            <h3 id="codex-build-label">1. Clone, install dependencies, and package the Codex bundle</h3>
+                            <span class="copy-wrap">
+                              <button type="button" class="copy-btn" command="--copy" commandfor="cmd-codex-build" aria-label="Copy Codex build commands">
+                                <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                  <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
+                                  <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
+                                </svg>
+                                <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                  <path d="M3.2 8.4l3 3 6.6-6.8"/>
+                                </svg>
+                              </button>
+                              <span class="copy-tip" role="status"></span>
+                            </span>
+                          </div>
+                          <pre role="region" aria-labelledby="codex-build-label" tabindex="0"><code id="cmd-codex-build">git clone https://github.com/aaarslan/secondnature.git
+cd secondnature
+npm ci &amp;&amp; npm run build &amp;&amp; npm run package:codex</code></pre>
+                        </div>
+
+                        <div class="install-step">
+                          <div class="install-step-head">
+                            <h3 id="codex-install-label">2. Install from source checkout, activate, and check health</h3>
+                            <span class="copy-wrap">
+                              <button type="button" class="copy-btn" command="--copy" commandfor="cmd-codex-install" aria-label="Copy Codex source install commands">
+                                <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                  <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
+                                  <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
+                                </svg>
+                                <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                  <path d="M3.2 8.4l3 3 6.6-6.8"/>
+                                </svg>
+                              </button>
+                              <span class="copy-tip" role="status"></span>
+                            </span>
+                          </div>
+                          <pre role="region" aria-labelledby="codex-install-label" tabindex="0"><code id="cmd-codex-install">node packages/codex-plugin/dist/cli.js install --mode personal --marketplace-name secondnature --with-agents
 codex plugin add secondnature@secondnature
 node packages/codex-plugin/dist/cli.js doctor --mode personal</code></pre>
-                </div>
+                        </div>
 
-                <p class="install-note">
-                  Preserves unrelated entries in <code>~/.agents/plugins/marketplace.json</code>, never overwrites colliding custom agents without <code>--force</code>, and works identically in repository mode (<code>--mode repo --target-dir /path/to/repo</code>).
-                </p>
+                        <p class="install-note">
+                          Supports <code>--mode repo --target-dir /path/to/repo</code> (installing to <code>.codex/plugins/secondnature</code>), <code>upgrade</code>, and <code>uninstall</code>. Never overwrites colliding custom agents without <code>--force</code> or foreign directories.
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
 
             <div role="tabpanel" aria-labelledby="host-agy-tab" hidden="until-found">
-              <div class="panel-card install-card">
-                <div class="install-step">
-                  <div class="install-step-head">
-                    <h3 id="agy-build-label">1. Clone, build, and package the Antigravity bundle</h3>
-                    <span class="copy-wrap">
-                      <button type="button" class="copy-btn" command="--copy" commandfor="cmd-agy-build" aria-label="Copy Antigravity build commands">
-                        <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                          <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
-                          <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
-                        </svg>
-                        <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                          <path d="M3.2 8.4l3 3 6.6-6.8"/>
-                        </svg>
-                      </button>
-                      <span class="copy-tip" role="status"></span>
-                    </span>
+              <div class="panel-card">
+                <div class="subtabs-shell" data-tabs="agy-route">
+                  <div class="tablist" role="tablist" focusgroup="tablist nomemory" aria-label="Antigravity installation route">
+                    <button type="button" role="tab" id="agy-release-tab" aria-selected="true" focusgroupstart>Install from a release (v0.1.2)</button>
+                    <button type="button" role="tab" id="agy-source-tab" aria-selected="false">Build from source</button>
                   </div>
-                  <pre role="region" aria-labelledby="agy-build-label" tabindex="0"><code id="cmd-agy-build">git clone https://github.com/aaarslan/secondnature.git
-cd secondnature
-npm install &amp;&amp; npm run build &amp;&amp; npm run package:antigravity</code></pre>
-                </div>
 
-                <div class="install-step">
-                  <div class="install-step-head">
-                    <h3 id="agy-install-label">2. Install globally (or per workspace) and validate</h3>
-                    <span class="copy-wrap">
-                      <button type="button" class="copy-btn" command="--copy" commandfor="cmd-agy-install" aria-label="Copy Antigravity install commands">
-                        <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                          <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
-                          <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
-                        </svg>
-                        <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                          <path d="M3.2 8.4l3 3 6.6-6.8"/>
-                        </svg>
-                      </button>
-                      <span class="copy-tip" role="status"></span>
-                    </span>
-                  </div>
-                  <pre role="region" aria-labelledby="agy-install-label" tabindex="0"><code id="cmd-agy-install">node packages/antigravity-plugin/dist/cli.js install --mode global
+                  <div class="tabpanels">
+                    <div role="tabpanel" aria-labelledby="agy-release-tab" tabindex="0">
+                      <div class="install-card">
+                        <ul class="install-meta">
+                          <li><strong>Prerequisites:</strong> Node.js &ge; 22, <code>unzip</code>, and Google Antigravity App (plus <code>agy</code> CLI for optional strict schema checks). No cloned repository required for v0.1.2+ archives.</li>
+                          <li><strong>Destinations:</strong> Global installs to <code>~/.gemini/config/plugins/secondnature</code>; workspace installs to <code>&lt;repo&gt;/.agents/plugins/secondnature</code>. Never reads or writes <code>~/.gemini/config/config.json</code>.</li>
+                        </ul>
+
+                        <div class="install-step">
+                          <div class="install-step-head">
+                            <h3 id="agy-rel-verify-label">1. Verify checksums, extract, and run bundled doctor</h3>
+                            <span class="copy-wrap">
+                              <button type="button" class="copy-btn" command="--copy" commandfor="cmd-agy-rel-verify" aria-label="Copy Antigravity release verification commands">
+                                <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                  <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
+                                  <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
+                                </svg>
+                                <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                  <path d="M3.2 8.4l3 3 6.6-6.8"/>
+                                </svg>
+                              </button>
+                              <span class="copy-tip" role="status"></span>
+                            </span>
+                          </div>
+                          <pre role="region" aria-labelledby="agy-rel-verify-label" tabindex="0"><code id="cmd-agy-rel-verify">shasum -a 256 -c --ignore-missing SHA256SUMS.txt
+unzip secondnature-antigravity-v0.1.2.zip -d ./secondnature-antigravity-v0.1.2
+node ./secondnature-antigravity-v0.1.2/cli/cli.js doctor --plugin-dir ./secondnature-antigravity-v0.1.2</code></pre>
+                        </div>
+
+                        <div class="install-step">
+                          <div class="install-step-head">
+                            <h3 id="agy-rel-install-label">2. Install globally (or per workspace) and validate</h3>
+                            <span class="copy-wrap">
+                              <button type="button" class="copy-btn" command="--copy" commandfor="cmd-agy-rel-install" aria-label="Copy Antigravity release install commands">
+                                <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                  <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
+                                  <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
+                                </svg>
+                                <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                  <path d="M3.2 8.4l3 3 6.6-6.8"/>
+                                </svg>
+                              </button>
+                              <span class="copy-tip" role="status"></span>
+                            </span>
+                          </div>
+                          <pre role="region" aria-labelledby="agy-rel-install-label" tabindex="0"><code id="cmd-agy-rel-install">node ./secondnature-antigravity-v0.1.2/cli/cli.js install --mode global
+node ./secondnature-antigravity-v0.1.2/cli/cli.js doctor --mode global
+agy plugin validate --strict --json ~/.gemini/config/plugins/secondnature</code></pre>
+                        </div>
+
+                        <div class="install-step">
+                          <div class="install-step-head">
+                            <h3 id="agy-rel-lifecycle-label">3. Workspace scope, upgrade, and clean uninstall</h3>
+                            <span class="copy-wrap">
+                              <button type="button" class="copy-btn" command="--copy" commandfor="cmd-agy-rel-lifecycle" aria-label="Copy Antigravity lifecycle commands">
+                                <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                  <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
+                                  <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
+                                </svg>
+                                <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                  <path d="M3.2 8.4l3 3 6.6-6.8"/>
+                                </svg>
+                              </button>
+                              <span class="copy-tip" role="status"></span>
+                            </span>
+                          </div>
+                          <pre role="region" aria-labelledby="agy-rel-lifecycle-label" tabindex="0"><code id="cmd-agy-rel-lifecycle">node ./secondnature-antigravity-v0.1.2/cli/cli.js install --mode workspace --target-dir /path/to/repo
+node ./secondnature-antigravity-v0.1.2/cli/cli.js upgrade --mode global
+node ./secondnature-antigravity-v0.1.2/cli/cli.js uninstall --mode global</code></pre>
+                        </div>
+
+                        <p class="install-note">
+                          Manage or toggle in Antigravity Customizations (<code>customization://secondnature</code>) and start with <code>Use Secondnature to build…</code> Refuses collisions with legacy v0.1.1 Codex repo directories, foreign plugins, or symlinks before mutating anything.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div role="tabpanel" aria-labelledby="agy-source-tab" hidden="until-found">
+                      <div class="install-card">
+                        <div class="install-step">
+                          <div class="install-step-head">
+                            <h3 id="agy-build-label">1. Clone, install dependencies, and package the Antigravity bundle</h3>
+                            <span class="copy-wrap">
+                              <button type="button" class="copy-btn" command="--copy" commandfor="cmd-agy-build" aria-label="Copy Antigravity build commands">
+                                <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                  <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
+                                  <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
+                                </svg>
+                                <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                  <path d="M3.2 8.4l3 3 6.6-6.8"/>
+                                </svg>
+                              </button>
+                              <span class="copy-tip" role="status"></span>
+                            </span>
+                          </div>
+                          <pre role="region" aria-labelledby="agy-build-label" tabindex="0"><code id="cmd-agy-build">git clone https://github.com/aaarslan/secondnature.git
+cd secondnature
+npm ci &amp;&amp; npm run build &amp;&amp; npm run package:antigravity</code></pre>
+                        </div>
+
+                        <div class="install-step">
+                          <div class="install-step-head">
+                            <h3 id="agy-install-label">2. Install from source checkout and validate</h3>
+                            <span class="copy-wrap">
+                              <button type="button" class="copy-btn" command="--copy" commandfor="cmd-agy-install" aria-label="Copy Antigravity source install commands">
+                                <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                  <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
+                                  <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
+                                </svg>
+                                <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                  <path d="M3.2 8.4l3 3 6.6-6.8"/>
+                                </svg>
+                              </button>
+                              <span class="copy-tip" role="status"></span>
+                            </span>
+                          </div>
+                          <pre role="region" aria-labelledby="agy-install-label" tabindex="0"><code id="cmd-agy-install">node packages/antigravity-plugin/dist/cli.js install --mode global
 node packages/antigravity-plugin/dist/cli.js doctor --mode global
 agy plugin validate --strict --json ~/.gemini/config/plugins/secondnature</code></pre>
-                </div>
+                        </div>
 
-                <p class="install-note">
-                  Ships all 5 skills, 14 bundled subagents with least-privilege tool allowlists, session-scoped <code>rules/AGENTS.md</code>, and bundled <code>secondnature-core</code> MCP. Never modifies <code>~/.gemini/config/config.json</code>.
-                </p>
+                        <p class="install-note">
+                          Ships 5 skills, 14 bundled subagents with least-privilege tool allowlists, session-scoped <code>rules/AGENTS.md</code>, standalone <code>cli/cli.js</code>, and bundled <code>secondnature-core</code> MCP. Never modifies <code>~/.gemini/config/config.json</code>.
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -436,13 +671,13 @@ agy plugin validate --strict --json ~/.gemini/config/plugins/secondnature</code>
         <div>
           <h2 id="customize-heading">Five skills, one plain-English spec sheet</h2>
           <p class="section-sub">
-            Invoke the complete build workflow or call any engineering service independently without changing how you work.
+            Invoke the complete build workflow or call any engineering service independently. Configuration precedence from highest to lowest: Host/OS permissions &rarr; Explicit user request &amp; approved requirements &rarr; Hard engine ceilings &rarr; <code>SECONDNATURE.md</code> &rarr; Built-in defaults.
           </p>
 
           <ul class="skills-list">
             <li>
               <code>secondnature</code>
-              <span>Full end-to-end build from discovery and blind plans through interactive preview approval, implementation, QA, testing, final reviews, live Visual QA, and digest-verified delivery.</span>
+              <span>Full end-to-end build from discovery and blind plans through preview approval, implementation, QA, testing, final reviews, live Visual QA, and live digest evaluation.</span>
             </li>
             <li>
               <code>secondnature-research</code>
@@ -464,27 +699,35 @@ agy plugin validate --strict --json ~/.gemini/config/plugins/secondnature</code>
         </div>
 
         <div class="spec-panel">
-          <div class="install-step-head">
-            <h3 id="spec-sheet-label">Optional <code>SECONDNATURE.md</code></h3>
-            <span class="copy-wrap">
-              <button type="button" class="copy-btn" command="--copy" commandfor="cmd-spec-sheet" aria-label="Copy SECONDNATURE.md template">
-                <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
-                  <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
-                </svg>
-                <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M3.2 8.4l3 3 6.6-6.8"/>
-                </svg>
-              </button>
-              <span class="copy-tip" role="status"></span>
-            </span>
-          </div>
-          <pre role="region" aria-labelledby="spec-sheet-label" tabindex="0"><code id="cmd-spec-sheet"># SECONDNATURE.md
+          <div class="subtabs-shell" data-tabs="spec-presets">
+            <div class="tablist" role="tablist" focusgroup="tablist nomemory" aria-label="SECONDNATURE.md profile presets">
+              <button type="button" role="tab" id="preset-strict-tab" aria-selected="true" focusgroupstart>Strict (Default)</button>
+              <button type="button" role="tab" id="preset-adaptive-tab" aria-selected="false">Adaptive</button>
+              <button type="button" role="tab" id="preset-custom-tab" aria-selected="false">Custom</button>
+            </div>
+
+            <div class="tabpanels">
+              <div role="tabpanel" aria-labelledby="preset-strict-tab" tabindex="0">
+                <div class="install-step">
+                  <div class="install-step-head">
+                    <h3 id="spec-strict-label"><code>SECONDNATURE.md</code> — Strict preset</h3>
+                    <span class="copy-wrap">
+                      <button type="button" class="copy-btn" command="--copy" commandfor="cmd-spec-strict" aria-label="Copy Strict SECONDNATURE.md preset">
+                        <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
+                          <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
+                        </svg>
+                        <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M3.2 8.4l3 3 6.6-6.8"/>
+                        </svg>
+                      </button>
+                      <span class="copy-tip" role="status"></span>
+                    </span>
+                  </div>
+                  <pre role="region" aria-labelledby="spec-strict-label" tabindex="0"><code id="cmd-spec-strict"># SECONDNATURE.md
 
 ## Code Craft
 - Engineering profile: strict
-- Comments in generated code: none
-- Testing timing: end of initial implementation phase
 - Prefer native platform tooling and minimal dependencies
 
 ## Workflow &amp; Autonomy
@@ -497,8 +740,96 @@ agy plugin validate --strict --json ~/.gemini/config/plugins/secondnature</code>
 - Max correction attempts: 2
 - Max project reopens: 3
 - Max disk growth MB: 512</code></pre>
+                  <p class="preset-note">
+                    <strong>Default behavior:</strong> Enforces diff-only zero comments (<code>none</code>) and deferred end-of-phase testing. Changing only <code>strict</code> to <code>adaptive</code> switches both settings without conflicting overrides.
+                  </p>
+                </div>
+              </div>
+
+              <div role="tabpanel" aria-labelledby="preset-adaptive-tab" hidden="until-found">
+                <div class="install-step">
+                  <div class="install-step-head">
+                    <h3 id="spec-adaptive-label"><code>SECONDNATURE.md</code> — Adaptive preset</h3>
+                    <span class="copy-wrap">
+                      <button type="button" class="copy-btn" command="--copy" commandfor="cmd-spec-adaptive" aria-label="Copy Adaptive SECONDNATURE.md preset">
+                        <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
+                          <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
+                        </svg>
+                        <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M3.2 8.4l3 3 6.6-6.8"/>
+                        </svg>
+                      </button>
+                      <span class="copy-tip" role="status"></span>
+                    </span>
+                  </div>
+                  <pre role="region" aria-labelledby="spec-adaptive-label" tabindex="0"><code id="cmd-spec-adaptive"># SECONDNATURE.md
+
+## Code Craft
+- Engineering profile: adaptive
+- Prefer native platform tooling and minimal dependencies
+
+## Workflow &amp; Autonomy
+- Independent plans: always require
+- Interactive visual preview: always require
+
+## Structural Limits
+- Max concurrent workers: 3
+- Max delegation depth: 2
+- Max correction attempts: 2
+- Max project reopens: 3
+- Max disk growth MB: 512</code></pre>
+                  <p class="preset-note">
+                    <strong>Adaptive behavior:</strong> Permits comments (<code>allowed</code>) and continuous testing (<code>continuous</code>). Following local repository conventions also depends on the coding agent.
+                  </p>
+                </div>
+              </div>
+
+              <div role="tabpanel" aria-labelledby="preset-custom-tab" hidden="until-found">
+                <div class="install-step">
+                  <div class="install-step-head">
+                    <h3 id="spec-custom-label"><code>SECONDNATURE.md</code> — Custom preset</h3>
+                    <span class="copy-wrap">
+                      <button type="button" class="copy-btn" command="--copy" commandfor="cmd-spec-custom" aria-label="Copy Custom SECONDNATURE.md preset">
+                        <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
+                          <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
+                        </svg>
+                        <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M3.2 8.4l3 3 6.6-6.8"/>
+                        </svg>
+                      </button>
+                      <span class="copy-tip" role="status"></span>
+                    </span>
+                  </div>
+                  <pre role="region" aria-labelledby="spec-custom-label" tabindex="0"><code id="cmd-spec-custom"># SECONDNATURE.md
+
+## Code Craft
+- Engineering profile: custom
+- Comments in generated code: minimal
+- Testing timing: continuous
+- Prefer native platform tooling and minimal dependencies
+
+## Workflow &amp; Autonomy
+- Independent plans: always require
+- Interactive visual preview: always require
+
+## Structural Limits
+- Max concurrent workers: 3
+- Max delegation depth: 2
+- Max correction attempts: 2
+- Max project reopens: 3
+- Max disk growth MB: 512</code></pre>
+                  <p class="preset-note">
+                    <strong>Custom overrides:</strong> Explicit <code>Comments in generated code:</code> and <code>Testing timing:</code> lines override preset defaults within hard engine ceilings.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <p class="install-note">
-            Drop at <code>&lt;workspace&gt;/SECONDNATURE.md</code> or <code>~/.config/secondnature/SECONDNATURE.md</code>. Keep <code>strict</code> (default) or switch to <code>adaptive</code> to match existing repo comment and test conventions. Preferences never bypass host permissions or approval gates.
+            Loaded from the first match among <code>&lt;workspace&gt;/SECONDNATURE.md</code>, <code>&lt;workspace&gt;/.secondnature.md</code>, or <code>~/.config/secondnature/SECONDNATURE.md</code>. Preferences never bypass host permissions or approval gates.
           </p>
         </div>
       </div>
@@ -520,14 +851,14 @@ agy plugin validate --strict --json ~/.gemini/config/plugins/secondnature</code>
               <tr>
                 <th scope="col">Layer</th>
                 <th scope="col">Enforced by</th>
-                <th scope="col">What it guarantees</th>
+                <th scope="col">What it covers</th>
               </tr>
             </thead>
             <tbody>
               <tr>
                 <th scope="row">Workflow &amp; freshness gates</th>
                 <td><code>secondnature-core</code> (deterministic)</td>
-                <td>Verbatim intent capture, exact-hash <code>proposalHash</code> approval &amp; withdrawal revocation, live preview-file &amp; scope-hash freshness, sealed plan slots, disjoint <code>ownedPaths</code> leases, <code>author != reviewer</code>, bounded retries/reopens/disk caps, diff-only comment hygiene, and live workspace + artifact content digest verification.</td>
+                <td>External storage outside your workspace and Git worktree, verbatim intent capture, exact-hash <code>proposalHash</code> approval &amp; replacement invalidation, live local preview-byte hashing (URL-only previews labeled metadata-only), preserved approved limit overrides across resume/restart, sealed plan slots, disjoint <code>ownedPaths</code> leases, <code>author != reviewer</code> on Ticket QA and UI Visual QA, single-use targeted carryover, diff-only comment hygiene, readable declared artifacts, and live workspace + artifact digest verification at capture, recording, status inspection, and evaluation.</td>
               </tr>
               <tr>
                 <th scope="row">Verification substance</th>
@@ -537,7 +868,7 @@ agy plugin validate --strict --json ~/.gemini/config/plugins/secondnature</code>
               <tr>
                 <th scope="row">OS safety &amp; spend</th>
                 <td>Host (Codex / Antigravity) &amp; OS</td>
-                <td>OS sandboxing, file/network/command permission prompts, model inference, and account billing/quotas. Secondnature never runs a cloud service, collects telemetry, or requires a separate API key.</td>
+                <td>OS sandboxing, file/network/command permission prompts, model inference, and account billing/quotas. Secondnature charges no additional subscription and runs no cloud backend or telemetry; standard host model usage still applies.</td>
               </tr>
             </tbody>
           </table>

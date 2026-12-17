@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { buildAntigravityBundle } from './bundle.js';
+import { buildAntigravityBundle, findPackagedBundleRoot } from './bundle.js';
 import {
   installAntigravityPlugin,
   runDoctor,
@@ -81,7 +81,7 @@ function printUsage(): void {
     'Usage: secondnature-antigravity <command> [options]',
     '',
     'Commands:',
-    '  build      Assemble self-contained Antigravity plugin at dist/bundle/secondnature',
+    '  build      Assemble self-contained Antigravity plugin at dist/bundle/secondnature (source checkout only)',
     '  install    Install Secondnature into global (~/.gemini/config/plugins) or workspace (.agents/plugins)',
     '  upgrade    Upgrade an existing Secondnature install preserving unrelated plugins and private data',
     '  uninstall  Remove Secondnature plugin files while preserving unrelated plugins and project state',
@@ -91,7 +91,7 @@ function printUsage(): void {
     '  --mode <global|workspace>    Install scope (default: global)',
     '  --target-dir <dir>           Override home/plugins-parent (global) or repository root (workspace)',
     '  --plugins-dir <dir>          Explicit parent plugins/ directory override',
-    '  --bundle-dir <dir>           Path to built secondnature plugin bundle',
+    '  --bundle-dir <dir>           Path to built or extracted secondnature plugin bundle',
     '  --output <dir>               Output parent directory for build command',
     '  --plugin-dir <dir>           Inspect a standalone plugin directory with doctor',
     '  --agy-bin <path>             Explicit path to agy CLI binary for strict validation',
@@ -124,6 +124,11 @@ function main(): void {
   }
 
   if (command === 'build') {
+    if (findPackagedBundleRoot()) {
+      throw new Error(
+        'The "build" command requires a Secondnature source checkout. From an extracted release archive, use "install", "upgrade", "uninstall", or "doctor".'
+      );
+    }
     const result = buildAntigravityBundle({
       outputDir: getStringFlag(flags, 'output') ?? getStringFlag(flags, 'output-dir'),
       coreDir: getStringFlag(flags, 'core-dir'),

@@ -20,7 +20,7 @@ import {
 import { SecondnatureError } from './types.js';
 
 export const SERVER_NAME = 'secondnature-core';
-export const SERVER_VERSION = '0.1.1';
+export const SERVER_VERSION = '0.1.2';
 
 function okResult(payload: Record<string, unknown>): CallToolResult {
   return {
@@ -176,7 +176,7 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
     {
       title: 'Initialize or attach Secondnature project',
       description:
-        'Initialize private 4-record project state for a workspace, preserve the verbatim user request, load SECONDNATURE.md, and snapshot git/disk baseline.',
+        'Initialize external private 4-record project state outside the workspace and containing Git worktree, preserve the verbatim user request, load SECONDNATURE.md, and snapshot git/disk baseline.',
       annotations: LOCAL_STATE_IDEMPOTENT_ANNOTATIONS,
       inputSchema: {
         workspacePath: z.string().min(1),
@@ -468,7 +468,7 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
     {
       title: 'Record verification evidence and evaluate final delivery gate',
       description:
-        'Record delivery manifest pinned to a live workspace and artifact content digest, end-of-phase high-value test evidence, both independent final reviews, and visual UX/UI rubric results, or evaluate the authoritative VERIFIED/OPEN delivery gate against live workspace state.',
+        'Record delivery manifest pinned to a live workspace and readable artifact content digest, end-of-phase high-value test evidence, both independent final reviews, and independent visual UX/UI rubric results bound to the active approved proposal, or evaluate the authoritative VERIFIED/OPEN delivery gate against live workspace state.',
       annotations: LOCAL_STATE_MUTATING_ANNOTATIONS,
       inputSchema: {
         workspacePath: z.string().min(1),

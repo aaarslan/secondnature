@@ -112,7 +112,7 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
     const temp = makeTempRoot('sn-bundle-test-');
     try {
       const result = buildCodexBundle({ outputDir: temp.dir });
-      assert.equal(result.version, '0.1.1');
+      assert.equal(result.version, '0.1.2');
       assert.deepEqual(result.skills, EXPECTED_SKILLS);
       assert.equal(result.stagedReferences.roles.length, 15);
       assert.equal(result.stagedReferences.rubrics.length, 1);
@@ -385,7 +385,7 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
         targetDir: personalHome,
         bundleDir: built.pluginDir
       });
-      assert.equal(personalInstall.version, '0.1.1');
+      assert.equal(personalInstall.version, '0.1.2');
       assert.deepEqual(personalInstall.installedAgents, []);
       assert.deepEqual(personalInstall.preservedMarketplacePlugins, ['custom-team-tool']);
       assert.equal(fs.readdirSync(path.join(personalHome, '.codex', 'agents')).length, 1);
@@ -445,8 +445,16 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
         targetDir: repoDir,
         bundleDir: built.pluginDir
       });
+      assert.equal(repoInstall.pluginDir, path.join(repoDir, '.codex', 'plugins', 'secondnature'));
       assert.deepEqual(repoInstall.preservedMarketplacePlugins, ['repo-linter']);
       assert.equal(fs.readFileSync(userSpecPath, 'utf8'), userSpecContent);
+      const repoMarketplace = JSON.parse(fs.readFileSync(repoInstall.marketplacePath, 'utf8')) as {
+        plugins: Array<{ name: string; source: { path: string } }>;
+      };
+      assert.equal(
+        repoMarketplace.plugins.find((p) => p.name === 'secondnature')?.source.path,
+        './.codex/plugins/secondnature'
+      );
 
       const repoDoctor = runDoctor({ mode: 'repo', targetDir: repoDir });
       assert.equal(repoDoctor.status, 'available');
@@ -826,10 +834,11 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
 
       const installRecord = JSON.parse(
         fs.readFileSync(
-          path.join(repoDir, '.agents', 'plugins', 'secondnature', '.secondnature-install.json'),
+          path.join(repoDir, '.codex', 'plugins', 'secondnature', '.secondnature-install.json'),
           'utf8'
         )
-      ) as { marketplaceName?: string; createdMarketplace?: boolean };
+      ) as { host?: string; marketplaceName?: string; createdMarketplace?: boolean };
+      assert.equal(installRecord.host, 'codex');
       assert.equal(installRecord.marketplaceName, 'secondnature-next');
       assert.equal(installRecord.createdMarketplace, true);
 
@@ -877,7 +886,7 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
           }),
         /belongs to marketplace "secondnature-next"/
       );
-      assert.equal(fs.existsSync(path.join(repoDir, '.agents', 'plugins', 'secondnature')), true);
+      assert.equal(fs.existsSync(path.join(repoDir, '.codex', 'plugins', 'secondnature')), true);
 
       const uninstalled = uninstallCodexPlugin({
         mode: 'repo',
@@ -968,14 +977,26 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
     assert.equal(defaultParsed.structuralLimits.maxCorrectionAttempts, 2);
     assert.equal(defaultParsed.structuralLimits.maxProjectReopens, 3);
 
+    const adaptiveSpec = specTemplateRaw.replace(
+      'Engineering profile: strict',
+      'Engineering profile: adaptive'
+    );
+    const adaptiveParsed = parseSecondnatureMarkdown(adaptiveSpec);
+    assert.equal(adaptiveParsed.profile, 'adaptive');
+    assert.equal(adaptiveParsed.commentPolicy, 'allowed');
+    assert.equal(adaptiveParsed.testingTiming, 'continuous');
+
     const editedSpec = specTemplateRaw
-      .replace('Comments in generated code: none', 'Comments in generated code: allowed')
-      .replace('Testing timing: end of initial implementation phase', 'Testing timing: continuous')
+      .replace(
+        '- Engineering profile: strict',
+        '- Engineering profile: strict\n- Comments in generated code: minimal\n- Testing timing: continuous'
+      )
       .replace('Independent plans: always require', 'Independent plans: skip')
       .replace('Interactive visual preview: always require', 'Interactive visual preview: skip')
       .replace('Max project reopens: 3', 'Max project reopens: 9');
     const editedParsed = parseSecondnatureMarkdown(editedSpec);
-    assert.equal(editedParsed.commentPolicy, 'allowed');
+    assert.equal(editedParsed.profile, 'custom');
+    assert.equal(editedParsed.commentPolicy, 'minimal');
     assert.equal(editedParsed.testingTiming, 'continuous');
     assert.equal(editedParsed.requireIndependentPlans, false);
     assert.equal(editedParsed.requireVisualPreview, false);
@@ -1019,6 +1040,249 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
     for (const tomlFile of collectFiles(tomlDir, '.toml')) {
       const violations = scanFileForComments(tomlFile, path.basename(tomlFile));
       assert.deepEqual(violations, []);
+    }
+  });
+
+  it('protects cross-host directories, refuses collisions/symlinks/malformed records, migrates v0.1.1 repo installs, rolls back failed replacements, and runs standalone release CLI', () => {
+    const temp = makeTempRoot('sn-codex-safety-');
+    try {
+      const v11Bundle = buildCodexBundle({ outputDir: path.join(temp.dir, 'b-011'), version: '0.1.1' });
+      const v12Bundle = buildCodexBundle({ outputDir: path.join(temp.dir, 'b-012'), version: '0.1.2' });
+
+      const copyDirTree = (src: string, dst: string): void => {
+        fs.mkdirSync(dst, { recursive: true });
+        for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
+          const sp = path.join(src, entry.name);
+          const dp = path.join(dst, entry.name);
+          if (entry.isDirectory()) {
+            copyDirTree(sp, dp);
+          } else if (entry.isFile()) {
+            fs.copyFileSync(sp, dp);
+            fs.chmodSync(dp, fs.statSync(sp).mode & 0o777);
+          }
+        }
+      };
+
+      const snapshotDir = (root: string): Record<string, string> => {
+        const out: Record<string, string> = {};
+        const walk = (dir: string): void => {
+          for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+            const full = path.join(dir, entry.name);
+            const rel = path.relative(root, full).split(path.sep).join('/');
+            if (entry.isSymbolicLink()) {
+              out[rel] = `symlink:${fs.readlinkSync(full)}`;
+            } else if (entry.isDirectory()) {
+              walk(full);
+            } else if (entry.isFile()) {
+              out[rel] = fs.readFileSync(full).toString('base64');
+            }
+          }
+        };
+        walk(root);
+        return out;
+      };
+
+      const agyRepo = path.join(temp.dir, 'coexist-repo');
+      const agyPluginDir = path.join(agyRepo, '.agents', 'plugins', 'secondnature');
+      fs.mkdirSync(path.join(agyPluginDir, 'server', 'dist'), { recursive: true });
+      fs.mkdirSync(path.join(agyPluginDir, 'skills', 'secondnature'), { recursive: true });
+      fs.mkdirSync(path.join(agyPluginDir, 'agents'), { recursive: true });
+      fs.mkdirSync(path.join(agyPluginDir, 'rules'), { recursive: true });
+      fs.writeFileSync(
+        path.join(agyPluginDir, 'plugin.json'),
+        JSON.stringify({ $schema: 'https://antigravity.google/schemas/v1/plugin.json', name: 'secondnature', version: '0.1.2' })
+      );
+      fs.writeFileSync(path.join(agyPluginDir, 'mcp_config.json'), JSON.stringify({ mcpServers: { secondnature: { command: 'node', args: [] } } }));
+      fs.writeFileSync(path.join(agyPluginDir, 'server', 'dist', 'cli.js'), '#!/usr/bin/env node\n');
+      fs.writeFileSync(path.join(agyPluginDir, 'skills', 'secondnature', 'SKILL.md'), '---\nname: secondnature\ndescription: x\n---\n');
+      fs.writeFileSync(path.join(agyPluginDir, 'rules', 'AGENTS.md'), '# Rules\n');
+      const agyBefore = snapshotDir(agyPluginDir);
+
+      const doctorBeforeCodex = runDoctor({ mode: 'repo', targetDir: agyRepo });
+      assert.equal(doctorBeforeCodex.status, 'unavailable');
+
+      const noOpUninstall = uninstallCodexPlugin({ mode: 'repo', targetDir: agyRepo });
+      assert.equal(noOpUninstall.removedPlugin, false);
+      assert.deepEqual(snapshotDir(agyPluginDir), agyBefore);
+
+      const codexRepoInstall = installCodexPlugin({
+        mode: 'repo',
+        targetDir: agyRepo,
+        bundleDir: v12Bundle.pluginDir
+      });
+      assert.equal(codexRepoInstall.pluginDir, path.join(agyRepo, '.codex', 'plugins', 'secondnature'));
+      assert.deepEqual(snapshotDir(agyPluginDir), agyBefore);
+      assert.equal(runDoctor({ mode: 'repo', targetDir: agyRepo }).status, 'available');
+
+      const codexRepoRemove = uninstallCodexPlugin({ mode: 'repo', targetDir: agyRepo });
+      assert.equal(codexRepoRemove.removedPlugin, true);
+      assert.equal(fs.existsSync(codexRepoInstall.pluginDir), false);
+      assert.deepEqual(snapshotDir(agyPluginDir), agyBefore);
+
+      const legacyRepo = path.join(temp.dir, 'legacy-v011-repo');
+      const legacyCodexDir = path.join(legacyRepo, '.agents', 'plugins', 'secondnature');
+      copyDirTree(v11Bundle.pluginDir, legacyCodexDir);
+      fs.rmSync(path.join(legacyCodexDir, 'cli'), { recursive: true, force: true });
+      fs.writeFileSync(
+        path.join(legacyCodexDir, '.secondnature-install.json'),
+        JSON.stringify({
+          pluginName: 'secondnature',
+          version: '0.1.1',
+          mode: 'repo',
+          marketplaceName: 'secondnature',
+          createdMarketplace: true,
+          installedAt: '2026-01-01T00:00:00.000Z',
+          updatedAt: '2026-01-01T00:00:00.000Z',
+          installedAgents: []
+        })
+      );
+      fs.writeFileSync(
+        path.join(legacyRepo, '.agents', 'plugins', 'marketplace.json'),
+        JSON.stringify({
+          name: 'secondnature',
+          plugins: [{ name: 'secondnature', source: { source: 'local', path: './.agents/plugins/secondnature' } }]
+        })
+      );
+      const legacyDoctor = runDoctor({ mode: 'repo', targetDir: legacyRepo });
+      assert.equal(legacyDoctor.status, 'available');
+      assert.equal(legacyDoctor.pluginDir, legacyCodexDir);
+
+      const migrated = upgradeCodexPlugin({
+        mode: 'repo',
+        targetDir: legacyRepo,
+        bundleDir: v12Bundle.pluginDir
+      });
+      assert.equal(migrated.previousVersion, '0.1.1');
+      assert.equal(migrated.version, '0.1.2');
+      assert.equal(migrated.pluginDir, path.join(legacyRepo, '.codex', 'plugins', 'secondnature'));
+      assert.equal(fs.existsSync(legacyCodexDir), false);
+      const migratedCatalog = JSON.parse(fs.readFileSync(migrated.marketplacePath, 'utf8')) as {
+        plugins: Array<{ name: string; source: { path: string } }>;
+      };
+      assert.equal(migratedCatalog.plugins[0]?.source.path, './.codex/plugins/secondnature');
+      assert.equal(runDoctor({ mode: 'repo', targetDir: legacyRepo }).status, 'available');
+
+      const manualNoRecordHome = path.join(temp.dir, 'manual-no-record');
+      const manualDir = path.join(manualNoRecordHome, '.agents', 'plugins', 'secondnature');
+      copyDirTree(v11Bundle.pluginDir, manualDir);
+      const upgradedManual = upgradeCodexPlugin({
+        mode: 'personal',
+        targetDir: manualNoRecordHome,
+        bundleDir: v12Bundle.pluginDir
+      });
+      assert.equal(upgradedManual.previousVersion, '0.1.1');
+      assert.equal(upgradedManual.version, '0.1.2');
+
+      const foreignHome = path.join(temp.dir, 'foreign-home');
+      const foreignDir = path.join(foreignHome, '.agents', 'plugins', 'secondnature');
+      fs.mkdirSync(foreignDir, { recursive: true });
+      fs.writeFileSync(path.join(foreignDir, 'plugin.json'), JSON.stringify({ name: 'other-vendor-plugin', version: '2.0.0' }));
+      fs.writeFileSync(path.join(foreignDir, 'data.txt'), 'precious-foreign-data');
+      const foreignBefore = snapshotDir(foreignDir);
+      assert.throws(() => installCodexPlugin({ mode: 'personal', targetDir: foreignHome, bundleDir: v12Bundle.pluginDir }), /other-vendor-plugin/);
+      assert.throws(() => upgradeCodexPlugin({ mode: 'personal', targetDir: foreignHome, bundleDir: v12Bundle.pluginDir }), /other-vendor-plugin/);
+      assert.throws(() => uninstallCodexPlugin({ mode: 'personal', targetDir: foreignHome }), /other-vendor-plugin/);
+      assert.deepEqual(snapshotDir(foreignDir), foreignBefore);
+      assert.equal(runDoctor({ mode: 'personal', targetDir: foreignHome }).status, 'issues');
+
+      const unknownHome = path.join(temp.dir, 'unknown-home');
+      const unknownDir = path.join(unknownHome, '.agents', 'plugins', 'secondnature');
+      fs.mkdirSync(unknownDir, { recursive: true });
+      fs.writeFileSync(path.join(unknownDir, 'notes.txt'), 'user-notes');
+      const unknownBefore = snapshotDir(unknownDir);
+      assert.throws(() => installCodexPlugin({ mode: 'personal', targetDir: unknownHome, bundleDir: v12Bundle.pluginDir }), /not a verified Secondnature/);
+      assert.throws(() => uninstallCodexPlugin({ mode: 'personal', targetDir: unknownHome }), /not a verified Secondnature/);
+      assert.deepEqual(snapshotDir(unknownDir), unknownBefore);
+
+      const malformedHome = path.join(temp.dir, 'malformed-home');
+      const malformedDir = path.join(malformedHome, '.agents', 'plugins', 'secondnature');
+      copyDirTree(v12Bundle.pluginDir, malformedDir);
+      fs.writeFileSync(path.join(malformedDir, '.secondnature-install.json'), '{ malformed', 'utf8');
+      const malformedBefore = snapshotDir(malformedDir);
+      assert.throws(() => installCodexPlugin({ mode: 'personal', targetDir: malformedHome, bundleDir: v12Bundle.pluginDir }), /malformed/i);
+      assert.throws(() => upgradeCodexPlugin({ mode: 'personal', targetDir: malformedHome, bundleDir: v12Bundle.pluginDir }), /malformed/i);
+      assert.throws(() => uninstallCodexPlugin({ mode: 'personal', targetDir: malformedHome }), /malformed/i);
+      assert.deepEqual(snapshotDir(malformedDir), malformedBefore);
+      assert.equal(runDoctor({ mode: 'personal', targetDir: malformedHome }).status, 'issues');
+
+      const symlinkHome = path.join(temp.dir, 'symlink-home');
+      const symlinkTarget = path.join(temp.dir, 'symlink-real-dir');
+      fs.mkdirSync(symlinkTarget, { recursive: true });
+      fs.writeFileSync(path.join(symlinkTarget, 'keep.txt'), 'keep-symlink-target');
+      fs.mkdirSync(path.join(symlinkHome, '.agents', 'plugins'), { recursive: true });
+      fs.symlinkSync(symlinkTarget, path.join(symlinkHome, '.agents', 'plugins', 'secondnature'));
+      assert.throws(() => installCodexPlugin({ mode: 'personal', targetDir: symlinkHome, bundleDir: v12Bundle.pluginDir }), /symbolic link/);
+      assert.throws(() => uninstallCodexPlugin({ mode: 'personal', targetDir: symlinkHome }), /symbolic link/);
+      assert.equal(fs.readFileSync(path.join(symlinkTarget, 'keep.txt'), 'utf8'), 'keep-symlink-target');
+
+      const agyPersonalHome = path.join(temp.dir, 'agy-collision-personal');
+      const agyPersonalDir = path.join(agyPersonalHome, '.agents', 'plugins', 'secondnature');
+      copyDirTree(agyPluginDir, agyPersonalDir);
+      const agyPersonalBefore = snapshotDir(agyPersonalDir);
+      assert.throws(() => installCodexPlugin({ mode: 'personal', targetDir: agyPersonalHome, bundleDir: v12Bundle.pluginDir }), /Secondnature for Antigravity/);
+      assert.throws(() => uninstallCodexPlugin({ mode: 'personal', targetDir: agyPersonalHome }), /Secondnature for Antigravity/);
+      assert.deepEqual(snapshotDir(agyPersonalDir), agyPersonalBefore);
+
+      const rollbackHome = path.join(temp.dir, 'rollback-home');
+      const rollbackInstall = installCodexPlugin({
+        mode: 'personal',
+        targetDir: rollbackHome,
+        bundleDir: v11Bundle.pluginDir
+      });
+      const v11Snapshot = snapshotDir(rollbackInstall.pluginDir);
+      fs.rmSync(rollbackInstall.marketplacePath, { force: true });
+      fs.mkdirSync(rollbackInstall.marketplacePath, { recursive: true });
+      assert.throws(() =>
+        upgradeCodexPlugin({
+          mode: 'personal',
+          targetDir: rollbackHome,
+          bundleDir: v12Bundle.pluginDir
+        })
+      );
+      assert.deepEqual(snapshotDir(rollbackInstall.pluginDir), v11Snapshot);
+      const leftovers = fs
+        .readdirSync(path.dirname(rollbackInstall.pluginDir))
+        .filter((n) => n.startsWith('.secondnature-staging-') || n.startsWith('.secondnature-backup-'));
+      assert.deepEqual(leftovers, []);
+
+      const standaloneDir = path.join(temp.dir, 'extracted-release-codex');
+      copyDirTree(v12Bundle.pluginDir, standaloneDir);
+      const standaloneCli = path.join(standaloneDir, 'cli', 'cli.js');
+      const standaloneTarget = path.join(temp.dir, 'standalone-target');
+      fs.mkdirSync(standaloneTarget, { recursive: true });
+
+      const standaloneDoc = JSON.parse(
+        execFileSync(process.execPath, [standaloneCli, 'doctor', '--plugin-dir', standaloneDir, '--json'], {
+          encoding: 'utf8'
+        })
+      ) as { status: string; version: string };
+      assert.equal(standaloneDoc.status, 'available');
+      assert.equal(standaloneDoc.version, '0.1.2');
+
+      const standaloneInstall = JSON.parse(
+        execFileSync(
+          process.execPath,
+          [standaloneCli, 'install', '--mode', 'repo', '--target-dir', standaloneTarget, '--json'],
+          { encoding: 'utf8' }
+        )
+      ) as { pluginDir: string; version: string };
+      assert.equal(standaloneInstall.version, '0.1.2');
+      assert.equal(standaloneInstall.pluginDir, path.join(standaloneTarget, '.codex', 'plugins', 'secondnature'));
+
+      assert.throws(() => {
+        execFileSync(process.execPath, [standaloneCli, 'build'], { stdio: 'pipe' });
+      });
+
+      const standaloneRemove = JSON.parse(
+        execFileSync(
+          process.execPath,
+          [standaloneCli, 'uninstall', '--mode', 'repo', '--target-dir', standaloneTarget, '--json'],
+          { encoding: 'utf8' }
+        )
+      ) as { removedPlugin: boolean };
+      assert.equal(standaloneRemove.removedPlugin, true);
+    } finally {
+      temp.cleanup();
     }
   });
 });
