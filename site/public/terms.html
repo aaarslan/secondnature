@@ -27,6 +27,7 @@
         <a href="/#demo">Demo</a>
         <a href="/#guardrails">Guardrails</a>
         <a href="/#install">Install</a>
+        <a href="/#customize">Customize</a>
         <a href="/support">Support</a>
       </nav>
 
@@ -71,7 +72,7 @@
         <section class="doc-card">
           <h2>2. Local execution and review responsibility</h2>
           <p>
-            Secondnature runs locally inside your coding host to structure planning, preview approval, implementation coordination, and live workspace and artifact digest verification. While <code>secondnature-core</code> deterministically checks external storage boundaries, approval hashes, reviewer distinctness, and workspace digests, generated code, test execution, and review judgment are produced by AI models running under your host’s permissions.
+            Secondnature runs locally inside your coding host to structure planning, preview approval, implementation coordination, and live workspace and artifact digest verification. While <code>secondnature-core</code> deterministically checks external storage boundaries, orthogonal hold states, approval hashes, immutable <code>manifestToken</code> bindings, distinct host-reported worker IDs, and workspace/artifact digests (including execution-bit changes), generated code, test execution, worker identity authentication, and review judgment remain under your host and AI models.
           </p>
           <p>
             You remain responsible for reviewing generated code, commands, dependencies, and previews before approving implementation, merging changes, or deploying software to production.

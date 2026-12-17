@@ -194,6 +194,41 @@ function scanCStyleComments(
   let i = 0;
   let prevNonSpace = '';
   let prevWord = '';
+  const templateBraceStack: number[] = [];
+
+  const scanTemplateChunk = (): void => {
+    while (i < length) {
+      const inner = content[i];
+      if (inner === '\\') {
+        if (i + 1 < length && content[i + 1] === '\n') {
+          line += 1;
+        }
+        i += 2;
+        continue;
+      }
+      if (inner === '\n') {
+        line += 1;
+        i += 1;
+        continue;
+      }
+      if (inner === '`') {
+        i += 1;
+        prevNonSpace = '`';
+        prevWord = '';
+        return;
+      }
+      if (inner === '$' && i + 1 < length && content[i + 1] === '{') {
+        i += 2;
+        templateBraceStack.push(0);
+        prevNonSpace = '{';
+        prevWord = '';
+        return;
+      }
+      i += 1;
+    }
+    prevNonSpace = '`';
+    prevWord = '';
+  };
 
   while (i < length) {
     const ch = content[i] ?? '';
@@ -207,6 +242,37 @@ function scanCStyleComments(
 
     if (ch === ' ' || ch === '\t' || ch === '\r') {
       i += 1;
+      continue;
+    }
+
+    if (allowRegex && templateBraceStack.length > 0) {
+      if (ch === '{') {
+        templateBraceStack[templateBraceStack.length - 1] =
+          (templateBraceStack[templateBraceStack.length - 1] ?? 0) + 1;
+        prevNonSpace = '{';
+        prevWord = '';
+        i += 1;
+        continue;
+      }
+      if (ch === '}') {
+        const currentDepth = templateBraceStack[templateBraceStack.length - 1] ?? 0;
+        if (currentDepth > 0) {
+          templateBraceStack[templateBraceStack.length - 1] = currentDepth - 1;
+          prevNonSpace = '}';
+          prevWord = '';
+          i += 1;
+          continue;
+        }
+        templateBraceStack.pop();
+        i += 1;
+        scanTemplateChunk();
+        continue;
+      }
+    }
+
+    if (ch === '`' && allowRegex) {
+      i += 1;
+      scanTemplateChunk();
       continue;
     }
 
@@ -802,6 +868,14 @@ interface GitRepoContext {
 }
 
 const MAX_SYMLINK_DEPTH = 40;
+const MAX_ARTIFACT_DIR_DEPTH = 256;
+
+function posixExecModeSuffix(mode: number): string {
+  if (process.platform === 'win32') {
+    return '';
+  }
+  return `:exec=${(mode & 0o111).toString(8)}`;
+}
 
 function realpathNativeSafe(targetPath: string): string {
   if (typeof fs.realpathSync.native === 'function') {
@@ -1081,13 +1155,18 @@ export function captureGitBaseline(workspacePath: string): GitBaseline {
   const statusOutput =
     runGitRaw(gitCtx.topLevel, ['-c', 'core.quotepath=false', 'status', '--porcelain=v1', '-z', '-uall']) ?? '';
   const dirtyFiles: Record<string, string> = {};
+  const dirtyFileContents: Record<string, string> = {};
 
   for (const gitRel of parsePorcelainZ(statusOutput)) {
     const full = path.join(gitCtx.topLevel, gitRel);
     try {
       const stat = fs.statSync(full);
       if (stat.isFile()) {
-        dirtyFiles[gitRel] = sha256Hex(fs.readFileSync(full));
+        const buf = fs.readFileSync(full);
+        dirtyFiles[gitRel] = sha256Hex(buf);
+        if (!headCommit && stat.size <= 512 * 1024 && isScannableExtension(path.extname(full).toLowerCase())) {
+          dirtyFileContents[gitRel] = buf.toString('utf8');
+        }
       } else {
         dirtyFiles[gitRel] = 'deleted';
       }
@@ -1100,6 +1179,7 @@ export function captureGitBaseline(workspacePath: string): GitBaseline {
     isGitRepo: true,
     headCommit,
     dirtyFiles,
+    ...(Object.keys(dirtyFileContents).length > 0 ? { dirtyFileContents } : {}),
     diskUsageMb: footprint.diskUsageMb,
     capturedAt: new Date().toISOString()
   };
@@ -1185,10 +1265,52 @@ function resolveDiffBaseRef(gitTopLevel: string, baseline: GitBaseline): string 
   ) {
     return baseline.headCommit;
   }
-  if (runGitReadOnly(gitTopLevel, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']) !== undefined) {
-    return 'HEAD';
-  }
   return undefined;
+}
+
+function computeAddedLineNumbersFromContent(baselineText: string, currentText: string): Set<number> | undefined {
+  const oldLines = baselineText.split(/\r?\n/);
+  const newLines = currentText.split(/\r?\n/);
+  if (oldLines.length * newLines.length > 2_000_000) {
+    return undefined;
+  }
+  const m = oldLines.length;
+  const n = newLines.length;
+  const cols = n + 1;
+  const dp = new Int32Array((m + 1) * cols);
+  for (let i = m - 1; i >= 0; i -= 1) {
+    const oldLine = oldLines[i];
+    const rowOffset = i * cols;
+    const nextRowOffset = (i + 1) * cols;
+    for (let j = n - 1; j >= 0; j -= 1) {
+      if (oldLine === newLines[j]) {
+        dp[rowOffset + j] = (dp[nextRowOffset + j + 1] ?? 0) + 1;
+      } else {
+        const down = dp[nextRowOffset + j] ?? 0;
+        const right = dp[rowOffset + j + 1] ?? 0;
+        dp[rowOffset + j] = down >= right ? down : right;
+      }
+    }
+  }
+  const added = new Set<number>();
+  let i = 0;
+  let j = 0;
+  while (i < m && j < n) {
+    if (oldLines[i] === newLines[j]) {
+      i += 1;
+      j += 1;
+    } else if ((dp[(i + 1) * cols + j] ?? 0) >= (dp[i * cols + j + 1] ?? 0)) {
+      i += 1;
+    } else {
+      added.add(j + 1);
+      j += 1;
+    }
+  }
+  while (j < n) {
+    added.add(j + 1);
+    j += 1;
+  }
+  return added;
 }
 
 function parseUnifiedZeroAddedLines(diffOutput: string): Set<number> {
@@ -1221,11 +1343,26 @@ function getAddedLineNumbersForFile(
   if (!gitCtx.isGitRepo || !gitCtx.topLevel) {
     return undefined;
   }
+  const gitRel = toGitRelativePath(relPath, gitCtx.relPrefix);
+  if (!baseline.headCommit) {
+    if (!(gitRel in baseline.dirtyFiles)) {
+      return undefined;
+    }
+    const baselineContent = baseline.dirtyFileContents?.[gitRel];
+    if (baselineContent === undefined) {
+      return undefined;
+    }
+    try {
+      const currentContent = fs.readFileSync(path.join(gitCtx.topLevel, gitRel), 'utf8');
+      return computeAddedLineNumbersFromContent(baselineContent, currentContent);
+    } catch {
+      return undefined;
+    }
+  }
   const baseRef = resolveDiffBaseRef(gitCtx.topLevel, baseline);
   if (!baseRef) {
     return undefined;
   }
-  const gitRel = toGitRelativePath(relPath, gitCtx.relPrefix);
   const inBaseCommit = runGitReadOnly(gitCtx.topLevel, ['cat-file', '-e', `${baseRef}:${gitRel}`]) !== undefined;
   const isTracked = runGitReadOnly(gitCtx.topLevel, ['ls-files', '--error-unmatch', '--', gitRel]) !== undefined;
   if (!inBaseCommit || !isTracked) {
@@ -1233,9 +1370,6 @@ function getAddedLineNumbersForFile(
   }
   const diffOutput = runGitRaw(gitCtx.topLevel, ['diff', '--unified=0', baseRef, '--', gitRel]);
   if (diffOutput === undefined) {
-    return undefined;
-  }
-  if (!baseline.headCommit && !(gitRel in baseline.dirtyFiles) && diffOutput.trim().length === 0) {
     return undefined;
   }
   return parseUnifiedZeroAddedLines(diffOutput);
@@ -1345,7 +1479,11 @@ function hashWorkspacePathForDigest(targetPath: string): string {
 
   if (lstat.isSymbolicLink()) {
     try {
-      return `symlink:${fs.readlinkSync(targetPath)}`;
+      const linkTarget = fs.readlinkSync(targetPath);
+      const targetOutcome = hashReadableArtifactTarget(targetPath, new Set());
+      return targetOutcome.ok
+        ? `symlink:${linkTarget}->${targetOutcome.hash}`
+        : `symlink:${linkTarget}->invalid:${targetOutcome.code}`;
     } catch (error) {
       const err = error as NodeJS.ErrnoException;
       throw new SecondnatureError(
@@ -1358,7 +1496,7 @@ function hashWorkspacePathForDigest(targetPath: string): string {
 
   if (lstat.isFile()) {
     try {
-      return `file:${sha256Hex(fs.readFileSync(targetPath))}`;
+      return `file:${sha256Hex(fs.readFileSync(targetPath))}${posixExecModeSuffix(lstat.mode)}`;
     } catch (error) {
       const err = error as NodeJS.ErrnoException;
       throw new SecondnatureError(
@@ -1391,7 +1529,10 @@ function hashWorkspacePathForDigest(targetPath: string): string {
         const rel = path.relative(targetPath, full).replace(/\\/g, '/');
         if (child.isSymbolicLink()) {
           try {
-            entries.push(`${rel}:symlink:${fs.readlinkSync(full)}`);
+            const linkTarget = fs.readlinkSync(full);
+            const targetOutcome = hashReadableArtifactTarget(full, new Set());
+            const suffix = targetOutcome.ok ? targetOutcome.hash : `invalid:${targetOutcome.code}`;
+            entries.push(`${rel}:symlink:${linkTarget}->${suffix}`);
           } catch (error) {
             const err = error as NodeJS.ErrnoException;
             throw new SecondnatureError(
@@ -1405,7 +1546,8 @@ function hashWorkspacePathForDigest(targetPath: string): string {
           walk(full);
         } else if (child.isFile()) {
           try {
-            entries.push(`${rel}:file:${sha256Hex(fs.readFileSync(full))}`);
+            const childStat = fs.lstatSync(full);
+            entries.push(`${rel}:file:${sha256Hex(fs.readFileSync(full))}${posixExecModeSuffix(childStat.mode)}`);
           } catch (error) {
             const err = error as NodeJS.ErrnoException;
             throw new SecondnatureError(
@@ -1431,10 +1573,22 @@ type ArtifactHashOutcome =
 function hashReadableArtifactTarget(
   targetPath: string,
   visitedRealDirs: Set<string>,
-  depth = 0
+  dirDepth = 0,
+  symlinkDepth = 0
 ): ArtifactHashOutcome {
-  if (depth > MAX_SYMLINK_DEPTH) {
-    return { ok: false, code: 'ARTIFACT_BROKEN_SYMLINK', reason: 'symbolic link loop detected' };
+  if (symlinkDepth > MAX_SYMLINK_DEPTH) {
+    return {
+      ok: false,
+      code: 'ARTIFACT_BROKEN_SYMLINK',
+      reason: `symbolic link loop or depth limit exceeded (${MAX_SYMLINK_DEPTH})`
+    };
+  }
+  if (dirDepth > MAX_ARTIFACT_DIR_DEPTH) {
+    return {
+      ok: false,
+      code: 'ARTIFACT_DEPTH_LIMIT_EXCEEDED',
+      reason: `directory nesting depth exceeds maximum traversal limit (${MAX_ARTIFACT_DIR_DEPTH})`
+    };
   }
   let lstat: fs.Stats;
   try {
@@ -1486,7 +1640,7 @@ function hashReadableArtifactTarget(
       return { ok: false, code: 'ARTIFACT_BROKEN_SYMLINK', reason: `cyclic symbolic link (${linkTarget})` };
     }
     const nextVisited = new Set(visitedRealDirs);
-    const targetOutcome = hashReadableArtifactTarget(resolvedReal, nextVisited, depth + 1);
+    const targetOutcome = hashReadableArtifactTarget(resolvedReal, nextVisited, dirDepth, symlinkDepth + 1);
     if (!targetOutcome.ok) {
       return targetOutcome;
     }
@@ -1495,7 +1649,10 @@ function hashReadableArtifactTarget(
 
   if (lstat.isFile()) {
     try {
-      return { ok: true, hash: `file:${sha256Hex(fs.readFileSync(targetPath))}` };
+      return {
+        ok: true,
+        hash: `file:${sha256Hex(fs.readFileSync(targetPath))}${posixExecModeSuffix(lstat.mode)}`
+      };
     } catch (error) {
       const err = error as NodeJS.ErrnoException;
       return {
@@ -1539,7 +1696,7 @@ function hashReadableArtifactTarget(
     const entries: string[] = [];
     for (const child of children) {
       const childPath = path.join(targetPath, child.name);
-      const outcome = hashReadableArtifactTarget(childPath, nextVisited, depth + 1);
+      const outcome = hashReadableArtifactTarget(childPath, nextVisited, dirDepth + 1, symlinkDepth);
       if (!outcome.ok) {
         return {
           ok: false,
@@ -1807,12 +1964,40 @@ export function captureDeliverySnapshot(
   };
 }
 
-export function pathsOverlap(a: string, b: string): boolean {
-  if (a === '.' || b === '.') {
+function normalizeOverlapKey(inputPath: string): string {
+  const cleaned = inputPath.replace(/\\/g, '/').replace(/\/+$/, '') || '.';
+  return process.platform === 'darwin' || process.platform === 'win32'
+    ? cleaned.toLowerCase()
+    : cleaned;
+}
+
+function rawPathsOverlap(a: string, b: string): boolean {
+  const normA = normalizeOverlapKey(a);
+  const normB = normalizeOverlapKey(b);
+  if (normA === '.' || normB === '.') {
     return true;
   }
-  if (a === b) {
+  if (normA === normB) {
     return true;
   }
-  return a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
+  return normA.startsWith(`${normB}/`) || normB.startsWith(`${normA}/`);
+}
+
+export function pathsOverlap(a: string, b: string, workspacePath?: string): boolean {
+  if (rawPathsOverlap(a, b)) {
+    return true;
+  }
+  if (!workspacePath) {
+    return false;
+  }
+  try {
+    const realWorkspace = resolveRealOrNormalized(workspacePath);
+    const realA = resolveRealOrNormalized(path.resolve(realWorkspace, a));
+    const realB = resolveRealOrNormalized(path.resolve(realWorkspace, b));
+    const relA = path.relative(realWorkspace, realA).replace(/\\/g, '/') || '.';
+    const relB = path.relative(realWorkspace, realB).replace(/\\/g, '/') || '.';
+    return rawPathsOverlap(relA, relB);
+  } catch {
+    return false;
+  }
 }

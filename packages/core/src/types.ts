@@ -26,6 +26,23 @@ export type ProjectPhase =
   | 'RECOVERING'
   | 'UNVERIFIED';
 
+export type HoldReason =
+  | 'PAUSED_USER'
+  | 'BLOCKED_PERMISSION'
+  | 'STOPPED_LIMIT'
+  | 'CHANGE_REVIEW';
+
+export interface ProjectHoldState {
+  reason: HoldReason;
+  setAt: string;
+  note?: string;
+  priorPhase: ProjectPhase;
+}
+
+export type SensitiveInputHandling = 'warn' | 'redact' | 'reject';
+
+export type ResearchScope = 'brief' | 'standalone';
+
 export type TicketStatus =
   | 'PENDING'
   | 'READY'
@@ -101,6 +118,7 @@ export interface ResearchFinding {
   sources: ResearchSource[];
   alternatives: string[];
   constraints: string[];
+  scope?: ResearchScope;
   createdAt: string;
 }
 
@@ -120,6 +138,7 @@ export interface SealedPlan {
   slot: 'A' | 'B';
   workerId: string;
   briefHash: string;
+  amendmentCountAtSubmit?: number;
   title: string;
   summary: string;
   architecture: string;
@@ -129,11 +148,17 @@ export interface SealedPlan {
   submittedAt: string;
 }
 
-export type PlanDecision = 'select_A' | 'select_B' | 'combine' | 'reject_both';
+export type PlanDecision = 'select_A' | 'select_B' | 'combine' | 'reject_both' | 'single_plan';
 
 export interface PlanReview {
   reviewerWorkerId: string;
   briefHash: string;
+  amendmentCountAtReview?: number;
+  planAHash?: string;
+  planBHash?: string;
+  planningMode?: 'independent_dual' | 'single_plan' | 'reaffirmed';
+  reaffirmedFromBriefHash?: string;
+  reaffirmationNote?: string;
   decision: PlanDecision;
   selectedTitle: string;
   selectedArchitecture: string;
@@ -174,6 +199,9 @@ export interface ProposalRecord {
   structuralLimits: StructuralLimits;
   commentPolicy?: CommentPolicy;
   testingTiming?: TestingTiming;
+  requireIndependentPlans?: boolean;
+  requireVisualPreview?: boolean;
+  declaredArtifactPaths?: string[];
   createdAt: string;
   approvedAt?: string;
   withdrawnAt?: string;
@@ -218,6 +246,8 @@ export interface TicketRecord {
   status: TicketStatus;
   activeLease?: WorkerLease;
   authorWorkerIds: string[];
+  integratorWorkerIds?: string[];
+  qaWorkerIds?: string[];
   lastQaWorkerId?: string;
   attemptCount: number;
   issueAttempts: Record<string, number>;
@@ -232,6 +262,7 @@ export interface GitBaseline {
   isGitRepo: boolean;
   headCommit?: string;
   dirtyFiles: Record<string, string>;
+  dirtyFileContents?: Record<string, string>;
   diskUsageMb: number;
   capturedAt: string;
 }
@@ -243,6 +274,7 @@ export interface ArtifactIssue {
     | 'ARTIFACT_MISSING'
     | 'ARTIFACT_UNREADABLE'
     | 'ARTIFACT_BROKEN_SYMLINK'
+    | 'ARTIFACT_DEPTH_LIMIT_EXCEEDED'
     | 'ARTIFACT_UNSUPPORTED_TYPE';
   reason: string;
 }
@@ -261,7 +293,15 @@ export interface DeliverySnapshot {
   capturedAt: string;
 }
 
+export interface ArtifactRemovalAudit {
+  removedPaths: string[];
+  reason: string;
+  recordedAt: string;
+}
+
 export interface DeliveryManifest {
+  manifestToken?: string;
+  runId?: string;
   revisionId: string;
   gitHead?: string;
   changedFiles: string[];
@@ -273,17 +313,22 @@ export interface DeliveryManifest {
   workspaceDigest?: string;
   artifactDigest?: string;
   artifactHashes?: Record<string, string>;
+  artifactRemovals?: ArtifactRemovalAudit[];
   isGitRepo?: boolean;
   dirtyAtRecord?: boolean;
   recordedAt: string;
 }
 
 export interface VerifiedDeliveryRecord {
+  runId?: string;
+  manifestToken?: string;
   revisionId: string;
   proposalHash?: string;
   previewHash?: string;
   workspaceDigest?: string;
+  artifactDigest?: string;
   gitHead?: string;
+  configPolicyHash?: string;
   verifiedAt: string;
 }
 
@@ -297,6 +342,7 @@ export interface TestSuiteEvidence {
 
 export interface EndOfPhaseTestEvidence {
   testerWorkerId: string;
+  manifestToken?: string;
   revisionId: string;
   proposalHash?: string;
   workspaceDigest?: string;
@@ -318,6 +364,7 @@ export interface ReviewFinding {
 export interface FinalReviewEvidence {
   reviewType: 'maintainer' | 'edge_cases';
   reviewerWorkerId: string;
+  manifestToken?: string;
   revisionId: string;
   proposalHash?: string;
   workspaceDigest?: string;
@@ -341,6 +388,7 @@ export interface VisualRubric {
 
 export interface VisualQaEvidence {
   reviewerWorkerId: string;
+  manifestToken?: string;
   revisionId: string;
   proposalHash?: string;
   previewHash?: string;
@@ -359,15 +407,29 @@ export type ReopenScope = 'full' | 'targeted';
 export type VerificationGate = 'maintainer' | 'edge_cases' | 'visual_qa';
 
 export interface TargetedReopenState {
+  priorManifestToken?: string;
   priorRevisionId?: string;
   priorWorkspaceDigest?: string;
+  priorArtifactPaths?: string[];
   proposalHash?: string;
   previewHash?: string;
+  targetManifestToken?: string;
   targetRevisionId?: string;
   targetWorkspaceDigest?: string;
   consumedAt?: string;
   invalidatedGates: VerificationGate[];
   reopenedTicketIds: string[];
+}
+
+export interface StandaloneReviewState {
+  deliveryManifest?: DeliveryManifest;
+  finalReviews: {
+    maintainer?: FinalReviewEvidence;
+    edge_cases?: FinalReviewEvidence;
+  };
+  visualQa?: VisualQaEvidence;
+  lastHygieneReport?: HygieneReport;
+  updatedAt: string;
 }
 
 export interface CommentViolation {
@@ -388,11 +450,19 @@ export interface HygieneReport {
 export interface ProjectState {
   schemaVersion: 1;
   projectId: string;
+  runId?: string;
+  runRequestId?: string;
+  lastStartNewRunFingerprint?: string;
+  lastArchivedRunPath?: string;
+  manifestSequence?: number;
   workspacePath: string;
   assignmentType: AssignmentType;
   hasUi: boolean;
   phase: ProjectPhase;
+  holdState?: ProjectHoldState;
   originalRequest: string;
+  originalRequestRedacted?: boolean;
+  redactedSensitiveCount?: number;
   createdAt: string;
   updatedAt: string;
   config: ProjectConfig;
@@ -419,6 +489,7 @@ export interface ProjectState {
   };
   visualQa?: VisualQaEvidence;
   targetedReopen?: TargetedReopenState;
+  standaloneReview?: StandaloneReviewState;
   lastVerifiedDelivery?: VerifiedDeliveryRecord;
   lastHygieneReport?: HygieneReport;
   totalWorkersClaimed: number;

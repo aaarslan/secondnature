@@ -322,7 +322,11 @@ export function parseSecondnatureMarkdown(content: string, sourcePath?: string):
     }
 
     const lowerClean = cleaned.toLowerCase();
-    if (lowerClean.includes('independent plan')) {
+    if (
+      /\bindependent\s+(?:competing\s+|architecture\s+|dual\s+)?plans?\b/.test(lowerClean) ||
+      /\bcompeting\s+plans?\b/.test(lowerClean) ||
+      lowerClean.includes('requireindependentplans')
+    ) {
       const parsed = parseBooleanPolicy(key, value, cleaned);
       if (parsed !== undefined) {
         config.requireIndependentPlans = parsed;
@@ -330,7 +334,11 @@ export function parseSecondnatureMarkdown(content: string, sourcePath?: string):
       }
     }
 
-    if (lowerClean.includes('visual preview') || lowerClean.includes('interactive preview')) {
+    if (
+      lowerClean.includes('visual preview') ||
+      lowerClean.includes('interactive preview') ||
+      lowerClean.includes('requirevisualpreview')
+    ) {
       const parsed = parseBooleanPolicy(key, value, cleaned);
       if (parsed !== undefined) {
         config.requireVisualPreview = parsed;

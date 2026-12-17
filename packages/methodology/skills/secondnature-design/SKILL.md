@@ -17,12 +17,13 @@ Use this skill when the user specifically asks to design a feature, compare arch
 ## Workflow
 
 1. **Initialize or Attach (`sn_project_init` / `sn_project_status`):**
-   - Call `sn_project_init` with `workspacePath`, verbatim `originalRequest`, `assignmentType: "design"`, and `hasUi` (`true` for UI products, `false` for non-UI products), obtaining exact `recordPaths` (`brief`, `decisions`, `plan`, `tasks`, `previewsDir`).
+   - Call `sn_project_init` with `workspacePath`, verbatim `originalRequest`, `assignmentType: "design"`, and `hasUi` (`true` for UI products, `false` for non-UI products), obtaining exact `recordPaths` (`brief`, `decisions`, `plan`, `tasks`, `previewsDir`) and effective `config.requireIndependentPlans` / `config.requireVisualPreview`. Warn before persisting pasted secrets and offer `sensitiveInputHandling: "redact" | "reject"` when appropriate.
 2. **Targeted Discovery & Clarification (`sn_record_research`, `sn_update_brief`):**
    - Run a concise read-only check with [researcher.md](../secondnature/references/roles/researcher.md) if conventions, workspace layout, or platform constraints are unknown; record via `sn_record_research`.
    - Ask only consequential user-facing design trade-offs (Recommended + alternatives + consequences + custom); record via `sn_update_brief` (`mode: "clarify"`).
 3. **Independent Architecture Comparison (`sn_plan_submit`, `sn_plan_finalize`):**
-   - When `requireIndependentPlans` is enabled, run blind [planner-a.md](../secondnature/references/roles/planner-a.md) (`slot: "A"`) and [planner-b.md](../secondnature/references/roles/planner-b.md) (`slot: "B"`) in parallel with distinct `workerId`s (metadata-only replies), then evaluate with independent [plan-critic.md](../secondnature/references/roles/plan-critic.md) via `sn_plan_finalize`.
+   - When `requireIndependentPlans` is `true`, run blind [planner-a.md](../secondnature/references/roles/planner-a.md) (`slot: "A"`) and [planner-b.md](../secondnature/references/roles/planner-b.md) (`slot: "B"`) in parallel with distinct `workerId`s (metadata-only replies), then evaluate with independent [plan-critic.md](../secondnature/references/roles/plan-critic.md) via `sn_plan_finalize`.
+   - When `requireIndependentPlans` is `false`, record the single architecture directly via `sn_plan_finalize(action="record_review", decision="single_plan")`.
 4. **Isolated Interactive Preview or Non-Visual Demo (`preview-designer`):**
    - Follow [preview-designer.md](../secondnature/references/roles/preview-designer.md) (honoring its `~300–600` line `#preview-stage` prototype budget — never building a 2,000+ line production reimplementation) and evaluate the prototype against [visual-ux-rubric.md](../secondnature/references/rubrics/visual-ux-rubric.md).
    - Store preview assets strictly inside `recordPaths.previewsDir` (under `maxPreviewMb`), visibly labeled as simulated preview data, with zero comments in HTML/CSS/JS.

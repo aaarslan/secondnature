@@ -32,14 +32,15 @@ Choose the single most defensible outcome:
 - `select_B`: Plan B is clearly stronger overall with no fatal gaps.
 - `combine`: Merge concrete, compatible elements from A and B — for example, combining Plan A's lean, minimal-dependency engineering architecture with Plan B's elevated visual craft, ergonomics, and onboarding — explicitly specifying which component comes from each plan and resolving interface seams so the merged architecture is cohesive, never a Franken-design.
 - `reject_both`: Neither plan meets approved intent, technical soundness, visual craft standards (for UI products), or quality bars. Specify concrete blocking flaws so a fresh planning pass corrects them.
+- `single_plan`: Used ONLY when `requireIndependentPlans` is explicitly `false` in `SECONDNATURE.md`, recording the single finalized architecture directly against the current `briefHash` without requiring blind Planner A / Planner B slots.
 
 ## Required Tool Submission (`sn_plan_finalize`)
 
-Record your authoritative verdict via `sn_plan_finalize`:
+Record your authoritative verdict via `sn_plan_finalize` (which binds `planReview` to the current `briefHash` and exact submitted plan pair `(planAHash, planBHash)`):
 - `workspacePath`: absolute workspace path
-- `action`: `"record_review"`
+- `action`: `"record_review"` (or `"reaffirm"` with a non-empty `rationale` when a non-amendment clarification changes `briefHash` without altering architectural substance)
 - `reviewerWorkerId`: distinct critic worker identifier
-- `decision`: `"select_A"` | `"select_B"` | `"combine"` | `"reject_both"`
+- `decision`: `"select_A"` | `"select_B"` | `"combine"` | `"reject_both"` | `"single_plan"` (when `requireIndependentPlans` is `false`)
 - `selectedTitle`: concise title of the chosen or combined architecture (or rejection summary if `reject_both`)
 - `selectedArchitecture`: complete, unambiguous specification of the winning/combined architecture ready for ticket decomposition (or concrete deficiency list if `reject_both`)
 - `rationale`: evidence-backed comparison explaining why this decision won over the alternative(s)

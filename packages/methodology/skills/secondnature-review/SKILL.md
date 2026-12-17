@@ -28,18 +28,18 @@ Both independent reviewers apply strict severity calibration so reviews stay sha
 ## Workflow
 
 1. **Initialize or Attach (`sn_project_init` / `sn_project_status`):**
-   - If reviewing an existing Secondnature project, inspect current state and `recordPaths` / `deliveryManifestChangedFiles` via `sn_project_status`.
+   - If the workspace already has an active or pending Secondnature build, inspect current state via `sn_project_status` and pass `scope: "standalone"` to EVERY `sn_verify_delivery` call (`record_manifest`, `record_review`, `record_visual_qa`, `evaluate`) so standalone review records stay strictly isolated and never overwrite the active build's `deliveryManifest`, interrupt active leases, or mutate the build's phase.
    - Otherwise initialize read-only tracking via `sn_project_init` with `workspacePath`, verbatim `originalRequest`, `assignmentType: "review"`, and `hasUi`.
-   - When recording structured verdicts via `secondnature-core`, lock the reviewed revision identity first via `sn_verify_delivery` (`action: "record_manifest"`).
+   - Lock the reviewed revision identity first via `sn_verify_delivery` (`action: "record_manifest"`, with `scope: "standalone"` when running alongside a build or standalone audit) and pass the returned immutable `manifestToken` to every reviewer call.
 2. **Launch Two Independent Reviewers in Parallel:**
-   - Assign strictly distinct `reviewerWorkerId` values (neither may be an implementing author, and neither sees the other's report prior to submission):
-     - Reviewer A following [final-review-maintainer.md](../secondnature/references/roles/final-review-maintainer.md) -> `sn_verify_delivery` (`action: "record_review"`, `reviewType: "maintainer"`).
-     - Reviewer B following [final-review-edge-cases.md](../secondnature/references/roles/final-review-edge-cases.md) -> `sn_verify_delivery` (`action: "record_review"`, `reviewType: "edge_cases"`).
+   - Assign strictly distinct host-reported `reviewerWorkerId` values (neither may be an implementing specialist or code-writing integrator, neither may share an ID with Visual QA, and neither sees the other's report prior to submission):
+     - Reviewer A following [final-review-maintainer.md](../secondnature/references/roles/final-review-maintainer.md) -> `sn_verify_delivery` (`action: "record_review"`, `reviewType: "maintainer"`, exact `manifestToken`, `scope: "standalone"` when isolated).
+     - Reviewer B following [final-review-edge-cases.md](../secondnature/references/roles/final-review-edge-cases.md) -> `sn_verify_delivery` (`action: "record_review"`, `reviewType: "edge_cases"`, exact `manifestToken`, `scope: "standalone"` when isolated).
    - Both reviewers explicitly verify **product fidelity** (alignment with original requirements and zero drift), **engineering economy** (minimal dependencies, zero stray comments under [SECONDNATURE.md](../secondnature/references/templates/SECONDNATURE.md) `commentPolicy`, zero low-value test bloat, clean removal of dead code), and **real-world usability**.
 3. **Static Hygiene, Clean Repo & Drift Check:**
    - Verify changed source files against the active `commentPolicy` (default `none`), check for duplicate `.git` clones or workspace storage bloat, verify unrelated uncommitted work was not disturbed, and confirm no stray ad-hoc `checks/` folders or temporary verification scripts clutter the delivered repo root (runnable verification checks belong cleanly under `test/` or outside the repo).
 4. **Running-App Visual UX Check (UI Targets Only — Same Batched Wave):**
-   - If the target has a UI and a graphical surface is available, run [visual-ux-inspector.md](../secondnature/references/roles/visual-ux-inspector.md) in the same batched verification wave on the same `revisionId` against all 7 dimensions and the 7-Point AI Slop Audit in [visual-ux-rubric.md](../secondnature/references/rubrics/visual-ux-rubric.md) (`sn_verify_delivery`, `action: "record_visual_qa"`).
+   - If the target has a UI and a graphical surface is available, run [visual-ux-inspector.md](../secondnature/references/roles/visual-ux-inspector.md) in the same batched verification wave on the exact same `revisionId` and `manifestToken` with a third distinct `reviewerWorkerId` against all 7 dimensions and the 7-Point AI Slop Audit in [visual-ux-rubric.md](../secondnature/references/rubrics/visual-ux-rubric.md) (`sn_verify_delivery`, `action: "record_visual_qa"`, `scope: "standalone"` when isolated).
    - If no graphical surface is available, disclose `UNVERIFIED_VISUAL` honestly.
 5. **Present Consolidated Independent Report:**
    - Deliver a clear verdict (`approve` or `block`, blocking only on unresolved `blocking` findings) organized by:

@@ -4,7 +4,7 @@ export const PLUGIN_SHORT_DESCRIPTION = 'Preview, build, and verify';
 export const PLUGIN_LONG_DESCRIPTION = [
   'Secondnature brings structured software engineering workflows to your local coding assistant. Compare independent architecture plans, review an interactive preview locked to an approval hash before implementation starts, coordinate scoped development tasks, and evaluate completed work with end-of-phase testing, independent reviews, and live workspace and artifact digest checks.',
   'Use the complete build workflow or invoke standalone research, design, review, and optimization skills. Project records are stored locally outside your repository and containing Git worktree.',
-  'Free, open source, and MIT-licensed with no additional Secondnature subscription (standard host usage applies). Requires Node.js 22 or later in a local execution environment.'
+  'Open source and MIT-licensed. Runs locally via a bundled stdio MCP server and requires Node.js 22 or later in a local execution environment.'
 ].join('\n\n');
 export const PLUGIN_DESCRIPTION =
   'Structured software engineering workflow with blind competing plans, interactive preview approval, independent QA, and workspace-digest verification for local coding assistants.';
@@ -176,6 +176,12 @@ export interface InstalledAgentRecord {
   sha256: string;
 }
 
+export interface AgentConflict {
+  filename: string;
+  reason: 'modified_tracked' | 'untracked_collision' | 'untracked_marker_copy';
+  detail: string;
+}
+
 export interface InstallRecord {
   host?: 'codex';
   pluginName: string;
@@ -259,6 +265,7 @@ export interface InstallResult {
   version: string;
   installedAgents: string[];
   skippedAgents: string[];
+  agentConflicts: AgentConflict[];
   preservedMarketplacePlugins: string[];
 }
 
@@ -282,6 +289,7 @@ export interface UpgradeResult {
   version: string;
   upgradedAgents: string[];
   skippedAgents: string[];
+  agentConflicts: AgentConflict[];
   preservedMarketplacePlugins: string[];
 }
 
@@ -290,6 +298,7 @@ export interface UninstallOptions {
   targetDir?: string;
   marketplaceName?: string;
   withAgents?: boolean;
+  force?: boolean;
 }
 
 export interface UninstallResult {
@@ -304,6 +313,7 @@ export interface UninstallResult {
   removedMarketplaceFile: boolean;
   removedAgents: string[];
   preservedAgents: string[];
+  agentConflicts: AgentConflict[];
   preservedMarketplacePlugins: string[];
 }
 
@@ -326,6 +336,7 @@ export interface DoctorReport {
   agentTemplates: string[];
   installedAgents: string[];
   mcpServerCommand?: ResolvedMcpServerCommand;
+  recoveryPaths?: string[];
   checks: DoctorCheck[];
   issues: string[];
 }

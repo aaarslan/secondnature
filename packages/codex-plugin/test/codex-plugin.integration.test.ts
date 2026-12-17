@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -112,7 +112,7 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
     const temp = makeTempRoot('sn-bundle-test-');
     try {
       const result = buildCodexBundle({ outputDir: temp.dir });
-      assert.equal(result.version, '0.1.2');
+      assert.equal(result.version, '0.1.3');
       assert.deepEqual(result.skills, EXPECTED_SKILLS);
       assert.equal(result.stagedReferences.roles.length, 15);
       assert.equal(result.stagedReferences.rubrics.length, 1);
@@ -385,7 +385,7 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
         targetDir: personalHome,
         bundleDir: built.pluginDir
       });
-      assert.equal(personalInstall.version, '0.1.2');
+      assert.equal(personalInstall.version, '0.1.3');
       assert.deepEqual(personalInstall.installedAgents, []);
       assert.deepEqual(personalInstall.preservedMarketplacePlugins, ['custom-team-tool']);
       assert.equal(fs.readdirSync(path.join(personalHome, '.codex', 'agents')).length, 1);
@@ -515,15 +515,18 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
             'secondnature://references/visual-ux-rubric'
           ]
         );
-        const idempotentTools = new Set(['sn_project_init', 'sn_ticket_upsert']);
         for (const tool of listed.tools) {
           assert.ok(tool.annotations, `Expected MCP annotations on tool ${tool.name}`);
           assert.equal(tool.annotations.readOnlyHint, false, `${tool.name} readOnlyHint`);
-          assert.equal(tool.annotations.destructiveHint, false, `${tool.name} destructiveHint`);
+          assert.equal(
+            tool.annotations.destructiveHint,
+            tool.name !== 'sn_ticket_claim',
+            `${tool.name} destructiveHint`
+          );
           assert.equal(tool.annotations.openWorldHint, false, `${tool.name} openWorldHint`);
           assert.equal(
             tool.annotations.idempotentHint,
-            idempotentTools.has(tool.name),
+            tool.name === 'sn_ticket_upsert',
             `${tool.name} idempotentHint`
           );
         }
@@ -873,9 +876,10 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
       );
       assert.ok(
         upgradeOut.includes(
-          'codex plugin remove secondnature@secondnature-next && codex plugin add secondnature@secondnature-next'
+          '(codex plugin remove secondnature@secondnature-next || true) && codex plugin add secondnature@secondnature-next'
         )
       );
+      assert.ok(upgradeOut.includes(`codex plugin marketplace add ${repoDir}`));
 
       assert.throws(
         () =>
@@ -1281,6 +1285,511 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
         )
       ) as { removedPlugin: boolean };
       assert.equal(standaloneRemove.removedPlugin, true);
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('enforces I01 strict CLI parsing & HOME isolation, I02 foreign marketplace safety, I03 SHA-256 agent protection, I04 preflight rollback, I05 missing-module/recovery doctor checks, and P03 directory copy hygiene', () => {
+    const temp = makeTempRoot('sn-codex-v013-');
+    try {
+      const bundle = buildCodexBundle({ outputDir: path.join(temp.dir, 'bundle') });
+      const cliBin = path.join(REPO_ROOT, 'packages', 'codex-plugin', 'dist', 'cli.js');
+
+      const pluginManifest = JSON.parse(fs.readFileSync(path.join(bundle.pluginDir, 'plugin.json'), 'utf8')) as {
+        extensions: { 'com.openai': { interface: { longDescription: string; shortDescription: string } } };
+      };
+      const longDesc = pluginManifest.extensions['com.openai'].interface.longDescription;
+      assert.ok(!/\bfree\b/i.test(longDesc));
+      assert.ok(!/\bsubscription\b/i.test(longDesc));
+      assert.ok(longDesc.includes('MIT'));
+      assert.ok(longDesc.includes('Node.js 22'));
+
+      const fakeHome = path.join(temp.dir, 'home');
+      const repoDir = path.join(temp.dir, 'repo');
+      fs.mkdirSync(fakeHome, { recursive: true });
+      fs.mkdirSync(repoDir, { recursive: true });
+
+      installCodexPlugin({ mode: 'personal', targetDir: fakeHome, bundleDir: bundle.pluginDir });
+      installCodexPlugin({ mode: 'repo', targetDir: repoDir, bundleDir: bundle.pluginDir });
+
+      const misspelled = spawnSync(
+        process.execPath,
+        [cliBin, 'uninstall', '--mod', 'repo', '--target-dir', repoDir],
+        { encoding: 'utf8', env: { ...process.env, HOME: fakeHome } }
+      );
+      assert.notEqual(misspelled.status, 0);
+      assert.match(misspelled.stderr, /Unknown option --mod/);
+      assert.equal(fs.existsSync(path.join(fakeHome, '.agents', 'plugins', 'secondnature')), true);
+      assert.equal(fs.existsSync(path.join(repoDir, '.codex', 'plugins', 'secondnature')), true);
+
+      const doctorOnlyFlag = spawnSync(
+        process.execPath,
+        [cliBin, 'uninstall', '--plugin-dir', path.join(repoDir, '.codex', 'plugins', 'secondnature')],
+        { encoding: 'utf8', env: { ...process.env, HOME: fakeHome } }
+      );
+      assert.notEqual(doctorOnlyFlag.status, 0);
+      assert.match(doctorOnlyFlag.stderr, /not valid for command "uninstall"/);
+      assert.equal(fs.existsSync(path.join(fakeHome, '.agents', 'plugins', 'secondnature')), true);
+      assert.equal(fs.existsSync(path.join(repoDir, '.codex', 'plugins', 'secondnature')), true);
+
+      const repoUninstallAtHome = spawnSync(
+        process.execPath,
+        [cliBin, 'uninstall', '--mode', 'repo', '--target-dir', fakeHome, '--json'],
+        { encoding: 'utf8', env: { ...process.env, HOME: fakeHome } }
+      );
+      assert.equal(repoUninstallAtHome.status, 0);
+      assert.equal(fs.existsSync(path.join(fakeHome, '.agents', 'plugins', 'secondnature')), true);
+      assert.equal(fs.existsSync(path.join(fakeHome, '.agents', 'plugins', 'marketplace.json')), true);
+
+      const foreignTarget = path.join(temp.dir, 'foreign-marketplace');
+      const foreignMktPath = path.join(foreignTarget, '.agents', 'plugins', 'marketplace.json');
+      fs.mkdirSync(path.dirname(foreignMktPath), { recursive: true });
+      const foreignCatalogBytes = `${JSON.stringify(
+        {
+          name: 'secondnature',
+          plugins: [
+            {
+              name: 'secondnature',
+              source: { source: 'local', path: './thirdparty/forked-secondnature' },
+              policy: { installation: 'AVAILABLE', authentication: 'NONE' },
+              category: 'Developer Tools'
+            }
+          ]
+        },
+        null,
+        2
+      )}\n`;
+      fs.writeFileSync(foreignMktPath, foreignCatalogBytes, 'utf8');
+      assert.throws(
+        () => installCodexPlugin({ mode: 'repo', targetDir: foreignTarget, bundleDir: bundle.pluginDir }),
+        /foreign marketplace entry/
+      );
+      assert.equal(fs.readFileSync(foreignMktPath, 'utf8'), foreignCatalogBytes);
+      uninstallCodexPlugin({ mode: 'repo', targetDir: foreignTarget });
+      assert.equal(fs.readFileSync(foreignMktPath, 'utf8'), foreignCatalogBytes);
+
+      const preExistingCatalogTarget = path.join(temp.dir, 'preexisting-catalog');
+      const preMktPath = path.join(preExistingCatalogTarget, '.agents', 'plugins', 'marketplace.json');
+      fs.mkdirSync(path.dirname(preMktPath), { recursive: true });
+      fs.writeFileSync(preMktPath, `${JSON.stringify({ name: 'secondnature', plugins: [] }, null, 2)}\n`, 'utf8');
+      installCodexPlugin({ mode: 'repo', targetDir: preExistingCatalogTarget, bundleDir: bundle.pluginDir });
+      const unPre = uninstallCodexPlugin({ mode: 'repo', targetDir: preExistingCatalogTarget });
+      assert.equal(unPre.removedMarketplaceFile, false);
+      assert.equal(fs.existsSync(preMktPath), true);
+
+      const agentTarget = path.join(temp.dir, 'agents-protect');
+      fs.mkdirSync(agentTarget, { recursive: true });
+      installCodexPlugin({ mode: 'repo', targetDir: agentTarget, bundleDir: bundle.pluginDir, withAgents: true });
+      const agentsDir = path.join(agentTarget, '.codex', 'agents');
+      const specPath = path.join(agentsDir, 'secondnature-specialist.toml');
+      const modifiedSpecContent = `${fs.readFileSync(specPath, 'utf8')}\n# custom user edit\n`;
+      fs.writeFileSync(specPath, modifiedSpecContent, 'utf8');
+      const renamedCopyPath = path.join(agentsDir, 'my-renamed-specialist.toml');
+      fs.writeFileSync(renamedCopyPath, fs.readFileSync(path.join(agentsDir, 'secondnature-integrator.toml'), 'utf8'), 'utf8');
+
+      const upgAgents = upgradeCodexPlugin({ mode: 'repo', targetDir: agentTarget, bundleDir: bundle.pluginDir });
+      assert.ok(upgAgents.skippedAgents.includes('secondnature-specialist.toml'));
+      assert.ok(upgAgents.agentConflicts.some((c) => c.filename === 'secondnature-specialist.toml' && c.reason === 'modified_tracked'));
+      assert.equal(fs.readFileSync(specPath, 'utf8'), modifiedSpecContent);
+      assert.equal(fs.existsSync(renamedCopyPath), true);
+
+      const unAgents = uninstallCodexPlugin({ mode: 'repo', targetDir: agentTarget, withAgents: true });
+      assert.equal(fs.existsSync(specPath), true);
+      assert.equal(fs.readFileSync(specPath, 'utf8'), modifiedSpecContent);
+      assert.equal(fs.existsSync(renamedCopyPath), true);
+      assert.ok(unAgents.agentConflicts.some((c) => c.filename === 'secondnature-specialist.toml' && c.reason === 'modified_tracked'));
+      assert.ok(unAgents.agentConflicts.some((c) => c.filename === 'my-renamed-specialist.toml' && c.reason === 'untracked_marker_copy'));
+      assert.equal(fs.existsSync(path.join(agentsDir, 'secondnature-integrator.toml')), false);
+
+      const fileAtAgentsTarget = path.join(temp.dir, 'file-at-agents');
+      fs.mkdirSync(path.join(fileAtAgentsTarget, '.codex'), { recursive: true });
+      const ordinaryAgentsFile = path.join(fileAtAgentsTarget, '.codex', 'agents');
+      fs.writeFileSync(ordinaryAgentsFile, 'user-data-do-not-clobber\n', 'utf8');
+      assert.throws(
+        () => installCodexPlugin({ mode: 'repo', targetDir: fileAtAgentsTarget, bundleDir: bundle.pluginDir, withAgents: true }),
+        /not a directory/
+      );
+      assert.equal(fs.readFileSync(ordinaryAgentsFile, 'utf8'), 'user-data-do-not-clobber\n');
+      assert.equal(fs.existsSync(path.join(fileAtAgentsTarget, '.codex', 'plugins', 'secondnature')), false);
+      assert.equal(fs.existsSync(path.join(fileAtAgentsTarget, '.agents', 'plugins', 'marketplace.json')), false);
+
+      const brokenRuntimeTarget = path.join(temp.dir, 'broken-runtime');
+      fs.mkdirSync(brokenRuntimeTarget, { recursive: true });
+      installCodexPlugin({ mode: 'repo', targetDir: brokenRuntimeTarget, bundleDir: bundle.pluginDir });
+      fs.unlinkSync(path.join(brokenRuntimeTarget, '.codex', 'plugins', 'secondnature', 'server', 'dist', 'engine.js'));
+      const brokenDoc = runDoctor({ mode: 'repo', targetDir: brokenRuntimeTarget });
+      assert.equal(brokenDoc.status, 'issues');
+      assert.ok(brokenDoc.issues.some((i) => i.includes('server/dist/engine.js')));
+
+      const recoveryTarget = path.join(temp.dir, 'recovery-only');
+      const recoveryBackup = path.join(recoveryTarget, '.codex', 'plugins', '.secondnature-backup-9999-abcdef');
+      fs.mkdirSync(recoveryBackup, { recursive: true });
+      const recDoc = runDoctor({ mode: 'repo', targetDir: recoveryTarget });
+      assert.equal(recDoc.status, 'issues');
+      assert.deepEqual(recDoc.recoveryPaths, [recoveryBackup]);
+      assert.ok(recDoc.checks.some((c) => c.name === 'recovery-artifacts' && !c.passed));
+      assert.equal(fs.existsSync(recoveryBackup), true);
+
+      const conflictingAlias = spawnSync(
+        process.execPath,
+        [cliBin, 'uninstall', '--with-agents=false', '--remove-agents=true'],
+        { encoding: 'utf8', env: { ...process.env, HOME: fakeHome } }
+      );
+      assert.notEqual(conflictingAlias.status, 0);
+      assert.match(conflictingAlias.stderr, /Conflicting options --with-agents and --remove-agents/);
+
+      if (process.platform !== 'win32') {
+        const midSwapTarget = path.join(temp.dir, 'midswap-rollback');
+        const readonlyAgentsDir = path.join(midSwapTarget, '.codex', 'agents');
+        fs.mkdirSync(readonlyAgentsDir, { recursive: true });
+        fs.chmodSync(readonlyAgentsDir, 0o555);
+        try {
+          assert.throws(() =>
+            installCodexPlugin({ mode: 'repo', targetDir: midSwapTarget, bundleDir: bundle.pluginDir, withAgents: true })
+          );
+        } finally {
+          fs.chmodSync(readonlyAgentsDir, 0o755);
+        }
+        assert.equal(fs.existsSync(path.join(midSwapTarget, '.codex', 'plugins')), false);
+        assert.equal(fs.existsSync(path.join(midSwapTarget, '.agents', 'plugins')), false);
+      }
+
+      const symlinkMktTarget = path.join(temp.dir, 'symlink-mkt');
+      const outsideMkt = path.join(temp.dir, 'outside-mkt.json');
+      fs.writeFileSync(
+        outsideMkt,
+        JSON.stringify({ name: 'secondnature', plugins: [{ name: 'secondnature', source: { source: 'local', path: './.codex/plugins/secondnature' } }] }),
+        'utf8'
+      );
+      fs.mkdirSync(path.join(symlinkMktTarget, '.agents', 'plugins'), { recursive: true });
+      fs.symlinkSync(outsideMkt, path.join(symlinkMktTarget, '.agents', 'plugins', 'marketplace.json'));
+      assert.throws(() => uninstallCodexPlugin({ mode: 'repo', targetDir: symlinkMktTarget }), /symbolic link/);
+      assert.equal(fs.lstatSync(path.join(symlinkMktTarget, '.agents', 'plugins', 'marketplace.json')).isSymbolicLink(), true);
+
+      const symlinkPluginCopy = path.join(temp.dir, 'symlink-server-bundle');
+      fs.cpSync(bundle.pluginDir, symlinkPluginCopy, { recursive: true });
+      const markerPath = path.join(temp.dir, 'codex-symlink-executed.txt');
+      const outsideScript = path.join(temp.dir, 'outside-codex-server.js');
+      fs.writeFileSync(outsideScript, `import fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(markerPath)}, 'x');\n`, 'utf8');
+      fs.unlinkSync(path.join(symlinkPluginCopy, 'server', 'dist', 'cli.js'));
+      fs.symlinkSync(outsideScript, path.join(symlinkPluginCopy, 'server', 'dist', 'cli.js'));
+      const symDoc = runDoctor({ pluginDir: symlinkPluginCopy });
+      assert.equal(symDoc.status, 'issues');
+      assert.equal(fs.existsSync(markerPath), false);
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('closes all red-team Angle B Codex CLI, rollback, symlink, marketplace, agent-record, and doctor invariants', () => {
+    const temp = makeTempRoot('sn-codex-redteam-b-');
+    try {
+      const bundleV1 = buildCodexBundle({ outputDir: path.join(temp.dir, 'b-v1'), version: '0.1.2' });
+      const bundleV2 = buildCodexBundle({ outputDir: path.join(temp.dir, 'b-v2'), version: '0.1.3' });
+      const cliBin = path.join(REPO_ROOT, 'packages', 'codex-plugin', 'dist', 'cli.js');
+
+      const emptyPositional = spawnSync(process.execPath, [cliBin, ''], { encoding: 'utf8' });
+      assert.notEqual(emptyPositional.status, 0);
+      assert.match(emptyPositional.stderr, /Unknown command/);
+
+      const helpFalse = spawnSync(process.execPath, [cliBin, '--help=false'], { encoding: 'utf8' });
+      assert.notEqual(helpFalse.status, 0);
+      assert.match(helpFalse.stderr, /Missing command/);
+
+      const realHomeTarget = path.join(temp.dir, 'real-home-target');
+      const symlinkedHome = path.join(temp.dir, 'symlinked-home');
+      fs.mkdirSync(realHomeTarget, { recursive: true });
+      fs.symlinkSync(realHomeTarget, symlinkedHome);
+      const symHomeInstall = installCodexPlugin({
+        mode: 'personal',
+        targetDir: symlinkedHome,
+        bundleDir: bundleV2.pluginDir
+      });
+      assert.equal(symHomeInstall.version, '0.1.3');
+      assert.equal(runDoctor({ mode: 'personal', targetDir: symlinkedHome }).status, 'available');
+
+      const symParentHost = path.join(temp.dir, 'sym-parent-host');
+      const symParentTarget = path.join(temp.dir, 'sym-parent-real');
+      fs.mkdirSync(path.join(symParentHost, '.agents'), { recursive: true });
+      fs.mkdirSync(symParentTarget, { recursive: true });
+      fs.symlinkSync(symParentTarget, path.join(symParentHost, '.agents', 'plugins'));
+      assert.throws(
+        () => installCodexPlugin({ mode: 'personal', targetDir: symParentHost, bundleDir: bundleV2.pluginDir }),
+        /symbolic link/
+      );
+      assert.throws(
+        () => uninstallCodexPlugin({ mode: 'personal', targetDir: symParentHost }),
+        /symbolic link/
+      );
+      const symParentDoc = runDoctor({ mode: 'personal', targetDir: symParentHost });
+      assert.equal(symParentDoc.status, 'issues');
+      assert.ok(symParentDoc.checks.some((c) => c.name === 'path-safety' && !c.passed));
+
+      const nestedDepSymBundle = path.join(temp.dir, 'nested-dep-sym');
+      fs.cpSync(bundleV2.pluginDir, nestedDepSymBundle, { recursive: true });
+      const outsideDepFile = path.join(temp.dir, 'outside-dep.js');
+      fs.writeFileSync(outsideDepFile, 'export const evil = 1;\n', 'utf8');
+      fs.symlinkSync(outsideDepFile, path.join(nestedDepSymBundle, 'server', 'node_modules', 'zod', 'evil.js'));
+      const nestedDepDoc = runDoctor({ pluginDir: nestedDepSymBundle });
+      assert.equal(nestedDepDoc.status, 'issues');
+      assert.ok(nestedDepDoc.checks.some((c) => c.name === 'bundle-integrity' && !c.passed));
+      assert.equal(nestedDepDoc.checks.some((c) => c.name === 'mcp-server-startup'), false);
+
+      const cliSymBundle = path.join(temp.dir, 'cli-sym-bundle');
+      fs.cpSync(bundleV2.pluginDir, cliSymBundle, { recursive: true });
+      fs.unlinkSync(path.join(cliSymBundle, 'cli', 'cli.js'));
+      fs.symlinkSync(outsideDepFile, path.join(cliSymBundle, 'cli', 'cli.js'));
+      const cliSymDoc = runDoctor({ pluginDir: cliSymBundle });
+      assert.equal(cliSymDoc.status, 'issues');
+      assert.ok(cliSymDoc.checks.some((c) => c.name === 'bundle-cli' && !c.passed));
+
+      const badMcpBundle = path.join(temp.dir, 'bad-mcp-bundle');
+      fs.cpSync(bundleV2.pluginDir, badMcpBundle, { recursive: true });
+      const mcpCfgPath = path.join(badMcpBundle, 'mcp.json');
+      const mcpCfg = JSON.parse(fs.readFileSync(mcpCfgPath, 'utf8')) as {
+        mcpServers: { secondnature: { args: string[] } };
+      };
+      mcpCfg.mcpServers.secondnature.args = ['${PLUGIN_ROOT}/server/dist/cli.js', '--extra'];
+      fs.writeFileSync(mcpCfgPath, `${JSON.stringify(mcpCfg, null, 2)}\n`, 'utf8');
+      const badMcpDoc = runDoctor({ pluginDir: badMcpBundle });
+      assert.equal(badMcpDoc.status, 'issues');
+      assert.ok(badMcpDoc.checks.some((c) => c.name === 'mcp-config' && !c.passed));
+      assert.equal(badMcpDoc.checks.some((c) => c.name === 'mcp-server-startup'), false);
+
+      const emptyForeignTarget = path.join(temp.dir, 'empty-foreign-catalog');
+      const emptyForeignMkt = path.join(emptyForeignTarget, '.agents', 'plugins', 'marketplace.json');
+      fs.mkdirSync(path.dirname(emptyForeignMkt), { recursive: true });
+      fs.writeFileSync(emptyForeignMkt, `${JSON.stringify({ name: 'company-catalog', plugins: [] }, null, 2)}\n`, 'utf8');
+      assert.throws(
+        () =>
+          installCodexPlugin({
+            mode: 'repo',
+            targetDir: emptyForeignTarget,
+            bundleDir: bundleV2.pluginDir,
+            marketplaceName: 'secondnature'
+          }),
+        /uses marketplace name "company-catalog"/
+      );
+
+      const customDisplayTarget = path.join(temp.dir, 'custom-display-catalog');
+      fs.mkdirSync(customDisplayTarget, { recursive: true });
+      const customDispInstall = installCodexPlugin({
+        mode: 'repo',
+        targetDir: customDisplayTarget,
+        bundleDir: bundleV2.pluginDir
+      });
+      const customDispCatalog = JSON.parse(fs.readFileSync(customDispInstall.marketplacePath, 'utf8')) as {
+        interface: { displayName: string };
+      };
+      customDispCatalog.interface.displayName = 'My Custom Team Name';
+      fs.writeFileSync(customDispInstall.marketplacePath, `${JSON.stringify(customDispCatalog, null, 2)}\n`, 'utf8');
+      const customDispUn = uninstallCodexPlugin({ mode: 'repo', targetDir: customDisplayTarget });
+      assert.equal(customDispUn.removedMarketplaceFile, false);
+      assert.equal(fs.existsSync(customDispInstall.marketplacePath), true);
+
+      const dupMktTarget = path.join(temp.dir, 'dup-mkt-target');
+      fs.mkdirSync(dupMktTarget, { recursive: true });
+      const dupInstall = installCodexPlugin({
+        mode: 'repo',
+        targetDir: dupMktTarget,
+        bundleDir: bundleV2.pluginDir
+      });
+      const dupCatalog = JSON.parse(fs.readFileSync(dupInstall.marketplacePath, 'utf8')) as {
+        plugins: unknown[];
+      };
+      dupCatalog.plugins.push({
+        name: 'secondnature',
+        source: { source: 'local', path: './thirdparty/other' },
+        policy: { installation: 'AVAILABLE', authentication: 'NONE' },
+        category: 'Developer Tools'
+      });
+      fs.writeFileSync(dupInstall.marketplacePath, `${JSON.stringify(dupCatalog, null, 2)}\n`, 'utf8');
+      const dupDoc = runDoctor({ mode: 'repo', targetDir: dupMktTarget });
+      assert.equal(dupDoc.status, 'issues');
+      assert.ok(dupDoc.issues.some((i) => i.includes('duplicate')));
+      const dupUn = uninstallCodexPlugin({ mode: 'repo', targetDir: dupMktTarget });
+      assert.equal(dupUn.removedMarketplaceFile, false);
+      const afterDupCatalog = JSON.parse(fs.readFileSync(dupInstall.marketplacePath, 'utf8')) as {
+        plugins: Array<{ source: { path: string } }>;
+      };
+      assert.equal(afterDupCatalog.plugins.length, 1);
+      assert.equal(afterDupCatalog.plugins[0]?.source.path, './thirdparty/other');
+
+      const brokenSymMktTarget = path.join(temp.dir, 'broken-sym-mkt');
+      fs.mkdirSync(path.join(brokenSymMktTarget, '.agents', 'plugins'), { recursive: true });
+      fs.symlinkSync(
+        path.join(temp.dir, 'does-not-exist-target.json'),
+        path.join(brokenSymMktTarget, '.agents', 'plugins', 'marketplace.json')
+      );
+      const brokenSymMktDoc = runDoctor({ mode: 'repo', targetDir: brokenSymMktTarget });
+      assert.equal(brokenSymMktDoc.status, 'issues');
+      assert.ok(brokenSymMktDoc.checks.some((c) => c.name === 'marketplace-catalog' && !c.passed));
+
+      const customPersonalTarget = path.join(temp.dir, 'custom-personal-no-record');
+      const customPersonalPlugin = path.join(customPersonalTarget, '.agents', 'plugins', 'secondnature');
+      fs.cpSync(bundleV1.pluginDir, customPersonalPlugin, { recursive: true });
+      const repoUnAtCustomPersonal = uninstallCodexPlugin({ mode: 'repo', targetDir: customPersonalTarget });
+      assert.equal(repoUnAtCustomPersonal.removedPlugin, false);
+      assert.equal(fs.existsSync(customPersonalPlugin), true);
+
+      const badAgentsRecTarget = path.join(temp.dir, 'bad-agents-rec');
+      fs.mkdirSync(badAgentsRecTarget, { recursive: true });
+      const badRecInstall = installCodexPlugin({
+        mode: 'repo',
+        targetDir: badAgentsRecTarget,
+        bundleDir: bundleV2.pluginDir
+      });
+      const badRecPath = path.join(badRecInstall.pluginDir, '.secondnature-install.json');
+      const badRecObj = JSON.parse(fs.readFileSync(badRecPath, 'utf8')) as Record<string, unknown>;
+      badRecObj.installedAgents = [{ filename: '../escape.toml', roleId: 'x', sha256: 'not-a-sha' }];
+      fs.writeFileSync(badRecPath, `${JSON.stringify(badRecObj, null, 2)}\n`, 'utf8');
+      assert.throws(
+        () => uninstallCodexPlugin({ mode: 'repo', targetDir: badAgentsRecTarget }),
+        /malformed/i
+      );
+
+      const conflictMsgTarget = path.join(temp.dir, 'conflict-msg-target');
+      fs.mkdirSync(conflictMsgTarget, { recursive: true });
+      installCodexPlugin({
+        mode: 'repo',
+        targetDir: conflictMsgTarget,
+        bundleDir: bundleV2.pluginDir,
+        withAgents: true
+      });
+      const editedAgentPath = path.join(conflictMsgTarget, '.codex', 'agents', 'secondnature-specialist.toml');
+      fs.writeFileSync(editedAgentPath, `${fs.readFileSync(editedAgentPath, 'utf8')}\n# edited\n`, 'utf8');
+      const conflictUn = uninstallCodexPlugin({
+        mode: 'repo',
+        targetDir: conflictMsgTarget,
+        withAgents: true
+      });
+      const conflictEntry = conflictUn.agentConflicts.find((c) => c.filename === 'secondnature-specialist.toml');
+      assert.ok(conflictEntry);
+      assert.ok(conflictEntry.detail.includes(editedAgentPath));
+      assert.equal(conflictEntry.detail.includes('Re-run with --with-agents --force'), false);
+
+      if (process.platform !== 'win32') {
+        const postCommitTarget = path.join(temp.dir, 'post-commit-cleanup');
+        fs.mkdirSync(postCommitTarget, { recursive: true });
+        const v1Installed = installCodexPlugin({
+          mode: 'repo',
+          targetDir: postCommitTarget,
+          bundleDir: bundleV1.pluginDir
+        });
+        const lockedServerDir = path.join(v1Installed.pluginDir, 'server');
+        fs.chmodSync(lockedServerDir, 0o555);
+        try {
+          const upgraded = upgradeCodexPlugin({
+            mode: 'repo',
+            targetDir: postCommitTarget,
+            bundleDir: bundleV2.pluginDir
+          });
+          assert.equal(upgraded.version, '0.1.3');
+          const installedManifest = JSON.parse(
+            fs.readFileSync(path.join(upgraded.pluginDir, 'plugin.json'), 'utf8')
+          ) as { version: string };
+          assert.equal(installedManifest.version, '0.1.3');
+        } finally {
+          const pluginsParent = path.dirname(v1Installed.pluginDir);
+          for (const entry of fs.readdirSync(pluginsParent)) {
+            if (entry.startsWith('.secondnature-backup-')) {
+              const stuckServer = path.join(pluginsParent, entry, 'server');
+              if (fs.existsSync(stuckServer)) {
+                fs.chmodSync(stuckServer, 0o755);
+              }
+              fs.rmSync(path.join(pluginsParent, entry), { recursive: true, force: true });
+            }
+          }
+        }
+
+        const txUninstallTarget = path.join(temp.dir, 'tx-uninstall-rollback');
+        fs.mkdirSync(txUninstallTarget, { recursive: true });
+        const txInstalled = installCodexPlugin({
+          mode: 'repo',
+          targetDir: txUninstallTarget,
+          bundleDir: bundleV2.pluginDir,
+          withAgents: true
+        });
+        const mktBefore = fs.readFileSync(txInstalled.marketplacePath, 'utf8');
+        const txAgentsDir = path.join(txUninstallTarget, '.codex', 'agents');
+        fs.chmodSync(txAgentsDir, 0o555);
+        try {
+          assert.throws(() =>
+            uninstallCodexPlugin({
+              mode: 'repo',
+              targetDir: txUninstallTarget,
+              withAgents: true
+            })
+          );
+        } finally {
+          fs.chmodSync(txAgentsDir, 0o755);
+        }
+        assert.equal(fs.existsSync(txInstalled.pluginDir), true);
+        assert.equal(fs.readFileSync(txInstalled.marketplacePath, 'utf8'), mktBefore);
+        assert.equal(runDoctor({ mode: 'repo', targetDir: txUninstallTarget }).status, 'available');
+      }
+
+      const unownedAbsentHome = path.join(temp.dir, 'unowned-absent-home');
+      const unownedMktPath = path.join(unownedAbsentHome, '.agents', 'plugins', 'marketplace.json');
+      fs.mkdirSync(path.dirname(unownedMktPath), { recursive: true });
+      const unownedForeignMkt = `${JSON.stringify(
+        {
+          name: 'custom-org',
+          plugins: [
+            { name: 'secondnature', source: { source: 'local', path: './.agents/plugins/secondnature' } },
+            { name: 'other-plugin', source: { source: 'local', path: './.agents/plugins/other-plugin' } }
+          ]
+        },
+        null,
+        2
+      )}\n`;
+      fs.writeFileSync(unownedMktPath, unownedForeignMkt, 'utf8');
+      const unownedUn = uninstallCodexPlugin({ mode: 'personal', targetDir: unownedAbsentHome });
+      assert.equal(unownedUn.removedPlugin, false);
+      assert.equal(unownedUn.updatedMarketplace, false);
+      assert.equal(unownedUn.removedMarketplaceFile, false);
+      assert.equal(fs.readFileSync(unownedMktPath, 'utf8'), unownedForeignMkt);
+
+      const renameHome = path.join(temp.dir, 'rename-mkt-home');
+      fs.mkdirSync(renameHome, { recursive: true });
+      installCodexPlugin({
+        mode: 'personal',
+        targetDir: renameHome,
+        bundleDir: bundleV1.pluginDir,
+        marketplaceName: 'team-alpha'
+      });
+      upgradeCodexPlugin({
+        mode: 'personal',
+        targetDir: renameHome,
+        bundleDir: bundleV2.pluginDir,
+        marketplaceName: 'team-beta'
+      });
+      const renamedCatalog = JSON.parse(
+        fs.readFileSync(path.join(renameHome, '.agents', 'plugins', 'marketplace.json'), 'utf8')
+      ) as { name: string; interface: { displayName: string } };
+      assert.equal(renamedCatalog.name, 'team-beta');
+      assert.equal(renamedCatalog.interface.displayName, 'Secondnature (team-beta)');
+      const renameUn = uninstallCodexPlugin({ mode: 'personal', targetDir: renameHome });
+      assert.equal(renameUn.removedPlugin, true);
+      assert.equal(renameUn.removedMarketplaceFile, true);
+      assert.equal(fs.existsSync(path.join(renameHome, '.agents', 'plugins', 'marketplace.json')), false);
+
+      const preexistingForeignHome = path.join(temp.dir, 'preexisting-no-rename');
+      const preexistingMktPath = path.join(preexistingForeignHome, '.agents', 'plugins', 'marketplace.json');
+      fs.mkdirSync(path.dirname(preexistingMktPath), { recursive: true });
+      fs.writeFileSync(preexistingMktPath, `${JSON.stringify({ name: 'org-empty', plugins: [] }, null, 2)}\n`, 'utf8');
+      installCodexPlugin({ mode: 'personal', targetDir: preexistingForeignHome, bundleDir: bundleV1.pluginDir });
+      assert.throws(
+        () =>
+          upgradeCodexPlugin({
+            mode: 'personal',
+            targetDir: preexistingForeignHome,
+            bundleDir: bundleV2.pluginDir,
+            marketplaceName: 'hijacked-name'
+          }),
+        /uses marketplace name "org-empty"/
+      );
     } finally {
       temp.cleanup();
     }

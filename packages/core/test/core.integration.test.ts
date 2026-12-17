@@ -494,7 +494,7 @@ describe('secondnature-core integration & behavioral verification', () => {
       fs.mkdirSync(path.join(workspace, 'dist'), { recursive: true });
       fs.writeFileSync(path.join(workspace, 'dist', 'bookmark-manager'), 'bookmark-manager-binary\n');
       const rev = 'rev-delivery-001';
-      await call('sn_verify_delivery', {
+      const manifestCall = await call('sn_verify_delivery', {
         workspacePath: workspace,
         action: 'record_manifest',
         manifest: {
@@ -504,6 +504,8 @@ describe('secondnature-core integration & behavioral verification', () => {
           environment: 'macOS local desktop'
         }
       });
+      const manifestToken = manifestCall.data.manifestToken as string;
+      assert.ok(manifestToken.startsWith('mf_'));
 
       const postManifestStatus = await call('sn_project_status', {
         workspacePath: workspace
@@ -511,9 +513,11 @@ describe('secondnature-core integration & behavioral verification', () => {
       assert.equal(postManifestStatus.isError, false);
       const postStatusObj = postManifestStatus.data.status as {
         deliveryManifestChangedFiles: string[];
+        deliveryManifestArtifactPaths: string[];
         recordPaths: { brief: string; decisions: string; plan: string; tasks: string; previewsDir: string };
       };
       assert.deepEqual(postStatusObj.deliveryManifestChangedFiles, ['src/store/bookmarks.ts', 'src/ui/app.ts']);
+      assert.deepEqual(postStatusObj.deliveryManifestArtifactPaths, ['dist/bookmark-manager']);
       assert.equal(postStatusObj.recordPaths.brief, paths.briefPath);
       assert.equal(postStatusObj.recordPaths.previewsDir, paths.previewsDir);
 
@@ -522,6 +526,7 @@ describe('secondnature-core integration & behavioral verification', () => {
         action: 'record_tests',
         tests: {
           testerWorkerId: 'dev_data_1',
+          manifestToken,
           revisionId: rev,
           summary: 'Should fail independence check',
           suites: [
@@ -543,6 +548,7 @@ describe('secondnature-core integration & behavioral verification', () => {
         action: 'record_tests',
         tests: {
           testerWorkerId: 'e2e_tester_1',
+          manifestToken,
           revisionId: rev,
           summary: 'End-of-phase E2E and persistence journeys passed.',
           suites: [
@@ -564,6 +570,7 @@ describe('secondnature-core integration & behavioral verification', () => {
         review: {
           reviewType: 'maintainer',
           reviewerWorkerId: 'reviewer_maintainer',
+          manifestToken,
           revisionId: rev,
           verdict: 'approve',
           productFidelityChecked: true,
@@ -579,6 +586,7 @@ describe('secondnature-core integration & behavioral verification', () => {
         review: {
           reviewType: 'edge_cases',
           reviewerWorkerId: 'reviewer_maintainer',
+          manifestToken,
           revisionId: rev,
           verdict: 'approve',
           productFidelityChecked: true,
@@ -596,6 +604,7 @@ describe('secondnature-core integration & behavioral verification', () => {
         review: {
           reviewType: 'edge_cases',
           reviewerWorkerId: 'reviewer_edge_cases',
+          manifestToken,
           revisionId: rev,
           verdict: 'approve',
           productFidelityChecked: true,
@@ -617,6 +626,7 @@ describe('secondnature-core integration & behavioral verification', () => {
         action: 'record_visual_qa',
         visualQa: {
           reviewerWorkerId: 'visual_qa_1',
+          manifestToken,
           revisionId: rev,
           surface: 'Codex desktop browser',
           applicable: true,
@@ -2740,6 +2750,7 @@ describe('secondnature-core integration & behavioral verification', () => {
         },
         dataRoot
       });
+      const tok1 = manifestRes.manifestToken as string;
       assert.equal(manifestRes.phase, 'TESTING');
 
       const earlyVisual = verifyDelivery({
@@ -2747,6 +2758,7 @@ describe('secondnature-core integration & behavioral verification', () => {
         action: 'record_visual_qa',
         visualQa: {
           reviewerWorkerId: 'visual_early',
+          manifestToken: tok1,
           revisionId: rev1,
           surface: 'Desktop browser',
           applicable: true,
@@ -2771,6 +2783,7 @@ describe('secondnature-core integration & behavioral verification', () => {
         action: 'record_tests',
         tests: {
           testerWorkerId: 'tester_1',
+          manifestToken: tok1,
           revisionId: rev1,
           summary: 'Timer suite passed',
           suites: [
@@ -2793,6 +2806,7 @@ describe('secondnature-core integration & behavioral verification', () => {
         review: {
           reviewType: 'maintainer',
           reviewerWorkerId: 'rev_maintainer',
+          manifestToken: tok1,
           revisionId: rev1,
           verdict: 'approve',
           productFidelityChecked: true,
@@ -2810,6 +2824,7 @@ describe('secondnature-core integration & behavioral verification', () => {
         review: {
           reviewType: 'edge_cases',
           reviewerWorkerId: 'rev_edge',
+          manifestToken: tok1,
           revisionId: rev1,
           verdict: 'block',
           productFidelityChecked: true,
@@ -2835,6 +2850,7 @@ describe('secondnature-core integration & behavioral verification', () => {
         review: {
           reviewType: 'maintainer',
           reviewerWorkerId: 'rev_maintainer',
+          manifestToken: tok1,
           revisionId: rev1,
           verdict: 'approve',
           productFidelityChecked: true,
@@ -2852,6 +2868,7 @@ describe('secondnature-core integration & behavioral verification', () => {
         action: 'record_visual_qa',
         visualQa: {
           reviewerWorkerId: 'visual_wave',
+          manifestToken: tok1,
           revisionId: rev1,
           surface: 'Desktop browser',
           applicable: true,
@@ -2877,6 +2894,7 @@ describe('secondnature-core integration & behavioral verification', () => {
         review: {
           reviewType: 'edge_cases',
           reviewerWorkerId: 'rev_edge',
+          manifestToken: tok1,
           revisionId: rev1,
           verdict: 'approve',
           productFidelityChecked: true,
@@ -3057,7 +3075,7 @@ describe('secondnature-core integration & behavioral verification', () => {
       fs.mkdirSync(path.join(workspace, 'dist'), { recursive: true });
       fs.writeFileSync(path.join(workspace, 'dist', 'notes.js'), 'export const notesBuilt = 1;\n');
       const rev1 = 'rev-targeted-001';
-      verifyDelivery({
+      const mf1 = verifyDelivery({
         workspacePath: workspace,
         action: 'record_manifest',
         manifest: {
@@ -3068,11 +3086,13 @@ describe('secondnature-core integration & behavioral verification', () => {
         },
         dataRoot
       });
+      const tok1 = mf1.manifestToken as string;
       verifyDelivery({
         workspacePath: workspace,
         action: 'record_tests',
         tests: {
           testerWorkerId: 'tester_1',
+          manifestToken: tok1,
           revisionId: rev1,
           summary: 'All note suites passed',
           suites: [
@@ -3093,6 +3113,7 @@ describe('secondnature-core integration & behavioral verification', () => {
         review: {
           reviewType: 'maintainer',
           reviewerWorkerId: 'rev_maintainer_1',
+          manifestToken: tok1,
           revisionId: rev1,
           verdict: 'approve',
           productFidelityChecked: true,
@@ -3108,6 +3129,7 @@ describe('secondnature-core integration & behavioral verification', () => {
         review: {
           reviewType: 'edge_cases',
           reviewerWorkerId: 'rev_edge_1',
+          manifestToken: tok1,
           revisionId: rev1,
           verdict: 'approve',
           productFidelityChecked: true,
@@ -3122,6 +3144,7 @@ describe('secondnature-core integration & behavioral verification', () => {
         action: 'record_visual_qa',
         visualQa: {
           reviewerWorkerId: 'visual_1',
+          manifestToken: tok1,
           revisionId: rev1,
           surface: 'Desktop browser',
           applicable: true,
@@ -3156,7 +3179,10 @@ describe('secondnature-core integration & behavioral verification', () => {
       assert.equal(targetedReopen.status, 'REOPENED');
       assert.equal(targetedReopen.reopenScope, 'targeted');
       assert.deepEqual(targetedReopen.targetedReopen, {
+        priorManifestToken: tok1,
         priorRevisionId: rev1,
+        targetManifestToken: null,
+        targetRevisionId: null,
         invalidatedGates: ['visual_qa'],
         reopenedTicketIds: ['T-2']
       });
@@ -3172,7 +3198,10 @@ describe('secondnature-core integration & behavioral verification', () => {
           edgeCasesReviewRecorded: boolean;
           visualQaPassed: boolean;
           targetedReopen: {
+            priorManifestToken: string | null;
             priorRevisionId: string | null;
+            targetManifestToken: string | null;
+            targetRevisionId: string | null;
             invalidatedGates: string[];
             reopenedTicketIds: string[];
           } | null;
@@ -3184,7 +3213,10 @@ describe('secondnature-core integration & behavioral verification', () => {
       assert.equal(midStatus.verification.edgeCasesReviewRecorded, true);
       assert.equal(midStatus.verification.visualQaPassed, false);
       assert.deepEqual(midStatus.verification.targetedReopen, {
+        priorManifestToken: tok1,
         priorRevisionId: rev1,
+        targetManifestToken: null,
+        targetRevisionId: null,
         invalidatedGates: ['visual_qa'],
         reopenedTicketIds: ['T-2']
       });
@@ -3192,7 +3224,7 @@ describe('secondnature-core integration & behavioral verification', () => {
       completeTicket('T-2', '2', 'src/editor.ts', 'export const editorTheme = "high-contrast";\n');
 
       const rev2 = 'rev-targeted-002';
-      verifyDelivery({
+      const mf2 = verifyDelivery({
         workspacePath: workspace,
         action: 'record_manifest',
         manifest: {
@@ -3203,6 +3235,7 @@ describe('secondnature-core integration & behavioral verification', () => {
         },
         dataRoot
       });
+      const tok2 = mf2.manifestToken as string;
 
       const missingTestsEval = verifyDelivery({
         workspacePath: workspace,
@@ -3219,6 +3252,7 @@ describe('secondnature-core integration & behavioral verification', () => {
         action: 'record_tests',
         tests: {
           testerWorkerId: 'tester_2',
+          manifestToken: tok2,
           revisionId: rev2,
           summary: 'Re-verified all note suites on rev-targeted-002',
           suites: [
@@ -3247,7 +3281,10 @@ describe('secondnature-core integration & behavioral verification', () => {
       );
       assert.equal((missingVisualEval.unmetConditions as string[]).length, 1);
       assert.deepEqual(missingVisualEval.targetedReopen, {
+        priorManifestToken: tok1,
         priorRevisionId: rev1,
+        targetManifestToken: tok2,
+        targetRevisionId: rev2,
         invalidatedGates: ['visual_qa'],
         reopenedTicketIds: ['T-2']
       });
@@ -3257,6 +3294,7 @@ describe('secondnature-core integration & behavioral verification', () => {
         action: 'record_visual_qa',
         visualQa: {
           reviewerWorkerId: 'visual_2',
+          manifestToken: tok2,
           revisionId: rev2,
           surface: 'Desktop browser',
           applicable: true,
@@ -3284,7 +3322,10 @@ describe('secondnature-core integration & behavioral verification', () => {
       assert.equal(verifiedEval.phase, 'VERIFIED');
       assert.deepEqual(verifiedEval.unmetConditions, []);
       assert.deepEqual(verifiedEval.targetedReopen, {
+        priorManifestToken: tok1,
         priorRevisionId: rev1,
+        targetManifestToken: tok2,
+        targetRevisionId: rev2,
         invalidatedGates: ['visual_qa'],
         reopenedTicketIds: ['T-2']
       });
@@ -3308,6 +3349,62 @@ describe('secondnature-core integration & behavioral verification', () => {
         verification: { targetedReopen: unknown };
       };
       assert.equal(postAmendStatus.verification.targetedReopen, null);
+
+      assertErrorCode(
+        () =>
+          proposalCreate({
+            workspacePath: workspace,
+            scopeSummary: 'Stale plan proposal attempt after amend',
+            exclusions: [],
+            risks: [],
+            preview: {
+              kind: 'interactive_ui',
+              location: previewFile,
+              summary: 'Updated note editor preview',
+              journeys: ['Create note', 'Edit note'],
+              simulationsLabeled: true,
+              isolatedFromProduction: true
+            },
+            dataRoot
+          }),
+        'PLAN_REVIEW_STALE'
+      );
+
+      planSubmit({
+        workspacePath: workspace,
+        slot: 'A',
+        workerId: 'pa_collab',
+        title: 'CRDT sync',
+        summary: 'Local-first CRDT collaborative editor',
+        architecture: 'CRDT document layer + conflict-free merge',
+        tradeOffs: [],
+        risks: [],
+        dependencies: [],
+        dataRoot
+      });
+      planSubmit({
+        workspacePath: workspace,
+        slot: 'B',
+        workerId: 'pb_collab',
+        title: 'OT server sync',
+        summary: 'Operational transform server merge',
+        architecture: 'Centralized OT merge queue',
+        tradeOffs: [],
+        risks: [],
+        dependencies: [],
+        dataRoot
+      });
+      planFinalize({
+        workspacePath: workspace,
+        action: 'record_review',
+        reviewerWorkerId: 'critic_collab',
+        decision: 'select_A',
+        selectedTitle: 'CRDT sync',
+        selectedArchitecture: 'CRDT document layer + conflict-free merge',
+        rationale: 'Preserves local edits offline',
+        criteriaAssessment: { fidelity: 'high' },
+        dataRoot
+      });
 
       const prop2 = proposalCreate({
         workspacePath: workspace,
@@ -3333,7 +3430,7 @@ describe('secondnature-core integration & behavioral verification', () => {
       completeTicket('T-2', '3', 'src/editor.ts', 'export const editorTheme = "collab";\n');
 
       const rev3 = 'rev-targeted-003';
-      verifyDelivery({
+      const mf3 = verifyDelivery({
         workspacePath: workspace,
         action: 'record_manifest',
         manifest: {
@@ -3344,11 +3441,13 @@ describe('secondnature-core integration & behavioral verification', () => {
         },
         dataRoot
       });
+      const tok3 = mf3.manifestToken as string;
       verifyDelivery({
         workspacePath: workspace,
         action: 'record_tests',
         tests: {
           testerWorkerId: 'tester_3',
+          manifestToken: tok3,
           revisionId: rev3,
           summary: 'Collab tests passed',
           suites: [
@@ -3369,6 +3468,7 @@ describe('secondnature-core integration & behavioral verification', () => {
         review: {
           reviewType: 'maintainer',
           reviewerWorkerId: 'rev_maintainer_3',
+          manifestToken: tok3,
           revisionId: rev3,
           verdict: 'approve',
           productFidelityChecked: true,
@@ -3384,6 +3484,7 @@ describe('secondnature-core integration & behavioral verification', () => {
         review: {
           reviewType: 'edge_cases',
           reviewerWorkerId: 'rev_edge_3',
+          manifestToken: tok3,
           revisionId: rev3,
           verdict: 'block',
           productFidelityChecked: true,
@@ -3414,7 +3515,10 @@ describe('secondnature-core integration & behavioral verification', () => {
         dataRoot
       });
       assert.deepEqual(autoInvalidated.targetedReopen, {
+        priorManifestToken: tok3,
         priorRevisionId: rev3,
+        targetManifestToken: null,
+        targetRevisionId: null,
         invalidatedGates: ['edge_cases', 'visual_qa'],
         reopenedTicketIds: ['T-2']
       });
@@ -3433,7 +3537,10 @@ describe('secondnature-core integration & behavioral verification', () => {
         dataRoot
       });
       assert.deepEqual(chainedUnion.targetedReopen, {
+        priorManifestToken: tok3,
         priorRevisionId: rev3,
+        targetManifestToken: null,
+        targetRevisionId: null,
         invalidatedGates: ['maintainer', 'edge_cases', 'visual_qa'],
         reopenedTicketIds: ['T-2', 'T-1']
       });
@@ -3902,6 +4009,7 @@ describe('secondnature-core integration & behavioral verification', () => {
         },
         dataRoot
       });
+      const tokHead1 = manifestRes.manifestToken as string;
       assert.equal(typeof manifestRes.workspaceDigest, 'string');
       assert.equal(manifestRes.dirty, false);
 
@@ -3910,6 +4018,7 @@ describe('secondnature-core integration & behavioral verification', () => {
         action: 'record_tests',
         tests: {
           testerWorkerId: 'tester_1',
+          manifestToken: tokHead1,
           revisionId: head1,
           summary: 'Checked 1 + 2 = 3',
           suites: [{ name: 'sum', kind: 'regression', requirementIds: ['REQ-01'], passed: true, details: '3' }]
@@ -3922,6 +4031,7 @@ describe('secondnature-core integration & behavioral verification', () => {
         review: {
           reviewType: 'maintainer',
           reviewerWorkerId: 'rev_m',
+          manifestToken: tokHead1,
           revisionId: head1,
           verdict: 'approve',
           productFidelityChecked: true,
@@ -3937,6 +4047,7 @@ describe('secondnature-core integration & behavioral verification', () => {
         review: {
           reviewType: 'edge_cases',
           reviewerWorkerId: 'rev_e',
+          manifestToken: tokHead1,
           revisionId: head1,
           verdict: 'approve',
           productFidelityChecked: true,
@@ -3975,6 +4086,7 @@ describe('secondnature-core integration & behavioral verification', () => {
             action: 'record_tests',
             tests: {
               testerWorkerId: 'tester_1',
+              manifestToken: tokHead1,
               revisionId: head1,
               summary: 'Stale test record',
               suites: [{ name: 'sum', kind: 'regression', requirementIds: ['REQ-01'], passed: true, details: '3' }]
@@ -4356,7 +4468,7 @@ describe('secondnature-core integration & behavioral verification', () => {
         'INVALID_DELIVERY_ARTIFACT'
       );
 
-      verifyDelivery({
+      const mfNested = verifyDelivery({
         workspacePath: calcDir,
         action: 'record_manifest',
         manifest: {
@@ -4368,11 +4480,13 @@ describe('secondnature-core integration & behavioral verification', () => {
         },
         dataRoot: nestedData
       });
+      const tokNested = mfNested.manifestToken as string;
       verifyDelivery({
         workspacePath: calcDir,
         action: 'record_tests',
         tests: {
           testerWorkerId: 'tester_1',
+          manifestToken: tokNested,
           revisionId: revNested,
           summary: 'Checked 1+2=3',
           suites: [{ name: 'sum', kind: 'regression', requirementIds: ['REQ-01'], passed: true, details: '3' }]
@@ -4385,6 +4499,7 @@ describe('secondnature-core integration & behavioral verification', () => {
         review: {
           reviewType: 'maintainer',
           reviewerWorkerId: 'rev_m',
+          manifestToken: tokNested,
           revisionId: revNested,
           verdict: 'approve',
           productFidelityChecked: true,
@@ -4400,6 +4515,7 @@ describe('secondnature-core integration & behavioral verification', () => {
         review: {
           reviewType: 'edge_cases',
           reviewerWorkerId: 'rev_e',
+          manifestToken: tokNested,
           revisionId: revNested,
           verdict: 'approve',
           productFidelityChecked: true,
@@ -4466,28 +4582,29 @@ describe('secondnature-core integration & behavioral verification', () => {
       const wti = ticketClaim({ workspacePath: wtCalc, ticketId: 'T-1', workerId: 'wt_int', role: 'integrator', dataRoot: wtData });
       ticketTransition({ workspacePath: wtCalc, ticketId: 'T-1', leaseId: (wti.lease as { leaseId: string }).leaseId, workerId: 'wt_int', targetStatus: 'INTEGRATED', dataRoot: wtData });
       const wtRev = gitExec(wtCalc, 'rev-parse', 'HEAD');
-      verifyDelivery({
+      const mfWt = verifyDelivery({
         workspacePath: wtCalc,
         action: 'record_manifest',
         manifest: { revisionId: wtRev, gitHead: wtRev, changedFiles: ['calculator.cjs'], artifactPaths: [], environment: 'wt' },
         dataRoot: wtData
       });
+      const tokWt = mfWt.manifestToken as string;
       verifyDelivery({
         workspacePath: wtCalc,
         action: 'record_tests',
-        tests: { testerWorkerId: 'wt_tester', revisionId: wtRev, summary: 'ok', suites: [{ name: 'wt', kind: 'regression', requirementIds: ['REQ-01'], passed: true, details: 'ok' }] },
+        tests: { testerWorkerId: 'wt_tester', manifestToken: tokWt, revisionId: wtRev, summary: 'ok', suites: [{ name: 'wt', kind: 'regression', requirementIds: ['REQ-01'], passed: true, details: 'ok' }] },
         dataRoot: wtData
       });
       verifyDelivery({
         workspacePath: wtCalc,
         action: 'record_review',
-        review: { reviewType: 'maintainer', reviewerWorkerId: 'wt_m', revisionId: wtRev, verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] },
+        review: { reviewType: 'maintainer', reviewerWorkerId: 'wt_m', manifestToken: tokWt, revisionId: wtRev, verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] },
         dataRoot: wtData
       });
       verifyDelivery({
         workspacePath: wtCalc,
         action: 'record_review',
-        review: { reviewType: 'edge_cases', reviewerWorkerId: 'wt_e', revisionId: wtRev, verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] },
+        review: { reviewType: 'edge_cases', reviewerWorkerId: 'wt_e', manifestToken: tokWt, revisionId: wtRev, verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] },
         dataRoot: wtData
       });
       assert.equal(verifyDelivery({ workspacePath: wtCalc, action: 'evaluate', dataRoot: wtData }).verdict, 'VERIFIED');
@@ -4534,28 +4651,29 @@ describe('secondnature-core integration & behavioral verification', () => {
       gitExec(uiDir, 'commit', '-qm', 'UI build 1');
       const uiRev1 = gitExec(uiDir, 'rev-parse', 'HEAD');
 
-      verifyDelivery({
+      const mfUi = verifyDelivery({
         workspacePath: uiDir,
         action: 'record_manifest',
         manifest: { revisionId: uiRev1, gitHead: uiRev1, changedFiles: ['calculator.cjs'], artifactPaths: [], environment: 'local' },
         dataRoot: uiData
       });
+      const tokUi = mfUi.manifestToken as string;
       verifyDelivery({
         workspacePath: uiDir,
         action: 'record_tests',
-        tests: { testerWorkerId: 'ui_tester', revisionId: uiRev1, summary: 'ok', suites: [{ name: 'ui', kind: 'e2e', requirementIds: ['REQ-01'], passed: true, details: 'ok' }] },
+        tests: { testerWorkerId: 'ui_tester', manifestToken: tokUi, revisionId: uiRev1, summary: 'ok', suites: [{ name: 'ui', kind: 'e2e', requirementIds: ['REQ-01'], passed: true, details: 'ok' }] },
         dataRoot: uiData
       });
       verifyDelivery({
         workspacePath: uiDir,
         action: 'record_review',
-        review: { reviewType: 'maintainer', reviewerWorkerId: 'ui_m', revisionId: uiRev1, verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] },
+        review: { reviewType: 'maintainer', reviewerWorkerId: 'ui_m', manifestToken: tokUi, revisionId: uiRev1, verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] },
         dataRoot: uiData
       });
       verifyDelivery({
         workspacePath: uiDir,
         action: 'record_review',
-        review: { reviewType: 'edge_cases', reviewerWorkerId: 'ui_e', revisionId: uiRev1, verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] },
+        review: { reviewType: 'edge_cases', reviewerWorkerId: 'ui_e', manifestToken: tokUi, revisionId: uiRev1, verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] },
         dataRoot: uiData
       });
 
@@ -4583,7 +4701,7 @@ describe('secondnature-core integration & behavioral verification', () => {
           verifyDelivery({
             workspacePath: uiDir,
             action: 'record_visual_qa',
-            visualQa: { reviewerWorkerId: 'ui_vis', revisionId: uiRev1, surface: 'webapp', applicable: false, rubric: allFalseRubric, findings: [] },
+            visualQa: { reviewerWorkerId: 'ui_vis', manifestToken: tokUi, revisionId: uiRev1, surface: 'webapp', applicable: false, rubric: allFalseRubric, findings: [] },
             dataRoot: uiData
           }),
         'VISUAL_QA_REQUIRED_FOR_UI'
@@ -4593,7 +4711,7 @@ describe('secondnature-core integration & behavioral verification', () => {
           verifyDelivery({
             workspacePath: uiDir,
             action: 'record_visual_qa',
-            visualQa: { reviewerWorkerId: 'ui_builder', revisionId: uiRev1, surface: 'webapp', applicable: true, rubric: allTrueRubric, findings: [] },
+            visualQa: { reviewerWorkerId: 'ui_builder', manifestToken: tokUi, revisionId: uiRev1, surface: 'webapp', applicable: true, rubric: allTrueRubric, findings: [] },
             dataRoot: uiData
           }),
         'VISUAL_REVIEWER_NOT_INDEPENDENT'
@@ -4601,7 +4719,7 @@ describe('secondnature-core integration & behavioral verification', () => {
       const unverifiedSurfaceRes = verifyDelivery({
         workspacePath: uiDir,
         action: 'record_visual_qa',
-        visualQa: { reviewerWorkerId: 'ui_vis', revisionId: uiRev1, surface: 'UNVERIFIED_VISUAL', applicable: true, rubric: allTrueRubric, findings: [] },
+        visualQa: { reviewerWorkerId: 'ui_vis', manifestToken: tokUi, revisionId: uiRev1, surface: 'UNVERIFIED_VISUAL', applicable: true, rubric: allTrueRubric, findings: [] },
         dataRoot: uiData
       });
       assert.equal(unverifiedSurfaceRes.passed, false);
@@ -4610,7 +4728,7 @@ describe('secondnature-core integration & behavioral verification', () => {
       verifyDelivery({
         workspacePath: uiDir,
         action: 'record_visual_qa',
-        visualQa: { reviewerWorkerId: 'ui_vis', revisionId: uiRev1, surface: 'Desktop browser', applicable: true, rubric: allTrueRubric, findings: [] },
+        visualQa: { reviewerWorkerId: 'ui_vis', manifestToken: tokUi, revisionId: uiRev1, surface: 'Desktop browser', applicable: true, rubric: allTrueRubric, findings: [] },
         dataRoot: uiData
       });
       assert.equal(verifyDelivery({ workspacePath: uiDir, action: 'evaluate', dataRoot: uiData }).verdict, 'VERIFIED');
@@ -4742,10 +4860,11 @@ describe('secondnature-core integration & behavioral verification', () => {
       gitExec(tgDir, 'add', '.');
       gitExec(tgDir, 'commit', '-qm', 'Commit A');
       const revA = gitExec(tgDir, 'rev-parse', 'HEAD');
-      verifyDelivery({ workspacePath: tgDir, action: 'record_manifest', manifest: { revisionId: revA, gitHead: revA, changedFiles: ['calculator.cjs'], artifactPaths: [], environment: 'local' }, dataRoot: tgData });
-      verifyDelivery({ workspacePath: tgDir, action: 'record_tests', tests: { testerWorkerId: 't_a', revisionId: revA, summary: 'ok', suites: [{ name: 'sum', kind: 'regression', requirementIds: ['REQ-01'], passed: true, details: '3' }] }, dataRoot: tgData });
-      verifyDelivery({ workspacePath: tgDir, action: 'record_review', review: { reviewType: 'maintainer', reviewerWorkerId: 'm_a', revisionId: revA, verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] }, dataRoot: tgData });
-      verifyDelivery({ workspacePath: tgDir, action: 'record_review', review: { reviewType: 'edge_cases', reviewerWorkerId: 'e_a', revisionId: revA, verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] }, dataRoot: tgData });
+      const mfA = verifyDelivery({ workspacePath: tgDir, action: 'record_manifest', manifest: { revisionId: revA, gitHead: revA, changedFiles: ['calculator.cjs'], artifactPaths: [], environment: 'local' }, dataRoot: tgData });
+      const tokA = mfA.manifestToken as string;
+      verifyDelivery({ workspacePath: tgDir, action: 'record_tests', tests: { testerWorkerId: 't_a', manifestToken: tokA, revisionId: revA, summary: 'ok', suites: [{ name: 'sum', kind: 'regression', requirementIds: ['REQ-01'], passed: true, details: '3' }] }, dataRoot: tgData });
+      verifyDelivery({ workspacePath: tgDir, action: 'record_review', review: { reviewType: 'maintainer', reviewerWorkerId: 'm_a', manifestToken: tokA, revisionId: revA, verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] }, dataRoot: tgData });
+      verifyDelivery({ workspacePath: tgDir, action: 'record_review', review: { reviewType: 'edge_cases', reviewerWorkerId: 'e_a', manifestToken: tokA, revisionId: revA, verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] }, dataRoot: tgData });
       assert.equal(verifyDelivery({ workspacePath: tgDir, action: 'evaluate', dataRoot: tgData }).verdict, 'VERIFIED');
 
       ticketTransition({
@@ -4763,9 +4882,10 @@ describe('secondnature-core integration & behavioral verification', () => {
       gitExec(tgDir, 'add', '.');
       gitExec(tgDir, 'commit', '-qm', 'Commit B');
       const revB = gitExec(tgDir, 'rev-parse', 'HEAD');
-      verifyDelivery({ workspacePath: tgDir, action: 'record_manifest', manifest: { revisionId: revB, gitHead: revB, changedFiles: ['calculator.cjs'], artifactPaths: [], environment: 'local' }, dataRoot: tgData });
-      verifyDelivery({ workspacePath: tgDir, action: 'record_tests', tests: { testerWorkerId: 't_b', revisionId: revB, summary: 'ok', suites: [{ name: 'sum', kind: 'regression', requirementIds: ['REQ-01'], passed: true, details: '3' }] }, dataRoot: tgData });
-      verifyDelivery({ workspacePath: tgDir, action: 'record_review', review: { reviewType: 'maintainer', reviewerWorkerId: 'm_b', revisionId: revB, verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] }, dataRoot: tgData });
+      const mfB = verifyDelivery({ workspacePath: tgDir, action: 'record_manifest', manifest: { revisionId: revB, gitHead: revB, changedFiles: ['calculator.cjs'], artifactPaths: [], environment: 'local' }, dataRoot: tgData });
+      const tokB = mfB.manifestToken as string;
+      verifyDelivery({ workspacePath: tgDir, action: 'record_tests', tests: { testerWorkerId: 't_b', manifestToken: tokB, revisionId: revB, summary: 'ok', suites: [{ name: 'sum', kind: 'regression', requirementIds: ['REQ-01'], passed: true, details: '3' }] }, dataRoot: tgData });
+      verifyDelivery({ workspacePath: tgDir, action: 'record_review', review: { reviewType: 'maintainer', reviewerWorkerId: 'm_b', manifestToken: tokB, revisionId: revB, verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] }, dataRoot: tgData });
       assert.equal(verifyDelivery({ workspacePath: tgDir, action: 'evaluate', dataRoot: tgData }).verdict, 'VERIFIED');
       assert.equal(verifyDelivery({ workspacePath: tgDir, action: 'evaluate', dataRoot: tgData }).verdict, 'VERIFIED');
 
@@ -4773,9 +4893,10 @@ describe('secondnature-core integration & behavioral verification', () => {
       gitExec(tgDir, 'add', '.');
       gitExec(tgDir, 'commit', '-qm', 'Commit C');
       const revC = gitExec(tgDir, 'rev-parse', 'HEAD');
-      verifyDelivery({ workspacePath: tgDir, action: 'record_manifest', manifest: { revisionId: revC, gitHead: revC, changedFiles: ['calculator.cjs', 'other.cjs'], artifactPaths: [], environment: 'local' }, dataRoot: tgData });
-      verifyDelivery({ workspacePath: tgDir, action: 'record_tests', tests: { testerWorkerId: 't_c', revisionId: revC, summary: 'ok', suites: [{ name: 'sum', kind: 'regression', requirementIds: ['REQ-01'], passed: true, details: '3' }] }, dataRoot: tgData });
-      verifyDelivery({ workspacePath: tgDir, action: 'record_review', review: { reviewType: 'maintainer', reviewerWorkerId: 'm_c', revisionId: revC, verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] }, dataRoot: tgData });
+      const mfC = verifyDelivery({ workspacePath: tgDir, action: 'record_manifest', manifest: { revisionId: revC, gitHead: revC, changedFiles: ['calculator.cjs', 'other.cjs'], artifactPaths: [], environment: 'local' }, dataRoot: tgData });
+      const tokC = mfC.manifestToken as string;
+      verifyDelivery({ workspacePath: tgDir, action: 'record_tests', tests: { testerWorkerId: 't_c', manifestToken: tokC, revisionId: revC, summary: 'ok', suites: [{ name: 'sum', kind: 'regression', requirementIds: ['REQ-01'], passed: true, details: '3' }] }, dataRoot: tgData });
+      verifyDelivery({ workspacePath: tgDir, action: 'record_review', review: { reviewType: 'maintainer', reviewerWorkerId: 'm_c', manifestToken: tokC, revisionId: revC, verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] }, dataRoot: tgData });
       const evalC = verifyDelivery({ workspacePath: tgDir, action: 'evaluate', dataRoot: tgData });
       assert.equal(evalC.verdict, 'OPEN');
       assert.ok((evalC.unmetConditions as string[]).some((msg) => msg.includes('edge_cases')));
@@ -4818,28 +4939,29 @@ describe('secondnature-core integration & behavioral verification', () => {
       const bgi = ticketClaim({ workspacePath: badGitDir, ticketId: 'T-1', workerId: 'bg_int', role: 'integrator', dataRoot: badGitData });
       ticketTransition({ workspacePath: badGitDir, ticketId: 'T-1', leaseId: (bgi.lease as { leaseId: string }).leaseId, workerId: 'bg_int', targetStatus: 'INTEGRATED', dataRoot: badGitData });
       const delHead = gitExec(badGitDir, 'rev-parse', 'HEAD');
-      verifyDelivery({
+      const mfBg = verifyDelivery({
         workspacePath: badGitDir,
         action: 'record_manifest',
         manifest: { revisionId: delHead, gitHead: delHead, changedFiles: ['calculator.cjs', 'obsolete.cjs'], artifactPaths: [], environment: 'local' },
         dataRoot: badGitData
       });
+      const tokBg = mfBg.manifestToken as string;
       verifyDelivery({
         workspacePath: badGitDir,
         action: 'record_tests',
-        tests: { testerWorkerId: 'bg_t', revisionId: delHead, summary: 'ok', suites: [{ name: 'sum', kind: 'regression', requirementIds: ['REQ-01'], passed: true, details: '3' }] },
+        tests: { testerWorkerId: 'bg_t', manifestToken: tokBg, revisionId: delHead, summary: 'ok', suites: [{ name: 'sum', kind: 'regression', requirementIds: ['REQ-01'], passed: true, details: '3' }] },
         dataRoot: badGitData
       });
       verifyDelivery({
         workspacePath: badGitDir,
         action: 'record_review',
-        review: { reviewType: 'maintainer', reviewerWorkerId: 'bg_m', revisionId: delHead, verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] },
+        review: { reviewType: 'maintainer', reviewerWorkerId: 'bg_m', manifestToken: tokBg, revisionId: delHead, verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] },
         dataRoot: badGitData
       });
       verifyDelivery({
         workspacePath: badGitDir,
         action: 'record_review',
-        review: { reviewType: 'edge_cases', reviewerWorkerId: 'bg_e', revisionId: delHead, verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] },
+        review: { reviewType: 'edge_cases', reviewerWorkerId: 'bg_e', manifestToken: tokBg, revisionId: delHead, verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] },
         dataRoot: badGitData
       });
       assert.equal(verifyDelivery({ workspacePath: badGitDir, action: 'evaluate', dataRoot: badGitData }).verdict, 'VERIFIED');
@@ -5018,7 +5140,7 @@ describe('secondnature-core integration & behavioral verification', () => {
       gitExec(repoDir, 'commit', '-qm', 'Add clean and commented files');
       const dirtyHead = gitExec(repoDir, 'rev-parse', 'HEAD');
 
-      verifyDelivery({
+      const mfDirty = verifyDelivery({
         workspacePath: repoDir,
         action: 'record_manifest',
         manifest: {
@@ -5030,11 +5152,13 @@ describe('secondnature-core integration & behavioral verification', () => {
         },
         dataRoot
       });
+      const tokDirty = mfDirty.manifestToken as string;
       verifyDelivery({
         workspacePath: repoDir,
         action: 'record_tests',
         tests: {
           testerWorkerId: 'adv_tester',
+          manifestToken: tokDirty,
           revisionId: dirtyHead,
           summary: 'ok',
           suites: [{ name: 'sum', kind: 'regression', requirementIds: ['REQ-01'], passed: true, details: 'ok' }]
@@ -5047,6 +5171,7 @@ describe('secondnature-core integration & behavioral verification', () => {
         review: {
           reviewType: 'maintainer',
           reviewerWorkerId: 'adv_m',
+          manifestToken: tokDirty,
           revisionId: dirtyHead,
           verdict: 'approve',
           productFidelityChecked: true,
@@ -5062,6 +5187,7 @@ describe('secondnature-core integration & behavioral verification', () => {
         review: {
           reviewType: 'edge_cases',
           reviewerWorkerId: 'adv_e',
+          manifestToken: tokDirty,
           revisionId: dirtyHead,
           verdict: 'approve',
           productFidelityChecked: true,
@@ -5109,7 +5235,7 @@ describe('secondnature-core integration & behavioral verification', () => {
       gitExec(repoDir, 'add', '.');
       gitExec(repoDir, 'commit', '-qm', 'Remove stray comment');
       const cleanHead = gitExec(repoDir, 'rev-parse', 'HEAD');
-      verifyDelivery({
+      const mfClean = verifyDelivery({
         workspacePath: repoDir,
         action: 'record_manifest',
         manifest: {
@@ -5121,11 +5247,13 @@ describe('secondnature-core integration & behavioral verification', () => {
         },
         dataRoot
       });
+      const tokClean = mfClean.manifestToken as string;
       verifyDelivery({
         workspacePath: repoDir,
         action: 'record_tests',
         tests: {
           testerWorkerId: 'adv_tester_2',
+          manifestToken: tokClean,
           revisionId: cleanHead,
           summary: 'ok',
           suites: [{ name: 'sum', kind: 'regression', requirementIds: ['REQ-01'], passed: true, details: 'ok' }]
@@ -5138,6 +5266,7 @@ describe('secondnature-core integration & behavioral verification', () => {
         review: {
           reviewType: 'maintainer',
           reviewerWorkerId: 'adv_m_2',
+          manifestToken: tokClean,
           revisionId: cleanHead,
           verdict: 'approve',
           productFidelityChecked: true,
@@ -5153,6 +5282,7 @@ describe('secondnature-core integration & behavioral verification', () => {
         review: {
           reviewType: 'edge_cases',
           reviewerWorkerId: 'adv_e_2',
+          manifestToken: tokClean,
           revisionId: cleanHead,
           verdict: 'approve',
           productFidelityChecked: true,
@@ -5182,6 +5312,2194 @@ describe('secondnature-core integration & behavioral verification', () => {
       assert.equal(resumedTampered.phase, 'CHANGE_REVIEW');
       assert.equal(resumedTampered.proposal.approved, false);
       assert.ok(resumedTampered.proposal.invalidatedReason?.includes('craft policy'));
+    } finally {
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('enforces V01 immutable manifestToken binding across same Git HEAD, restarts, proposal replacement, and single-use carryover', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-v013-v01-'));
+    const repoDir = path.join(tempRoot, 'repo');
+    const dataRoot = path.join(tempRoot, 'data');
+    fs.mkdirSync(repoDir, { recursive: true });
+    fs.mkdirSync(dataRoot, { recursive: true });
+    const gitExec = (...args: string[]): string =>
+      execFileSync('git', args, {
+        cwd: repoDir,
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          GIT_AUTHOR_NAME: 'Test',
+          GIT_AUTHOR_EMAIL: 'test@example.com',
+          GIT_COMMITTER_NAME: 'Test',
+          GIT_COMMITTER_EMAIL: 'test@example.com'
+        }
+      }).trim();
+
+    try {
+      gitExec('init', '-q');
+      fs.writeFileSync(path.join(repoDir, 'calc.cjs'), 'module.exports = (a, b) => a + b;\n');
+      gitExec('add', '.');
+      gitExec('commit', '-qm', 'Init calc');
+      const head = gitExec('rev-parse', 'HEAD');
+
+      const previewFile = path.join(dataRoot, 'preview.txt');
+      fs.writeFileSync(previewFile, '1 + 2 = 3');
+
+      projectInit({
+        workspacePath: repoDir,
+        originalRequest: 'Add two numbers',
+        assignmentType: 'full_build',
+        hasUi: true,
+        initialRequirements: [{ id: 'REQ-01', text: 'Return a + b', acceptanceCriteria: ['1 + 2 = 3'] }],
+        dataRoot
+      });
+      planSubmit({
+        workspacePath: repoDir,
+        slot: 'A',
+        workerId: 'pa',
+        title: 'Plan A',
+        summary: 'Add',
+        architecture: 'Pure add',
+        tradeOffs: [],
+        risks: [],
+        dependencies: [],
+        dataRoot
+      });
+      planSubmit({
+        workspacePath: repoDir,
+        slot: 'B',
+        workerId: 'pb',
+        title: 'Plan B',
+        summary: 'Wrap',
+        architecture: 'Wrapper',
+        tradeOffs: [],
+        risks: [],
+        dependencies: [],
+        dataRoot
+      });
+      planFinalize({
+        workspacePath: repoDir,
+        action: 'record_review',
+        reviewerWorkerId: 'critic',
+        decision: 'select_A',
+        selectedTitle: 'Plan A',
+        selectedArchitecture: 'Pure add',
+        rationale: 'Clean',
+        criteriaAssessment: { clarity: 'high' },
+        dataRoot
+      });
+      ticketUpsert({
+        workspacePath: repoDir,
+        tickets: [
+          {
+            id: 'T-1',
+            title: 'Adder',
+            description: 'Implement add',
+            discipline: 'logic',
+            requirementIds: ['REQ-01'],
+            ownedPaths: ['calc.cjs'],
+            acceptanceCriteria: ['1 + 2 = 3']
+          }
+        ],
+        dataRoot
+      });
+      const prop1 = proposalCreate({
+        workspacePath: repoDir,
+        scopeSummary: 'Adder v1',
+        exclusions: [],
+        risks: [],
+        preview: {
+          kind: 'interactive_ui',
+          location: previewFile,
+          summary: 'Calc UI',
+          journeys: ['add'],
+          simulationsLabeled: true,
+          isolatedFromProduction: true
+        },
+        dataRoot
+      });
+      proposalApprove({ workspacePath: repoDir, proposalHash: prop1.proposalHash as string, approved: true, dataRoot });
+
+      const c1 = ticketClaim({ workspacePath: repoDir, ticketId: 'T-1', workerId: 'dev_1', role: 'specialist', dataRoot });
+      ticketTransition({ workspacePath: repoDir, ticketId: 'T-1', leaseId: (c1.lease as { leaseId: string }).leaseId, workerId: 'dev_1', targetStatus: 'IN_QA', dataRoot });
+      const q1 = ticketClaim({ workspacePath: repoDir, ticketId: 'T-1', workerId: 'qa_1', role: 'qa', dataRoot });
+      ticketTransition({ workspacePath: repoDir, ticketId: 'T-1', leaseId: (q1.lease as { leaseId: string }).leaseId, workerId: 'qa_1', targetStatus: 'ACCEPTED', dataRoot });
+      const i1 = ticketClaim({ workspacePath: repoDir, ticketId: 'T-1', workerId: 'int_1', role: 'integrator', dataRoot });
+      ticketTransition({ workspacePath: repoDir, ticketId: 'T-1', leaseId: (i1.lease as { leaseId: string }).leaseId, workerId: 'int_1', targetStatus: 'INTEGRATED', dataRoot });
+
+      const mf1 = verifyDelivery({
+        workspacePath: repoDir,
+        action: 'record_manifest',
+        manifest: { revisionId: head, gitHead: head, changedFiles: ['calc.cjs'], artifactPaths: [], environment: 'local' },
+        dataRoot
+      });
+      const token1 = mf1.manifestToken as string;
+
+      fs.writeFileSync(path.join(repoDir, 'calc.cjs'), 'module.exports = (a, b) => a - b;\n');
+      const mf2 = verifyDelivery({
+        workspacePath: repoDir,
+        action: 'record_manifest',
+        manifest: { revisionId: head, gitHead: head, changedFiles: ['calc.cjs'], artifactPaths: [], environment: 'local' },
+        dataRoot
+      });
+      const token2 = mf2.manifestToken as string;
+      assert.notEqual(token1, token2);
+
+      const allTrueRubric = {
+        previewFidelity: true,
+        visualHierarchyLayout: true,
+        typographyContrast: true,
+        realisticContentEdgeLengths: true,
+        completeUiStates: true,
+        responsiveKeyboardAccess: true,
+        responsivenessPlatformFit: true
+      };
+
+      assertErrorCode(
+        () =>
+          verifyDelivery({
+            workspacePath: repoDir,
+            action: 'record_tests',
+            tests: { testerWorkerId: 'tester_1', manifestToken: token1, revisionId: head, summary: 'stale', suites: [{ name: 'add', kind: 'e2e', requirementIds: ['REQ-01'], passed: true, details: '3' }] },
+            dataRoot
+          }),
+        'MANIFEST_TOKEN_MISMATCH'
+      );
+      assertErrorCode(
+        () =>
+          verifyDelivery({
+            workspacePath: repoDir,
+            action: 'record_review',
+            review: { reviewType: 'maintainer', reviewerWorkerId: 'rev_m', manifestToken: token1, revisionId: head, verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] },
+            dataRoot
+          }),
+        'MANIFEST_TOKEN_MISMATCH'
+      );
+      assertErrorCode(
+        () =>
+          verifyDelivery({
+            workspacePath: repoDir,
+            action: 'record_review',
+            review: { reviewType: 'edge_cases', reviewerWorkerId: 'rev_e', manifestToken: token1, revisionId: head, verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] },
+            dataRoot
+          }),
+        'MANIFEST_TOKEN_MISMATCH'
+      );
+      assertErrorCode(
+        () =>
+          verifyDelivery({
+            workspacePath: repoDir,
+            action: 'record_visual_qa',
+            visualQa: { reviewerWorkerId: 'rev_v', manifestToken: token1, revisionId: head, surface: 'Browser', applicable: true, rubric: allTrueRubric, findings: [] },
+            dataRoot
+          }),
+        'MANIFEST_TOKEN_MISMATCH'
+      );
+
+      const transport = new StdioClientTransport({
+        command: process.execPath,
+        args: [path.resolve(import.meta.dirname, '../../dist/cli.js'), '--data-dir', dataRoot],
+        stderr: 'pipe'
+      });
+      const client = new Client({ name: 'v01-restart-client', version: '0.1.3' });
+      await client.connect(transport);
+      try {
+        const staleRestartRes = await client.callTool({
+          name: 'sn_verify_delivery',
+          arguments: {
+            workspacePath: repoDir,
+            action: 'record_tests',
+            tests: {
+              testerWorkerId: 'tester_1',
+              manifestToken: token1,
+              revisionId: head,
+              summary: 'late after restart',
+              suites: [{ name: 'add', kind: 'e2e', requirementIds: ['REQ-01'], passed: true, details: '3' }]
+            }
+          }
+        });
+        assert.equal(staleRestartRes.isError, true);
+        const parsedErr = JSON.parse((staleRestartRes.content as Array<{ text: string }>)[0]!.text);
+        assert.equal(parsedErr.error.code, 'MANIFEST_TOKEN_MISMATCH');
+      } finally {
+        await client.close();
+      }
+
+      const prop2 = proposalCreate({
+        workspacePath: repoDir,
+        scopeSummary: 'Adder v2 repaired',
+        exclusions: [],
+        risks: [],
+        preview: {
+          kind: 'interactive_ui',
+          location: previewFile,
+          summary: 'Calc UI v2',
+          journeys: ['add'],
+          simulationsLabeled: true,
+          isolatedFromProduction: true
+        },
+        dataRoot
+      });
+      proposalApprove({ workspacePath: repoDir, proposalHash: prop2.proposalHash as string, approved: true, dataRoot });
+      assertErrorCode(
+        () =>
+          verifyDelivery({
+            workspacePath: repoDir,
+            action: 'record_tests',
+            tests: { testerWorkerId: 'tester_1', manifestToken: token2, revisionId: head, summary: 'stale across proposal', suites: [{ name: 'add', kind: 'e2e', requirementIds: ['REQ-01'], passed: true, details: '3' }] },
+            dataRoot
+          }),
+        'MANIFEST_TOKEN_MISMATCH'
+      );
+
+      fs.writeFileSync(path.join(repoDir, 'calc.cjs'), 'module.exports = (a, b) => a + b;\n');
+      fs.writeFileSync(path.join(repoDir, 'calc.test.cjs'), 'const add = require("./calc.cjs");\nif (add(1, 2) !== 3) process.exit(1);\n');
+      const mfRepaired = verifyDelivery({
+        workspacePath: repoDir,
+        action: 'record_manifest',
+        manifest: { revisionId: head, gitHead: head, changedFiles: ['calc.cjs', 'calc.test.cjs'], environment: 'local' },
+        dataRoot
+      });
+      const tokenRepaired = mfRepaired.manifestToken as string;
+      verifyDelivery({
+        workspacePath: repoDir,
+        action: 'record_tests',
+        tests: { testerWorkerId: 'tester_2', manifestToken: tokenRepaired, revisionId: head, summary: '1+2=3 verified', suites: [{ name: 'add', kind: 'e2e', requirementIds: ['REQ-01'], passed: true, details: '3' }] },
+        dataRoot
+      });
+      verifyDelivery({
+        workspacePath: repoDir,
+        action: 'record_review',
+        review: { reviewType: 'maintainer', reviewerWorkerId: 'rev_m2', manifestToken: tokenRepaired, revisionId: head, verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] },
+        dataRoot
+      });
+      verifyDelivery({
+        workspacePath: repoDir,
+        action: 'record_review',
+        review: { reviewType: 'edge_cases', reviewerWorkerId: 'rev_e2', manifestToken: tokenRepaired, revisionId: head, verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] },
+        dataRoot
+      });
+      verifyDelivery({
+        workspacePath: repoDir,
+        action: 'record_visual_qa',
+        visualQa: { reviewerWorkerId: 'rev_v2', manifestToken: tokenRepaired, revisionId: head, surface: 'Browser', applicable: true, rubric: allTrueRubric, findings: [] },
+        dataRoot
+      });
+      assert.equal(verifyDelivery({ workspacePath: repoDir, action: 'evaluate', dataRoot }).verdict, 'VERIFIED');
+    } finally {
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('enforces V02 requirement reservation, duplicate rejection, legacy ambiguity handling, V03 orthogonal holds, and V04 material upsert reopen', () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-v013-v02-v04-'));
+    const repoDir = path.join(tempRoot, 'repo');
+    const dataRoot = path.join(tempRoot, 'data');
+    fs.mkdirSync(repoDir, { recursive: true });
+    fs.mkdirSync(dataRoot, { recursive: true });
+    try {
+      assertErrorCode(
+        () =>
+          projectInit({
+            workspacePath: repoDir,
+            originalRequest: 'Duplicate explicit IDs',
+            hasUi: false,
+            initialRequirements: [
+              { id: 'REQ-02', text: 'First' },
+              { id: 'REQ-02', text: 'Second' }
+            ],
+            dataRoot
+          }),
+        'DUPLICATE_REQUIREMENT_ID'
+      );
+
+      projectInit({
+        workspacePath: repoDir,
+        originalRequest: 'Build addition and division calculator',
+        hasUi: false,
+        initialRequirements: [
+          { text: 'Support addition' },
+          { id: 'REQ-02', text: 'Support subtraction' },
+          { text: 'Support division' }
+        ],
+        dataRoot
+      });
+      const paths = getProjectPaths(repoDir, dataRoot);
+      const stateAfterInit = loadProjectState(paths)!;
+      assert.deepEqual(
+        stateAfterInit.requirements.map((r) => r.id),
+        ['REQ-01', 'REQ-02', 'REQ-03']
+      );
+
+      stateAfterInit.requirements.push({
+        id: 'REQ-02',
+        text: 'Legacy colliding requirement',
+        status: 'active',
+        revision: 1,
+        source: 'original_request',
+        acceptanceCriteria: [],
+        createdAt: stateAfterInit.createdAt,
+        updatedAt: stateAfterInit.updatedAt
+      });
+      saveProjectState(paths, stateAfterInit);
+      const dupStatus = projectStatus({ workspacePath: repoDir, dataRoot }).status as {
+        duplicateRequirementIds: string[];
+      };
+      assert.deepEqual(dupStatus.duplicateRequirementIds, ['REQ-02']);
+      assertErrorCode(
+        () =>
+          ticketUpsert({
+            workspacePath: repoDir,
+            tickets: [
+              {
+                id: 'T-1',
+                title: 'Add',
+                description: 'Add',
+                discipline: 'logic',
+                requirementIds: ['REQ-01'],
+                ownedPaths: ['add.cjs'],
+                acceptanceCriteria: ['1+2=3']
+              }
+            ],
+            dataRoot
+          }),
+        'AMBIGUOUS_REQUIREMENT_IDS'
+      );
+
+      const reconciled = updateBrief({
+        workspacePath: repoDir,
+        mode: 'clarify',
+        reconcileDuplicateRequirementIds: [{ index: 3, newId: 'REQ-04' }],
+        requirements: [{ id: 'REQ-04', text: 'Legacy reconciled', status: 'removed' }],
+        dataRoot
+      });
+      assert.deepEqual(reconciled.duplicateRequirementIds, []);
+
+      updateBrief({
+        workspacePath: repoDir,
+        mode: 'clarify',
+        requirements: [{ id: 'REQ-02', text: 'Subtraction dropped', status: 'removed' }],
+        dataRoot
+      });
+
+      planSubmit({ workspacePath: repoDir, slot: 'A', workerId: 'pa', title: 'A', summary: 'A', architecture: 'A', tradeOffs: [], risks: [], dependencies: [], dataRoot });
+      planSubmit({ workspacePath: repoDir, slot: 'B', workerId: 'pb', title: 'B', summary: 'B', architecture: 'B', tradeOffs: [], risks: [], dependencies: [], dataRoot });
+      planFinalize({ workspacePath: repoDir, action: 'record_review', reviewerWorkerId: 'critic', decision: 'select_A', selectedTitle: 'A', selectedArchitecture: 'A', rationale: 'ok', criteriaAssessment: { ok: 'yes' }, dataRoot });
+
+      const previewFile = path.join(dataRoot, 'preview.txt');
+      fs.writeFileSync(previewFile, 'calc preview');
+      ticketUpsert({
+        workspacePath: repoDir,
+        tickets: [
+          { id: 'T-1', title: 'Add', description: 'Add two numbers', discipline: 'logic', requirementIds: ['REQ-01'], ownedPaths: ['add.cjs'], acceptanceCriteria: ['1+2=3'] },
+          { id: 'T-2', title: 'Format', description: 'Format result', discipline: 'logic', requirementIds: ['REQ-03'], dependencies: ['T-1'], ownedPaths: ['div.cjs'], acceptanceCriteria: ['6/2=3'] },
+          { id: 'T-3', title: 'Helper', description: 'Unrelated util', discipline: 'logic', isTechnicalDependency: true, technicalJustification: 'shared util', requirementIds: [], ownedPaths: ['util.cjs'], acceptanceCriteria: ['ok'] }
+        ],
+        dataRoot
+      });
+      const prop = proposalCreate({
+        workspacePath: repoDir,
+        scopeSummary: 'Add and divide',
+        exclusions: [],
+        risks: [],
+        preview: { kind: 'nonvisual_demo', location: previewFile, summary: 'demo', journeys: ['add', 'div'], simulationsLabeled: true, isolatedFromProduction: true },
+        dataRoot
+      });
+      proposalApprove({ workspacePath: repoDir, proposalHash: prop.proposalHash as string, approved: true, dataRoot });
+
+      const completeTicket = (id: string, suffix: string, file: string, body: string) => {
+        const sc = ticketClaim({ workspacePath: repoDir, ticketId: id, workerId: `dev_${suffix}`, role: 'specialist', dataRoot });
+        fs.writeFileSync(path.join(repoDir, file), body);
+        ticketTransition({ workspacePath: repoDir, ticketId: id, leaseId: (sc.lease as { leaseId: string }).leaseId, workerId: `dev_${suffix}`, targetStatus: 'IN_QA', dataRoot });
+        const qc = ticketClaim({ workspacePath: repoDir, ticketId: id, workerId: `qa_${suffix}`, role: 'qa', dataRoot });
+        ticketTransition({ workspacePath: repoDir, ticketId: id, leaseId: (qc.lease as { leaseId: string }).leaseId, workerId: `qa_${suffix}`, targetStatus: 'ACCEPTED', dataRoot });
+        const ic = ticketClaim({ workspacePath: repoDir, ticketId: id, workerId: `int_${suffix}`, role: 'integrator', dataRoot });
+        ticketTransition({ workspacePath: repoDir, ticketId: id, leaseId: (ic.lease as { leaseId: string }).leaseId, workerId: `int_${suffix}`, targetStatus: 'INTEGRATED', dataRoot });
+      };
+      completeTicket('T-1', '1', 'add.cjs', 'module.exports = (a, b) => a + b;\n');
+      completeTicket('T-2', '2', 'div.cjs', 'module.exports = (a, b) => a / b;\n');
+      completeTicket('T-3', '3', 'util.cjs', 'module.exports = { ok: true };\n');
+
+      for (const hold of ['PAUSED_USER', 'BLOCKED_PERMISSION', 'STOPPED_LIMIT'] as const) {
+        projectStatus({ workspacePath: repoDir, pausePhase: hold, dataRoot });
+        const ev = verifyDelivery({ workspacePath: repoDir, action: 'evaluate', dataRoot });
+        assert.equal(ev.verdict, 'OPEN');
+        assert.equal(ev.phase, hold);
+        assertErrorCode(
+          () =>
+            ticketTransition({
+              workspacePath: repoDir,
+              ticketId: 'T-1',
+              workerId: 'rev',
+              targetStatus: 'REOPENED',
+              summary: 'blocked during hold',
+              evidence: 'must not bypass hold',
+              dataRoot
+            }),
+          'PROJECT_PAUSED_OR_BLOCKED'
+        );
+        assertErrorCode(
+          () =>
+            verifyDelivery({
+              workspacePath: repoDir,
+              action: 'record_manifest',
+              manifest: { revisionId: 'r1', changedFiles: ['add.cjs'], environment: 'local' },
+              dataRoot
+            }),
+          'PROJECT_PAUSED_OR_BLOCKED'
+        );
+        const st = projectStatus({ workspacePath: repoDir, dataRoot }).status as { phase: string; holdState: { reason: string } | null };
+        assert.equal(st.phase, hold);
+        assert.equal(st.holdState?.reason, hold);
+        if (hold === 'BLOCKED_PERMISSION' || hold === 'STOPPED_LIMIT') {
+          assertErrorCode(
+            () => projectStatus({ workspacePath: repoDir, resume: true, dataRoot }),
+            'HUMAN_APPROVAL_REQUIRED'
+          );
+          projectStatus({
+            workspacePath: repoDir,
+            resume: true,
+            humanApprovalNote: `Authorized recovery from ${hold}`,
+            dataRoot
+          });
+        } else {
+          projectStatus({ workspacePath: repoDir, resume: true, dataRoot });
+        }
+      }
+
+      const noopUpsert = ticketUpsert({
+        workspacePath: repoDir,
+        tickets: [
+          { id: 'T-1', title: 'Add', description: 'Add two numbers', discipline: 'logic', requirementIds: ['REQ-01'], ownedPaths: ['add.cjs'], acceptanceCriteria: ['1+2=3'] }
+        ],
+        dataRoot
+      });
+      assert.deepEqual(noopUpsert.reopenedTicketIds, []);
+      assert.deepEqual(noopUpsert.unchangedTicketIds, ['T-1']);
+      assert.equal(noopUpsert.proposalInvalidated, false);
+
+      const roundUpsert = ticketUpsert({
+        workspacePath: repoDir,
+        tickets: [
+          { id: 'T-1', title: 'Add', description: 'Add two numbers rounded to 2 decimals', discipline: 'logic', requirementIds: ['REQ-01'], ownedPaths: ['add.cjs'], acceptanceCriteria: ['1.256 + 1.256 = 2.51'] }
+        ],
+        dataRoot
+      });
+      assert.deepEqual(roundUpsert.reopenedTicketIds, ['T-1', 'T-2']);
+      assert.equal(roundUpsert.proposalInvalidated, true);
+
+      const afterRoundState = loadProjectState(paths)!;
+      assert.equal(afterRoundState.tickets.find((t) => t.id === 'T-1')?.status, 'REOPENED');
+      assert.equal(afterRoundState.tickets.find((t) => t.id === 'T-2')?.status, 'PENDING');
+      assert.equal(afterRoundState.tickets.find((t) => t.id === 'T-3')?.status, 'INTEGRATED');
+      assert.deepEqual(afterRoundState.tickets.find((t) => t.id === 'T-1')?.authorWorkerIds, ['dev_1']);
+
+      const resumeBlocked = projectStatus({ workspacePath: repoDir, resume: true, dataRoot });
+      assert.equal((resumeBlocked.status as { phase: string }).phase, 'CHANGE_REVIEW');
+      assert.ok(typeof resumeBlocked.resumeBlockedReason === 'string');
+
+      const propRound = proposalCreate({
+        workspacePath: repoDir,
+        scopeSummary: 'Add rounded to 2 decimals',
+        exclusions: [],
+        risks: [],
+        preview: { kind: 'nonvisual_demo', location: previewFile, summary: 'demo', journeys: ['add', 'div'], simulationsLabeled: true, isolatedFromProduction: true },
+        dataRoot
+      });
+      proposalApprove({ workspacePath: repoDir, proposalHash: propRound.proposalHash as string, approved: true, dataRoot });
+
+      const prematureEval = verifyDelivery({ workspacePath: repoDir, action: 'evaluate', dataRoot });
+      assert.equal(prematureEval.verdict, 'OPEN');
+      assert.ok((prematureEval.unmetConditions as string[]).some((m) => m.includes('T-1(REOPENED)')));
+
+      completeTicket('T-1', '1b', 'add.cjs', 'module.exports = (a, b) => Math.round((a + b) * 100) / 100;\n');
+      completeTicket('T-2', '2b', 'div.cjs', 'module.exports = (a, b) => Math.round((a / b) * 100) / 100;\n');
+      const addResult = execFileSync(
+        process.execPath,
+        ['-e', 'process.stdout.write(String(require(process.argv[1])(1.256, 1.256)))', path.join(repoDir, 'add.cjs')],
+        { encoding: 'utf8' }
+      ).trim();
+      assert.equal(addResult, '2.51');
+
+      const mf = verifyDelivery({
+        workspacePath: repoDir,
+        action: 'record_manifest',
+        manifest: { revisionId: 'r-round', changedFiles: ['add.cjs', 'div.cjs', 'util.cjs'], environment: 'local' },
+        dataRoot
+      });
+      const tok = mf.manifestToken as string;
+      verifyDelivery({
+        workspacePath: repoDir,
+        action: 'record_tests',
+        tests: {
+          testerWorkerId: 'tester_round',
+          manifestToken: tok,
+          revisionId: 'r-round',
+          summary: 'add and div verified',
+          suites: [{ name: 'calc', kind: 'e2e', requirementIds: ['REQ-01', 'REQ-03'], passed: true, details: '1.256+1.256=2.51, 6/2=3' }]
+        },
+        dataRoot
+      });
+      verifyDelivery({ workspacePath: repoDir, action: 'record_review', review: { reviewType: 'maintainer', reviewerWorkerId: 'rm_round', manifestToken: tok, revisionId: 'r-round', verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] }, dataRoot });
+      verifyDelivery({ workspacePath: repoDir, action: 'record_review', review: { reviewType: 'edge_cases', reviewerWorkerId: 're_round', manifestToken: tok, revisionId: 'r-round', verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] }, dataRoot });
+      assert.equal(verifyDelivery({ workspacePath: repoDir, action: 'evaluate', dataRoot }).verdict, 'VERIFIED');
+    } finally {
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('enforces V05 truthful status, V06 integrator & 3-way distinctness, V07 symmetric overlap, V08 plan freshness, V09 artifacts, V10 POSIX mode & depth 40, V11 standalone isolation, V12 single-plan, P01 privacy, and P02 annotations', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-v013-v05-p02-'));
+    const repoDir = path.join(tempRoot, 'repo');
+    const dataRoot = path.join(tempRoot, 'data');
+    fs.mkdirSync(repoDir, { recursive: true });
+    fs.mkdirSync(dataRoot, { recursive: true });
+
+    try {
+      const syntheticMarker = 'sk-test_synthetic_marker_0123456789abcdef';
+      const rejectDir = path.join(tempRoot, 'reject-repo');
+      const rejectData = path.join(tempRoot, 'reject-data');
+      fs.mkdirSync(rejectDir, { recursive: true });
+      assertErrorCode(
+        () =>
+          projectInit({
+            workspacePath: rejectDir,
+            originalRequest: `Use token ${syntheticMarker}`,
+            sensitiveInputHandling: 'reject',
+            dataRoot: rejectData
+          }),
+        'SENSITIVE_INPUT_DETECTED'
+      );
+      assert.equal(fs.existsSync(rejectData), false);
+
+      const redactDir = path.join(tempRoot, 'redact-repo');
+      const redactData = path.join(tempRoot, 'redact-data');
+      fs.mkdirSync(redactDir, { recursive: true });
+      const redactInit = projectInit({
+        workspacePath: redactDir,
+        originalRequest: `Use token ${syntheticMarker}`,
+        sensitiveInputHandling: 'redact',
+        hasUi: false,
+        dataRoot: redactData
+      });
+      const redactStatus = redactInit.status as { originalRequest: string; privacy: { originalRequestRedacted: boolean } };
+      assert.equal(redactStatus.privacy.originalRequestRedacted, true);
+      assert.ok(!redactStatus.originalRequest.includes(syntheticMarker));
+      const redactPaths = getProjectPaths(redactDir, redactData);
+      assert.ok(!fs.readFileSync(redactPaths.briefPath, 'utf8').includes(syntheticMarker));
+
+      const retry1 = projectInit({
+        workspacePath: redactDir,
+        originalRequest: 'Fresh second run',
+        startNewRun: true,
+        hasUi: false,
+        dataRoot: redactData
+      });
+      assert.ok(typeof retry1.archivedPreviousRunPath === 'string');
+      const retry2 = projectInit({
+        workspacePath: redactDir,
+        originalRequest: 'Fresh second run',
+        startNewRun: true,
+        hasUi: false,
+        dataRoot: redactData
+      });
+      assert.equal(retry2.deduplicatedStartNewRun, true);
+      assert.equal(fs.readdirSync(redactPaths.runsDir).length, 1);
+
+      const singlePlanDir = path.join(tempRoot, 'single-plan');
+      const singlePlanData = path.join(tempRoot, 'single-plan-data');
+      fs.mkdirSync(singlePlanDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(singlePlanDir, 'SECONDNATURE.md'),
+        '# SECONDNATURE.md\n\n- Engineering profile: custom\n- Require independent competing plans: false\n- Require visual preview: false\n'
+      );
+      projectInit({
+        workspacePath: singlePlanDir,
+        originalRequest: 'Single plan CLI tool',
+        hasUi: false,
+        initialRequirements: [{ id: 'REQ-01', text: 'Print hello' }],
+        dataRoot: singlePlanData
+      });
+      const spStatus = projectStatus({ workspacePath: singlePlanDir, dataRoot: singlePlanData }).status as {
+        config: { requireIndependentPlans: boolean; requireVisualPreview: boolean };
+        plans: { mode: string };
+      };
+      assert.equal(spStatus.config.requireIndependentPlans, false);
+      assert.equal(spStatus.config.requireVisualPreview, false);
+      assert.equal(spStatus.plans.mode, 'single_plan');
+      const spUnlock = planFinalize({
+        workspacePath: singlePlanDir,
+        action: 'unlock',
+        reviewerWorkerId: 'critic_sp',
+        dataRoot: singlePlanData
+      });
+      assert.equal(spUnlock.mode, 'single_plan');
+      assert.equal(spUnlock.skippedDualPlanning, true);
+      planFinalize({
+        workspacePath: singlePlanDir,
+        action: 'record_review',
+        reviewerWorkerId: 'critic_sp',
+        decision: 'single_plan',
+        selectedTitle: 'Direct single plan',
+        selectedArchitecture: 'Single file CLI',
+        rationale: 'Independent planning disabled by user config',
+        criteriaAssessment: { simplicity: 'high' },
+        dataRoot: singlePlanData
+      });
+      ticketUpsert({
+        workspacePath: singlePlanDir,
+        tickets: [{ id: 'T-1', title: 'Hello', description: 'Print hello', discipline: 'cli', requirementIds: ['REQ-01'], ownedPaths: ['index.js'], acceptanceCriteria: ['prints hello'] }],
+        dataRoot: singlePlanData
+      });
+      const spPreview = path.join(singlePlanData, 'sp-preview.txt');
+      fs.writeFileSync(spPreview, 'hello');
+      const spProp = proposalCreate({
+        workspacePath: singlePlanDir,
+        scopeSummary: 'Single plan build',
+        exclusions: [],
+        risks: [],
+        preview: { kind: 'nonvisual_demo', location: spPreview, summary: 'cli', journeys: ['hello'], simulationsLabeled: true, isolatedFromProduction: true },
+        dataRoot: singlePlanData
+      });
+      assert.ok(typeof spProp.proposalHash === 'string');
+
+      fs.writeFileSync(path.join(repoDir, 'SECONDNATURE.md'), '# Policy\n- Engineering profile: strict\n');
+      projectInit({
+        workspacePath: repoDir,
+        originalRequest: `Build static client (${syntheticMarker})`,
+        hasUi: true,
+        initialRequirements: [{ id: 'REQ-01', text: 'Render home view' }, { id: 'REQ-02', text: 'Render details view' }],
+        dataRoot
+      });
+      planSubmit({ workspacePath: repoDir, slot: 'A', workerId: 'pa1', title: 'Static A', summary: 'Static', architecture: 'Static client', tradeOffs: [], risks: [], dependencies: [], dataRoot });
+      planSubmit({ workspacePath: repoDir, slot: 'B', workerId: 'pb1', title: 'Static B', summary: 'Static B', architecture: 'Static SPA', tradeOffs: [], risks: [], dependencies: [], dataRoot });
+      planFinalize({ workspacePath: repoDir, action: 'record_review', reviewerWorkerId: 'critic1', decision: 'select_A', selectedTitle: 'Static A', selectedArchitecture: 'Static client', rationale: 'Simple', criteriaAssessment: { speed: 'high' }, dataRoot });
+
+      updateBrief({
+        workspacePath: repoDir,
+        mode: 'amend',
+        requirements: [{ id: 'REQ-01', text: 'Serve via HTTP server API' }],
+        amendment: { summary: 'Switch static client to server API', verbatimText: 'Make it an HTTP server API instead of a static client.', affectedRequirementIds: ['REQ-01'] },
+        dataRoot
+      });
+      assertErrorCode(
+        () =>
+          planFinalize({
+            workspacePath: repoDir,
+            action: 'reaffirm',
+            reviewerWorkerId: 'critic1',
+            rationale: 'Should fail after amend',
+            dataRoot
+          }),
+        'REPLAN_REQUIRED_FOR_AMENDMENT'
+      );
+
+      planSubmit({ workspacePath: repoDir, slot: 'A', workerId: 'pa2', title: 'Server A', summary: 'HTTP', architecture: 'Node HTTP API', tradeOffs: [], risks: [], dependencies: [], dataRoot });
+      planSubmit({ workspacePath: repoDir, slot: 'B', workerId: 'pb2', title: 'Server B', summary: 'Fastify', architecture: 'Express API', tradeOffs: [], risks: [], dependencies: [], dataRoot });
+      planFinalize({ workspacePath: repoDir, action: 'record_review', reviewerWorkerId: 'critic2', decision: 'select_A', selectedTitle: 'Server A', selectedArchitecture: 'Node HTTP API', rationale: 'Zero deps', criteriaAssessment: { economy: 'high' }, dataRoot });
+
+      recordResearch({
+        workspacePath: repoDir,
+        topic: 'Node HTTP',
+        conclusion: 'Use built-in node:http',
+        sources: [{ url: 'https://nodejs.org/api/http.html', title: 'Node HTTP' }],
+        scope: 'build',
+        dataRoot
+      });
+      planFinalize({
+        workspacePath: repoDir,
+        action: 'reaffirm',
+        reviewerWorkerId: 'critic2',
+        rationale: 'Research confirmed built-in node:http aligns with Server A.',
+        dataRoot
+      });
+
+      const previewFile = path.join(dataRoot, 'ui-preview.html');
+      fs.writeFileSync(previewFile, '<h1>API UI</h1>');
+      ticketUpsert({
+        workspacePath: repoDir,
+        tickets: [
+          { id: 'T-1', title: 'Shared dir file 1', description: 'Build home', discipline: 'web', requirementIds: ['REQ-01'], ownedPaths: ['src/shared'], acceptanceCriteria: ['ok'] },
+          { id: 'T-2', title: 'Shared dir file 2', description: 'Build details', discipline: 'web', requirementIds: ['REQ-02'], ownedPaths: ['src/shared/details.js'], acceptanceCriteria: ['ok'] }
+        ],
+        dataRoot
+      });
+      const prop = proposalCreate({
+        workspacePath: repoDir,
+        scopeSummary: 'HTTP API build',
+        exclusions: [],
+        risks: [],
+        preview: { kind: 'interactive_ui', location: previewFile, summary: 'UI', journeys: ['home'], simulationsLabeled: true, isolatedFromProduction: true },
+        dataRoot
+      });
+      proposalApprove({ workspacePath: repoDir, proposalHash: prop.proposalHash as string, approved: true, dataRoot });
+
+      const sc1 = ticketClaim({ workspacePath: repoDir, ticketId: 'T-1', workerId: 'dev_1', role: 'specialist', dataRoot });
+      fs.mkdirSync(path.join(repoDir, 'src', 'shared'), { recursive: true });
+      fs.writeFileSync(path.join(repoDir, 'src', 'shared', 'home.js'), 'export const home = 1;\n');
+      ticketTransition({ workspacePath: repoDir, ticketId: 'T-1', leaseId: (sc1.lease as { leaseId: string }).leaseId, workerId: 'dev_1', targetStatus: 'IN_QA', dataRoot });
+
+      const qa1 = ticketClaim({ workspacePath: repoDir, ticketId: 'T-1', workerId: 'qa_1', role: 'qa', dataRoot });
+      assertErrorCode(
+        () => ticketClaim({ workspacePath: repoDir, ticketId: 'T-2', workerId: 'dev_2', role: 'specialist', dataRoot }),
+        'OWNERSHIP_CONFLICT'
+      );
+      ticketTransition({ workspacePath: repoDir, ticketId: 'T-1', leaseId: (qa1.lease as { leaseId: string }).leaseId, workerId: 'qa_1', targetStatus: 'ACCEPTED', dataRoot });
+
+      const sc2 = ticketClaim({ workspacePath: repoDir, ticketId: 'T-2', workerId: 'dev_2', role: 'specialist', dataRoot });
+      assertErrorCode(
+        () => ticketClaim({ workspacePath: repoDir, ticketId: 'T-1', workerId: 'int_1', role: 'integrator', dataRoot }),
+        'OWNERSHIP_CONFLICT'
+      );
+
+      const standRes = recordResearch({
+        workspacePath: repoDir,
+        topic: 'Side question',
+        conclusion: 'Isolated note',
+        sources: [{ url: 'https://example.org/spec', title: 'Spec' }],
+        dataRoot
+      });
+      assert.equal(standRes.isolatedFromBuild, true);
+      assert.equal(standRes.proposalInvalidated, false);
+      const standMf = verifyDelivery({
+        workspacePath: repoDir,
+        scope: 'standalone',
+        action: 'record_manifest',
+        manifest: { revisionId: 'standalone-1', changedFiles: ['src/shared/home.js'], environment: 'local' },
+        dataRoot
+      });
+      assert.equal(standMf.isolatedFromBuild, true);
+      assert.equal(standMf.buildPhaseUnchanged, 'IMPLEMENTING');
+      assert.ok((standMf.manifestToken as string).startsWith('smf_'));
+
+      fs.writeFileSync(path.join(repoDir, 'src', 'shared', 'details.js'), 'export const details = 2;\n');
+      ticketTransition({ workspacePath: repoDir, ticketId: 'T-2', leaseId: (sc2.lease as { leaseId: string }).leaseId, workerId: 'dev_2', targetStatus: 'IN_QA', dataRoot });
+      const qa2 = ticketClaim({ workspacePath: repoDir, ticketId: 'T-2', workerId: 'qa_2', role: 'qa', dataRoot });
+      ticketTransition({ workspacePath: repoDir, ticketId: 'T-2', leaseId: (qa2.lease as { leaseId: string }).leaseId, workerId: 'qa_2', targetStatus: 'ACCEPTED', dataRoot });
+
+      const int1 = ticketClaim({ workspacePath: repoDir, ticketId: 'T-1', workerId: 'int_code', role: 'integrator', dataRoot });
+      assertErrorCode(
+        () => ticketClaim({ workspacePath: repoDir, ticketId: 'T-2', workerId: 'int_other', role: 'integrator', dataRoot }),
+        'OWNERSHIP_CONFLICT'
+      );
+      ticketTransition({ workspacePath: repoDir, ticketId: 'T-1', leaseId: (int1.lease as { leaseId: string }).leaseId, workerId: 'int_code', targetStatus: 'INTEGRATED', dataRoot });
+      const int2 = ticketClaim({ workspacePath: repoDir, ticketId: 'T-2', workerId: 'int_code', role: 'integrator', dataRoot });
+      ticketTransition({ workspacePath: repoDir, ticketId: 'T-2', leaseId: (int2.lease as { leaseId: string }).leaseId, workerId: 'int_code', targetStatus: 'INTEGRATED', dataRoot });
+
+      const binPath = path.join(repoDir, 'dist', 'run.sh');
+      fs.mkdirSync(path.dirname(binPath), { recursive: true });
+      fs.writeFileSync(binPath, '#!/bin/sh\necho ok\n', { mode: 0o755 });
+      fs.chmodSync(binPath, 0o755);
+
+      let deepDir = path.join(repoDir, 'dist', 'deep40');
+      for (let d = 1; d <= 40; d += 1) {
+        deepDir = path.join(deepDir, `d${d}`);
+      }
+      fs.mkdirSync(deepDir, { recursive: true });
+      fs.writeFileSync(path.join(deepDir, 'leaf.txt'), 'depth40\n');
+
+      const mf1 = verifyDelivery({
+        workspacePath: repoDir,
+        action: 'record_manifest',
+        manifest: {
+          revisionId: 'rev-1',
+          changedFiles: ['src/shared/home.js', 'src/shared/details.js'],
+          artifactPaths: ['dist/run.sh', 'dist/deep40'],
+          environment: 'local'
+        },
+        dataRoot
+      });
+      const tok1 = mf1.manifestToken as string;
+      const stAfterMf = projectStatus({ workspacePath: repoDir, dataRoot }).status as {
+        deliveryManifestArtifactPaths: string[];
+        deliveryManifest: { artifactPaths: string[]; manifestToken: string };
+      };
+      assert.deepEqual(stAfterMf.deliveryManifestArtifactPaths, ['dist/run.sh', 'dist/deep40']);
+      assert.equal(stAfterMf.deliveryManifest.manifestToken, tok1);
+
+      assertErrorCode(
+        () =>
+          verifyDelivery({
+            workspacePath: repoDir,
+            action: 'record_manifest',
+            manifest: { revisionId: 'rev-1', changedFiles: ['src/shared/home.js', 'src/shared/details.js'], artifactPaths: [], environment: 'local' },
+            dataRoot
+          }),
+        'ARTIFACT_REMOVAL_NOT_AUTHORIZED'
+      );
+
+      fs.writeFileSync(path.join(repoDir, 'test-suite.js'), '// stray comment in test\nexport const ok = true;\n');
+      const mfRefresh = verifyDelivery({
+        workspacePath: repoDir,
+        action: 'record_manifest',
+        manifest: { revisionId: 'rev-1', changedFiles: ['src/shared/home.js', 'src/shared/details.js', 'test-suite.js'], environment: 'local' },
+        dataRoot
+      });
+      assert.equal(mfRefresh.preservedArtifactPaths, true);
+      assert.deepEqual(mfRefresh.artifactPaths, ['dist/run.sh', 'dist/deep40']);
+      const tok2 = mfRefresh.manifestToken as string;
+
+      assertErrorCode(
+        () =>
+          verifyDelivery({
+            workspacePath: repoDir,
+            action: 'record_tests',
+            tests: { testerWorkerId: 'int_code', manifestToken: tok2, revisionId: 'rev-1', summary: 'int as tester', suites: [{ name: 's', kind: 'e2e', requirementIds: ['REQ-01', 'REQ-02'], passed: true, details: 'ok' }] },
+            dataRoot
+          }),
+        'TESTER_NOT_INDEPENDENT'
+      );
+
+      verifyDelivery({
+        workspacePath: repoDir,
+        action: 'record_tests',
+        tests: { testerWorkerId: 'tester_ind', manifestToken: tok2, revisionId: 'rev-1', summary: 'ok', suites: [{ name: 's', kind: 'e2e', requirementIds: ['REQ-01', 'REQ-02'], passed: true, details: 'ok' }] },
+        dataRoot
+      });
+
+      const allTrueRubric = {
+        previewFidelity: true,
+        visualHierarchyLayout: true,
+        typographyContrast: true,
+        realisticContentEdgeLengths: true,
+        completeUiStates: true,
+        responsiveKeyboardAccess: true,
+        responsivenessPlatformFit: true
+      };
+      verifyDelivery({
+        workspacePath: repoDir,
+        action: 'record_visual_qa',
+        visualQa: { reviewerWorkerId: 'rev_visual', manifestToken: tok2, revisionId: 'rev-1', surface: 'Browser', applicable: true, rubric: allTrueRubric, findings: [] },
+        dataRoot
+      });
+      assertErrorCode(
+        () =>
+          verifyDelivery({
+            workspacePath: repoDir,
+            action: 'record_review',
+            review: { reviewType: 'maintainer', reviewerWorkerId: 'rev_visual', manifestToken: tok2, revisionId: 'rev-1', verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] },
+            dataRoot
+          }),
+        'REVIEWS_NOT_DISTINCT'
+      );
+      assertErrorCode(
+        () =>
+          verifyDelivery({
+            workspacePath: repoDir,
+            action: 'record_review',
+            review: { reviewType: 'maintainer', reviewerWorkerId: 'int_code', manifestToken: tok2, revisionId: 'rev-1', verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] },
+            dataRoot
+          }),
+        'REVIEWER_NOT_INDEPENDENT'
+      );
+
+      verifyDelivery({ workspacePath: repoDir, action: 'record_review', review: { reviewType: 'maintainer', reviewerWorkerId: 'rev_maint', manifestToken: tok2, revisionId: 'rev-1', verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] }, dataRoot });
+      verifyDelivery({ workspacePath: repoDir, action: 'record_review', review: { reviewType: 'edge_cases', reviewerWorkerId: 'rev_edge', manifestToken: tok2, revisionId: 'rev-1', verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] }, dataRoot });
+
+      const statusWithComment = projectStatus({ workspacePath: repoDir, dataRoot }).status as {
+        verification: { currentlyVerified: boolean; readyToEvaluate: boolean; hygienePassed: boolean; commentViolationsCount: number };
+      };
+      assert.equal(statusWithComment.verification.currentlyVerified, false);
+      assert.equal(statusWithComment.verification.readyToEvaluate, false);
+      assert.equal(statusWithComment.verification.hygienePassed, false);
+      assert.ok(statusWithComment.verification.commentViolationsCount > 0);
+      assert.equal(verifyDelivery({ workspacePath: repoDir, action: 'evaluate', dataRoot }).verdict, 'OPEN');
+
+      fs.writeFileSync(path.join(repoDir, 'test-suite.js'), 'export const ok = true;\n');
+      const mfClean = verifyDelivery({
+        workspacePath: repoDir,
+        action: 'record_manifest',
+        manifest: {
+          revisionId: 'rev-clean',
+          changedFiles: ['src/shared/home.js', 'src/shared/details.js', 'test-suite.js'],
+          artifactPaths: ['dist/run.sh'],
+          allowArtifactRemoval: true,
+          artifactRemovalReason: 'deep40 fixture not part of final release artifact',
+          environment: 'local'
+        },
+        dataRoot
+      });
+      const tokClean = mfClean.manifestToken as string;
+      verifyDelivery({ workspacePath: repoDir, action: 'record_tests', tests: { testerWorkerId: 'tester_ind', manifestToken: tokClean, revisionId: 'rev-clean', summary: 'ok', suites: [{ name: 's', kind: 'e2e', requirementIds: ['REQ-01', 'REQ-02'], passed: true, details: 'ok' }] }, dataRoot });
+      verifyDelivery({ workspacePath: repoDir, action: 'record_review', review: { reviewType: 'maintainer', reviewerWorkerId: 'rev_maint', manifestToken: tokClean, revisionId: 'rev-clean', verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] }, dataRoot });
+      verifyDelivery({ workspacePath: repoDir, action: 'record_review', review: { reviewType: 'edge_cases', reviewerWorkerId: 'rev_edge', manifestToken: tokClean, revisionId: 'rev-clean', verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] }, dataRoot });
+      verifyDelivery({ workspacePath: repoDir, action: 'record_visual_qa', visualQa: { reviewerWorkerId: 'rev_visual', manifestToken: tokClean, revisionId: 'rev-clean', surface: 'Browser', applicable: true, rubric: allTrueRubric, findings: [] }, dataRoot });
+
+      const preEvalStatus = projectStatus({ workspacePath: repoDir, dataRoot }).status as {
+        verification: { currentlyVerified: boolean; readyToEvaluate: boolean };
+      };
+      assert.equal(preEvalStatus.verification.readyToEvaluate, true);
+      assert.equal(preEvalStatus.verification.currentlyVerified, false);
+
+      assert.equal(verifyDelivery({ workspacePath: repoDir, action: 'evaluate', dataRoot }).verdict, 'VERIFIED');
+      const postEvalStatus = projectStatus({ workspacePath: repoDir, dataRoot }).status as {
+        verification: { currentlyVerified: boolean };
+      };
+      assert.equal(postEvalStatus.verification.currentlyVerified, true);
+
+      if (process.platform !== 'win32') {
+        fs.chmodSync(binPath, 0o644);
+        assert.equal(verifyDelivery({ workspacePath: repoDir, action: 'evaluate', dataRoot }).verdict, 'OPEN');
+        fs.chmodSync(binPath, 0o755);
+        assert.equal(verifyDelivery({ workspacePath: repoDir, action: 'evaluate', dataRoot }).verdict, 'VERIFIED');
+      }
+
+      const transport = new StdioClientTransport({
+        command: process.execPath,
+        args: [path.resolve(import.meta.dirname, '../../dist/cli.js'), '--data-dir', dataRoot],
+        stderr: 'pipe'
+      });
+      const client = new Client({ name: 'p02-annotations-client', version: '0.1.3' });
+      await client.connect(transport);
+      try {
+        const listed = await client.listTools();
+        assert.equal(listed.tools.length, 12);
+        for (const tool of listed.tools) {
+          assert.equal(tool.annotations?.readOnlyHint, false, `${tool.name} readOnlyHint`);
+          assert.equal(tool.annotations?.openWorldHint, false, `${tool.name} openWorldHint`);
+          if (tool.name === 'sn_ticket_claim') {
+            assert.equal(tool.annotations?.destructiveHint, false);
+          } else {
+            assert.equal(tool.annotations?.destructiveHint, true, `${tool.name} destructiveHint`);
+          }
+          if (tool.name === 'sn_ticket_upsert') {
+            assert.equal(tool.annotations?.idempotentHint, true);
+          } else {
+            assert.equal(tool.annotations?.idempotentHint, false, `${tool.name} idempotentHint`);
+          }
+        }
+      } finally {
+        await client.close();
+      }
+    } finally {
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('blocks hold downgrades, unapproved reopens, paused limitOverrides, single-plan post-review tamper, stale status booleans, decision secrets, and supports implicit standalone review', () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-review-hardening-'));
+    try {
+      const repoA = path.join(tempRoot, 'repo-a');
+      const dataA = path.join(tempRoot, 'data-a');
+      fs.mkdirSync(repoA, { recursive: true });
+      const git = (cwd: string, ...args: string[]) =>
+        execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgSign=false', ...args], {
+          cwd,
+          encoding: 'utf8'
+        }).trim();
+      git(repoA, 'init', '-q');
+      git(repoA, 'commit', '-qm', 'init', '--allow-empty');
+
+      projectInit({
+        workspacePath: repoA,
+        originalRequest: 'Build calculator',
+        assignmentType: 'full_build',
+        hasUi: false,
+        initialRequirements: [{ id: 'REQ-01', text: 'Add numbers', acceptanceCriteria: ['1+2=3'] }],
+        dataRoot: dataA
+      });
+      assertErrorCode(
+        () =>
+          updateBrief({
+            workspacePath: repoA,
+            mode: 'clarify',
+            decisions: [
+              {
+                question: 'Credentials',
+                recommendation: 'Use env vars',
+                chosen: 'API_KEY=EXAMPLE_SYNTHETIC_SECRET_9999',
+                consequences: 'none',
+                decidedBy: 'user'
+              }
+            ],
+            sensitiveInputHandling: 'reject',
+            dataRoot: dataA
+          }),
+        'SENSITIVE_INPUT_DETECTED'
+      );
+      updateBrief({
+        workspacePath: repoA,
+        mode: 'clarify',
+        decisions: [
+          {
+            question: 'Credentials',
+            recommendation: 'Use env vars',
+            chosen: 'API_KEY=EXAMPLE_SYNTHETIC_SECRET_9999',
+            consequences: 'none',
+            decidedBy: 'user'
+          }
+        ],
+        openQuestions: ['Confirm AUTH_TOKEN=SYNTHETIC_TOKEN_8888 handling'],
+        sensitiveInputHandling: 'redact',
+        dataRoot: dataA
+      });
+      const decisionsText = fs.readFileSync(
+        (projectStatus({ workspacePath: repoA, dataRoot: dataA }).status as { recordPaths: { decisions: string } }).recordPaths.decisions,
+        'utf8'
+      );
+      assert.equal(decisionsText.includes('EXAMPLE_SYNTHETIC_SECRET_9999'), false);
+      assert.ok(decisionsText.includes('[REDACTED]'));
+
+      updateBrief({
+        workspacePath: repoA,
+        mode: 'amend',
+        requirements: [{ id: 'REQ-01', text: 'Add two integers', acceptanceCriteria: ['1+2=3'] }],
+        amendment: { summary: 'Clarify integer addition', verbatimText: 'Add two integers', affectedRequirementIds: ['REQ-01'] },
+        dataRoot: dataA
+      });
+      assertErrorCode(
+        () => projectStatus({ workspacePath: repoA, pausePhase: 'PAUSED_USER', dataRoot: dataA }),
+        'HOLD_STATE_CONFLICT'
+      );
+
+      planSubmit({ workspacePath: repoA, slot: 'A', workerId: 'pa', title: 'PA', summary: 's', architecture: 'a', tradeOffs: [], risks: [], dependencies: [], dataRoot: dataA });
+      planSubmit({ workspacePath: repoA, slot: 'B', workerId: 'pb', title: 'PB', summary: 's', architecture: 'b', tradeOffs: [], risks: [], dependencies: [], dataRoot: dataA });
+      planFinalize({ workspacePath: repoA, action: 'record_review', reviewerWorkerId: 'critic', decision: 'select_A', selectedTitle: 'PA', selectedArchitecture: 'a', rationale: 'ok', criteriaAssessment: { s: 'ok' }, dataRoot: dataA });
+      ticketUpsert({
+        workspacePath: repoA,
+        tickets: [
+          { id: 'T-1', title: 'Add', description: 'd', discipline: 'logic', requirementIds: ['REQ-01'], ownedPaths: ['add.cjs'], acceptanceCriteria: ['1+2=3'] },
+          { id: 'T-2', title: 'Helper', description: 'h', discipline: 'logic', requirementIds: ['REQ-01'], ownedPaths: ['helper.cjs'], acceptanceCriteria: ['ok'] }
+        ],
+        dataRoot: dataA
+      });
+      const prevA = path.join(tempRoot, 'prev-a.txt');
+      fs.writeFileSync(prevA, '1+2=3');
+      const propA = proposalCreate({
+        workspacePath: repoA,
+        scopeSummary: 'Add',
+        exclusions: [],
+        risks: [],
+        preview: { kind: 'nonvisual_demo', location: prevA, summary: 'Add', journeys: ['add'], simulationsLabeled: true, isolatedFromProduction: true },
+        dataRoot: dataA
+      });
+      proposalApprove({ workspacePath: repoA, proposalHash: propA.proposalHash as string, approved: true, dataRoot: dataA });
+
+      const c1 = ticketClaim({ workspacePath: repoA, ticketId: 'T-1', role: 'specialist', workerId: 'dev1', dataRoot: dataA });
+      fs.writeFileSync(path.join(repoA, 'add.cjs'), 'module.exports = (a, b) => a + b;\n');
+      ticketTransition({ workspacePath: repoA, ticketId: 'T-1', workerId: 'dev1', leaseId: (c1.lease as { leaseId: string }).leaseId, targetStatus: 'IN_QA', summary: 's', evidence: 'e', dataRoot: dataA });
+      const q1 = ticketClaim({ workspacePath: repoA, ticketId: 'T-1', role: 'qa', workerId: 'qa1', dataRoot: dataA });
+      ticketTransition({ workspacePath: repoA, ticketId: 'T-1', workerId: 'qa1', leaseId: (q1.lease as { leaseId: string }).leaseId, targetStatus: 'REJECTED', issueId: 'same', failureSignature: 'same', summary: 'fail', evidence: 'ev', dataRoot: dataA });
+      const c2 = ticketClaim({ workspacePath: repoA, ticketId: 'T-1', role: 'specialist', workerId: 'dev1', dataRoot: dataA });
+      ticketTransition({ workspacePath: repoA, ticketId: 'T-1', workerId: 'dev1', leaseId: (c2.lease as { leaseId: string }).leaseId, targetStatus: 'IN_QA', summary: 's', evidence: 'e', dataRoot: dataA });
+      const q2 = ticketClaim({ workspacePath: repoA, ticketId: 'T-1', role: 'qa', workerId: 'qa1', dataRoot: dataA });
+      const esc = ticketTransition({ workspacePath: repoA, ticketId: 'T-1', workerId: 'qa1', leaseId: (q2.lease as { leaseId: string }).leaseId, targetStatus: 'REJECTED', issueId: 'same', failureSignature: 'same', summary: 'fail', evidence: 'ev', dataRoot: dataA });
+      assert.equal(esc.status, 'ESCALATED');
+
+      projectStatus({ workspacePath: repoA, pausePhase: 'STOPPED_LIMIT', dataRoot: dataA });
+      assertErrorCode(
+        () => projectStatus({ workspacePath: repoA, pausePhase: 'PAUSED_USER', dataRoot: dataA }),
+        'HOLD_STATE_CONFLICT'
+      );
+      assertErrorCode(
+        () =>
+          projectInit({
+            workspacePath: repoA,
+            originalRequest: 'Build calculator',
+            limitOverrides: { maxConcurrentWorkers: 8 },
+            dataRoot: dataA
+          }),
+        'PROJECT_PAUSED_OR_BLOCKED'
+      );
+      projectStatus({
+        workspacePath: repoA,
+        unblockTicketId: 'T-1',
+        humanApprovalNote: 'Approved fresh retry after fix',
+        dataRoot: dataA
+      });
+
+      const completeT = (id: string, file: string) => {
+        const sc = ticketClaim({ workspacePath: repoA, ticketId: id, role: 'specialist', workerId: `dev_${id}`, dataRoot: dataA });
+        fs.writeFileSync(path.join(repoA, file), 'module.exports = (a, b) => a + b;\n');
+        ticketTransition({ workspacePath: repoA, ticketId: id, workerId: `dev_${id}`, leaseId: (sc.lease as { leaseId: string }).leaseId, targetStatus: 'IN_QA', summary: 's', evidence: 'e', dataRoot: dataA });
+        const qc = ticketClaim({ workspacePath: repoA, ticketId: id, role: 'qa', workerId: `qa_${id}`, dataRoot: dataA });
+        ticketTransition({ workspacePath: repoA, ticketId: id, workerId: `qa_${id}`, leaseId: (qc.lease as { leaseId: string }).leaseId, targetStatus: 'ACCEPTED', summary: 's', evidence: 'e', dataRoot: dataA });
+        const ic = ticketClaim({ workspacePath: repoA, ticketId: id, role: 'integrator', workerId: `int_${id}`, dataRoot: dataA });
+        ticketTransition({ workspacePath: repoA, ticketId: id, workerId: `int_${id}`, leaseId: (ic.lease as { leaseId: string }).leaseId, targetStatus: 'INTEGRATED', summary: 's', evidence: 'e', dataRoot: dataA });
+      };
+      completeT('T-1', 'add.cjs');
+      completeT('T-2', 'helper.cjs');
+
+      const mf1 = verifyDelivery({
+        workspacePath: repoA,
+        action: 'record_manifest',
+        manifest: { revisionId: 'rev-1', changedFiles: ['add.cjs', 'helper.cjs'], environment: 'local' },
+        dataRoot: dataA
+      });
+      const tok1 = mf1.manifestToken as string;
+      verifyDelivery({ workspacePath: repoA, action: 'record_tests', tests: { testerWorkerId: 'tester1', manifestToken: tok1, revisionId: 'rev-1', summary: 'ok', suites: [{ name: 's', kind: 'e2e', requirementIds: ['REQ-01'], passed: true, details: 'ok' }] }, dataRoot: dataA });
+      verifyDelivery({ workspacePath: repoA, action: 'record_review', review: { reviewType: 'maintainer', reviewerWorkerId: 'm1', manifestToken: tok1, revisionId: 'rev-1', verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] }, dataRoot: dataA });
+      verifyDelivery({ workspacePath: repoA, action: 'record_review', review: { reviewType: 'edge_cases', reviewerWorkerId: 'e1', manifestToken: tok1, revisionId: 'rev-1', verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] }, dataRoot: dataA });
+      const statusBeforeRefresh = projectStatus({ workspacePath: repoA, dataRoot: dataA }).status as {
+        verification: { testsRecorded: boolean; testsPassed: boolean; maintainerReviewRecorded: boolean; edgeCasesReviewRecorded: boolean };
+      };
+      assert.equal(statusBeforeRefresh.verification.testsRecorded, true);
+      assert.equal(statusBeforeRefresh.verification.maintainerReviewRecorded, true);
+      verifyDelivery({
+        workspacePath: repoA,
+        action: 'record_manifest',
+        manifest: { revisionId: 'rev-2', changedFiles: ['add.cjs', 'helper.cjs'], environment: 'local' },
+        dataRoot: dataA
+      });
+      const statusAfterRefresh = projectStatus({ workspacePath: repoA, dataRoot: dataA }).status as {
+        verification: { testsRecorded: boolean; testsPassed: boolean; maintainerReviewRecorded: boolean; edgeCasesReviewRecorded: boolean };
+      };
+      assert.equal(statusAfterRefresh.verification.testsRecorded, false);
+      assert.equal(statusAfterRefresh.verification.testsPassed, false);
+      assert.equal(statusAfterRefresh.verification.maintainerReviewRecorded, false);
+      assert.equal(statusAfterRefresh.verification.edgeCasesReviewRecorded, false);
+
+      proposalApprove({ workspacePath: repoA, proposalHash: propA.proposalHash as string, approved: false, approvalNote: 'Withdraw', dataRoot: dataA });
+      assertErrorCode(
+        () =>
+          ticketTransition({
+            workspacePath: repoA,
+            ticketId: 'T-1',
+            workerId: 'rev',
+            targetStatus: 'REOPENED',
+            summary: 'attempt during awaiting approval',
+            evidence: 'must fail',
+            dataRoot: dataA
+          }),
+        'APPROVAL_REQUIRED'
+      );
+
+      const repoB = path.join(tempRoot, 'repo-b');
+      const dataB = path.join(tempRoot, 'data-b');
+      fs.mkdirSync(repoB, { recursive: true });
+      fs.writeFileSync(path.join(repoB, 'SECONDNATURE.md'), '# SECONDNATURE.md\n- Independent plans: skip\n');
+      projectInit({
+        workspacePath: repoB,
+        originalRequest: 'Single plan calc',
+        assignmentType: 'full_build',
+        hasUi: false,
+        initialRequirements: [{ id: 'REQ-01', text: 'Add', acceptanceCriteria: ['1+2=3'] }],
+        dataRoot: dataB
+      });
+      assertErrorCode(
+        () =>
+          planFinalize({
+            workspacePath: repoB,
+            action: 'record_review',
+            reviewerWorkerId: 'arch',
+            decision: 'combine',
+            selectedTitle: 'Combined',
+            selectedArchitecture: 'x',
+            rationale: 'y',
+            criteriaAssessment: { s: 'ok' },
+            dataRoot: dataB
+          }),
+        'PLANS_INCOMPLETE'
+      );
+      planFinalize({
+        workspacePath: repoB,
+        action: 'record_review',
+        reviewerWorkerId: 'arch',
+        decision: 'single_plan',
+        selectedTitle: 'Single',
+        selectedArchitecture: 'fn',
+        rationale: 'ok',
+        criteriaAssessment: { s: 'ok' },
+        dataRoot: dataB
+      });
+      planSubmit({ workspacePath: repoB, slot: 'A', workerId: 'rogueA', title: 'Rogue', summary: 's', architecture: 'diff', tradeOffs: [], risks: [], dependencies: [], dataRoot: dataB });
+      ticketUpsert({
+        workspacePath: repoB,
+        tickets: [{ id: 'T-1', title: 'Add', description: 'd', discipline: 'logic', requirementIds: ['REQ-01'], ownedPaths: ['a.js'], acceptanceCriteria: ['ok'] }],
+        dataRoot: dataB
+      });
+      assertErrorCode(
+        () =>
+          proposalCreate({
+            workspacePath: repoB,
+            scopeSummary: 'Add',
+            exclusions: [],
+            risks: [],
+            preview: { kind: 'nonvisual_demo', location: prevA, summary: 's', journeys: ['j'], simulationsLabeled: true, isolatedFromProduction: true },
+            dataRoot: dataB
+          }),
+        'PLAN_REVIEW_STALE'
+      );
+
+      const repoC = path.join(tempRoot, 'repo-c');
+      const dataC = path.join(tempRoot, 'data-c');
+      fs.mkdirSync(repoC, { recursive: true });
+      fs.writeFileSync(path.join(repoC, 'app.js'), 'export const sum = (a, b) => a + b;\n');
+      projectInit({ workspacePath: repoC, originalRequest: 'Review app.js', assignmentType: 'review', hasUi: false, dataRoot: dataC });
+      const mfC = verifyDelivery({
+        workspacePath: repoC,
+        action: 'record_manifest',
+        manifest: { revisionId: 'r1', changedFiles: ['app.js'], environment: 'node' },
+        dataRoot: dataC
+      });
+      verifyDelivery({ workspacePath: repoC, action: 'record_review', review: { reviewType: 'maintainer', reviewerWorkerId: 'revA', revisionId: 'r1', manifestToken: mfC.manifestToken as string, verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] }, dataRoot: dataC });
+      verifyDelivery({ workspacePath: repoC, action: 'record_review', review: { reviewType: 'edge_cases', reviewerWorkerId: 'revB', revisionId: 'r1', manifestToken: mfC.manifestToken as string, verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] }, dataRoot: dataC });
+      const evalC = verifyDelivery({ workspacePath: repoC, action: 'evaluate', dataRoot: dataC });
+      assert.equal(evalC.verdict, 'REVIEW_PASSED');
+    } finally {
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('closes all red-team Angle A invariants across upsert, holds, worker normalization, hygiene, artifacts, planning, symlinks, privacy, and standalone isolation', () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-redteam-a-'));
+    const git = (cwd: string, ...args: string[]) =>
+      execFileSync(
+        'git',
+        ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgSign=false', ...args],
+        { cwd, encoding: 'utf8' }
+      ).trim();
+    const allTrueRubric = {
+      previewFidelity: true,
+      visualHierarchyLayout: true,
+      typographyContrast: true,
+      realisticContentEdgeLengths: true,
+      completeUiStates: true,
+      responsiveKeyboardAccess: true,
+      responsivenessPlatformFit: true
+    };
+    const failRubric = { ...allTrueRubric, visualHierarchyLayout: false };
+
+    try {
+      const ws1 = path.join(tempRoot, 'ws1');
+      const data1 = path.join(tempRoot, 'data1');
+      fs.mkdirSync(ws1, { recursive: true });
+      const prev1 = path.join(tempRoot, 'prev1.txt');
+      fs.writeFileSync(prev1, 'preview 1');
+
+      assertErrorCode(() => projectStatus({ workspacePath: ws1, dataRoot: data1 }), 'PROJECT_NOT_INITIALIZED');
+      assert.equal(fs.existsSync(path.join(data1, 'projects')), false);
+
+      const ticket1 = {
+        id: 'T-1',
+        title: 'Add',
+        description: 'Add two numbers',
+        discipline: 'core',
+        requirementIds: ['REQ-01'],
+        ownedPaths: ['src/calc.ts'],
+        acceptanceCriteria: ['1+2=3']
+      };
+      projectInit({
+        workspacePath: ws1,
+        originalRequest: 'Build calc',
+        assignmentType: 'full_build',
+        hasUi: false,
+        initialRequirements: [{ id: 'REQ-01', text: 'Add' }],
+        limitOverrides: { maxCorrectionAttempts: 1, maxProjectReopens: 1 },
+        dataRoot: data1
+      });
+      assertErrorCode(
+        () =>
+          updateBrief({
+            workspacePath: ws1,
+            mode: 'clarify',
+            requirements: [{ id: 'req-01', text: 'Case collision' }],
+            dataRoot: data1
+          }),
+        'DUPLICATE_REQUIREMENT_ID'
+      );
+      planSubmit({ workspacePath: ws1, slot: 'A', workerId: 'pa', title: 'A', summary: 'A', architecture: 'A', tradeOffs: [], risks: [], dependencies: [], dataRoot: data1 });
+      assertErrorCode(
+        () => planSubmit({ workspacePath: ws1, slot: 'B', workerId: ' PA ', title: 'B', summary: 'B', architecture: 'B', tradeOffs: [], risks: [], dependencies: [], dataRoot: data1 }),
+        'PLANNER_NOT_INDEPENDENT'
+      );
+      assertErrorCode(
+        () => planSubmit({ workspacePath: ws1, slot: 'B', workerId: '   ', title: 'B', summary: 'B', architecture: 'B', tradeOffs: [], risks: [], dependencies: [], dataRoot: data1 }),
+        'INVALID_WORKER_ID'
+      );
+      planSubmit({ workspacePath: ws1, slot: 'B', workerId: 'pb', title: 'B', summary: 'B', architecture: 'B', tradeOffs: [], risks: [], dependencies: [], dataRoot: data1 });
+      assertErrorCode(
+        () =>
+          planFinalize({
+            workspacePath: ws1,
+            action: 'record_review',
+            reviewerWorkerId: ' Pa ',
+            decision: 'select_A',
+            selectedTitle: 'A',
+            selectedArchitecture: 'A',
+            rationale: 'ok',
+            criteriaAssessment: { fit: 'ok' },
+            dataRoot: data1
+          }),
+        'CRITIC_NOT_INDEPENDENT'
+      );
+      planFinalize({
+        workspacePath: ws1,
+        action: 'record_review',
+        reviewerWorkerId: 'critic',
+        decision: 'select_A',
+        selectedTitle: 'A',
+        selectedArchitecture: 'A',
+        rationale: 'ok',
+        criteriaAssessment: { fit: 'ok' },
+        dataRoot: data1
+      });
+      ticketUpsert({ workspacePath: ws1, tickets: [ticket1], dataRoot: data1 });
+      assertErrorCode(
+        () => ticketUpsert({ workspacePath: ws1, tickets: [{ ...ticket1, withdraw: true }, ticket1], dataRoot: data1 }),
+        'DUPLICATE_TICKET_ID'
+      );
+      const prop1 = proposalCreate({
+        workspacePath: ws1,
+        scopeSummary: 'Calc',
+        exclusions: [],
+        risks: [],
+        preview: { kind: 'nonvisual_demo', location: prev1, summary: 'p', journeys: ['j'], simulationsLabeled: true, isolatedFromProduction: true },
+        dataRoot: data1
+      });
+      const evalPending = verifyDelivery({ workspacePath: ws1, action: 'evaluate', dataRoot: data1 });
+      assert.equal(evalPending.verdict, 'OPEN');
+      assert.equal(evalPending.phase, 'AWAITING_APPROVAL');
+
+      proposalApprove({ workspacePath: ws1, proposalHash: prop1.proposalHash as string, approved: true, dataRoot: data1 });
+      const liveSpec = ticketClaim({ workspacePath: ws1, ticketId: 'T-1', workerId: 'spec-1', role: 'specialist', dataRoot: data1 });
+      assertErrorCode(
+        () => ticketUpsert({ workspacePath: ws1, tickets: [{ ...ticket1, description: 'Edit while leased' }], dataRoot: data1 }),
+        'TICKET_ALREADY_LEASED'
+      );
+      assertErrorCode(
+        () =>
+          verifyDelivery({
+            workspacePath: ws1,
+            action: 'record_manifest',
+            manifest: { revisionId: 'premature', changedFiles: ['src/calc.ts'], environment: 'node22' },
+            dataRoot: data1
+          }),
+        'TICKETS_NOT_INTEGRATED'
+      );
+
+      fs.writeFileSync(path.join(ws1, 'SECONDNATURE.md'), '- Max concurrent workers: 6\n');
+      const standResInit = projectInit({
+        workspacePath: ws1,
+        originalRequest: 'Side research',
+        assignmentType: 'research',
+        limitOverrides: { maxConcurrentWorkers: 7 },
+        dataRoot: data1
+      });
+      assert.equal(standResInit.standaloneIsolatedAvailable, true);
+      assert.equal((standResInit.status as { phase: string }).phase, 'IMPLEMENTING');
+      assert.equal((standResInit.status as { leases: { activeCount: number } }).leases.activeCount, 1);
+      fs.unlinkSync(path.join(ws1, 'SECONDNATURE.md'));
+
+      fs.mkdirSync(path.join(ws1, 'src'), { recursive: true });
+      fs.writeFileSync(path.join(ws1, 'src', 'calc.ts'), 'export const add = (a: number, b: number) => a + b;\n');
+      ticketTransition({
+        workspacePath: ws1,
+        ticketId: 'T-1',
+        leaseId: (liveSpec.lease as { leaseId: string }).leaseId,
+        workerId: 'spec-1',
+        targetStatus: 'IN_QA',
+        dataRoot: data1
+      });
+      assertErrorCode(
+        () => ticketClaim({ workspacePath: ws1, ticketId: 'T-1', workerId: ' SPEC-1 ', role: 'qa', dataRoot: data1 }),
+        'SELF_REVIEW_FORBIDDEN'
+      );
+      const q1 = ticketClaim({ workspacePath: ws1, ticketId: 'T-1', workerId: 'qa-1', role: 'qa', dataRoot: data1 });
+      ticketTransition({
+        workspacePath: ws1,
+        ticketId: 'T-1',
+        leaseId: (q1.lease as { leaseId: string }).leaseId,
+        workerId: 'qa-1',
+        targetStatus: 'REJECTED',
+        summary: 'bad',
+        evidence: 'ev',
+        issueId: 'i1',
+        failureSignature: 'sig1',
+        dataRoot: data1
+      });
+      const s2 = ticketClaim({ workspacePath: ws1, ticketId: 'T-1', workerId: 'spec-2', role: 'specialist', dataRoot: data1 });
+      ticketTransition({
+        workspacePath: ws1,
+        ticketId: 'T-1',
+        leaseId: (s2.lease as { leaseId: string }).leaseId,
+        workerId: 'spec-2',
+        targetStatus: 'IN_QA',
+        dataRoot: data1
+      });
+      const q2 = ticketClaim({ workspacePath: ws1, ticketId: 'T-1', workerId: 'qa-2', role: 'qa', dataRoot: data1 });
+      const esc = ticketTransition({
+        workspacePath: ws1,
+        ticketId: 'T-1',
+        leaseId: (q2.lease as { leaseId: string }).leaseId,
+        workerId: 'qa-2',
+        targetStatus: 'REJECTED',
+        summary: 'bad',
+        evidence: 'ev',
+        issueId: 'i1',
+        failureSignature: 'sig1',
+        dataRoot: data1
+      });
+      assert.equal(esc.escalated, true);
+      const stEsc = projectStatus({ workspacePath: ws1, dataRoot: data1 }).status as {
+        holdState: { reason: string } | null;
+      };
+      assert.equal(stEsc.holdState?.reason, 'STOPPED_LIMIT');
+      assertErrorCode(
+        () => ticketClaim({ workspacePath: ws1, ticketId: 'T-1', workerId: 'spec-3', role: 'specialist', dataRoot: data1 }),
+        'TICKET_ESCALATED'
+      );
+      assertErrorCode(
+        () => ticketUpsert({ workspacePath: ws1, tickets: [{ ...ticket1, withdraw: true }], dataRoot: data1 }),
+        'PROJECT_PAUSED_OR_BLOCKED'
+      );
+      assertErrorCode(
+        () => projectStatus({ workspacePath: ws1, pausePhase: 'PAUSED_USER', dataRoot: data1 }),
+        'HOLD_STATE_CONFLICT'
+      );
+      assertErrorCode(
+        () => proposalApprove({ workspacePath: ws1, proposalHash: prop1.proposalHash as string, approved: false, dataRoot: data1 }),
+        'PROJECT_PAUSED_OR_BLOCKED'
+      );
+      assertErrorCode(
+        () => projectInit({ workspacePath: ws1, originalRequest: 'Escape hold', startNewRun: true, dataRoot: data1 }),
+        'PROJECT_PAUSED_OR_BLOCKED'
+      );
+      assertErrorCode(
+        () => projectStatus({ workspacePath: ws1, reconcileExpiredLeases: true, dataRoot: data1 }),
+        'PROJECT_PAUSED_OR_BLOCKED'
+      );
+
+      projectStatus({
+        workspacePath: ws1,
+        unblockTicketId: 'T-1',
+        humanApprovalNote: 'Approved retry after review',
+        dataRoot: data1
+      });
+      projectStatus({ workspacePath: ws1, pausePhase: 'BLOCKED_PERMISSION', dataRoot: data1 });
+      assertErrorCode(
+        () => projectStatus({ workspacePath: ws1, pausePhase: 'PAUSED_USER', dataRoot: data1 }),
+        'HOLD_STATE_CONFLICT'
+      );
+      assertErrorCode(
+        () => projectStatus({ workspacePath: ws1, resume: true, dataRoot: data1 }),
+        'HUMAN_APPROVAL_REQUIRED'
+      );
+      projectStatus({ workspacePath: ws1, resume: true, humanApprovalNote: 'Permission granted', dataRoot: data1 });
+
+      const s3 = ticketClaim({ workspacePath: ws1, ticketId: 'T-1', workerId: 'spec-3', role: 'specialist', dataRoot: data1 });
+      ticketTransition({ workspacePath: ws1, ticketId: 'T-1', leaseId: (s3.lease as { leaseId: string }).leaseId, workerId: 'spec-3', targetStatus: 'IN_QA', dataRoot: data1 });
+      const q3 = ticketClaim({ workspacePath: ws1, ticketId: 'T-1', workerId: 'qa-3', role: 'qa', dataRoot: data1 });
+      ticketTransition({ workspacePath: ws1, ticketId: 'T-1', leaseId: (q3.lease as { leaseId: string }).leaseId, workerId: 'qa-3', targetStatus: 'ACCEPTED', dataRoot: data1 });
+      const i3 = ticketClaim({ workspacePath: ws1, ticketId: 'T-1', workerId: 'int-1', role: 'integrator', dataRoot: data1 });
+      ticketTransition({ workspacePath: ws1, ticketId: 'T-1', leaseId: (i3.lease as { leaseId: string }).leaseId, workerId: 'int-1', targetStatus: 'INTEGRATED', dataRoot: data1 });
+
+      fs.mkdirSync(path.join(ws1, 'dist'), { recursive: true });
+      fs.writeFileSync(path.join(ws1, 'dist', 'app.sh'), '#!/bin/sh\necho ok\n', { mode: 0o755 });
+      const mf1 = verifyDelivery({
+        workspacePath: ws1,
+        action: 'record_manifest',
+        manifest: { revisionId: 'rev-1', changedFiles: ['src/calc.ts'], artifactPaths: ['dist/app.sh'], environment: 'node22' },
+        dataRoot: data1
+      });
+      const tok1 = mf1.manifestToken as string;
+
+      assertErrorCode(
+        () =>
+          verifyDelivery({
+            workspacePath: ws1,
+            action: 'record_tests',
+            tests: { testerWorkerId: 'QA-3', manifestToken: tok1, revisionId: 'rev-1', summary: 'ok', suites: [{ name: 'e', kind: 'e2e', requirementIds: ['REQ-01'], passed: true, details: 'ok' }] },
+            dataRoot: data1
+          }),
+        'TESTER_NOT_INDEPENDENT'
+      );
+      verifyDelivery({
+        workspacePath: ws1,
+        action: 'record_tests',
+        tests: { testerWorkerId: 'tester-1', manifestToken: tok1, revisionId: 'rev-1', summary: 'ok', suites: [{ name: 'e', kind: 'e2e', requirementIds: ['REQ-01'], passed: true, details: 'ok' }] },
+        dataRoot: data1
+      });
+      assertErrorCode(
+        () =>
+          verifyDelivery({
+            workspacePath: ws1,
+            action: 'record_review',
+            review: { reviewType: 'maintainer', reviewerWorkerId: ' TESTER-1 ', manifestToken: tok1, revisionId: 'rev-1', verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] },
+            dataRoot: data1
+          }),
+        'REVIEWS_NOT_DISTINCT'
+      );
+      verifyDelivery({
+        workspacePath: ws1,
+        action: 'record_review',
+        review: { reviewType: 'maintainer', reviewerWorkerId: 'maint-1', manifestToken: tok1, revisionId: 'rev-1', verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] },
+        dataRoot: data1
+      });
+      assertErrorCode(
+        () =>
+          verifyDelivery({
+            workspacePath: ws1,
+            action: 'record_review',
+            review: { reviewType: 'edge_cases', reviewerWorkerId: ' Maint-1 ', manifestToken: tok1, revisionId: 'rev-1', verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] },
+            dataRoot: data1
+          }),
+        'REVIEWS_NOT_DISTINCT'
+      );
+      verifyDelivery({
+        workspacePath: ws1,
+        action: 'record_review',
+        review: { reviewType: 'edge_cases', reviewerWorkerId: 'edge-1', manifestToken: tok1, revisionId: 'rev-1', verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] },
+        dataRoot: data1
+      });
+      verifyDelivery({
+        workspacePath: ws1,
+        action: 'record_visual_qa',
+        visualQa: { reviewerWorkerId: 'vis-1', manifestToken: tok1, revisionId: 'rev-1', surface: 'UNVERIFIED_VISUAL', applicable: true, rubric: failRubric, findings: ['broken'] },
+        dataRoot: data1
+      });
+      const evalFailVis = verifyDelivery({ workspacePath: ws1, action: 'evaluate', dataRoot: data1 });
+      assert.equal(evalFailVis.verdict, 'OPEN');
+
+      verifyDelivery({
+        workspacePath: ws1,
+        action: 'record_visual_qa',
+        visualQa: { reviewerWorkerId: 'vis-1', manifestToken: tok1, revisionId: 'rev-1', surface: 'none', applicable: false, rubric: allTrueRubric, findings: [] },
+        dataRoot: data1
+      });
+      const evalPass = verifyDelivery({ workspacePath: ws1, action: 'evaluate', dataRoot: data1 });
+      assert.equal(evalPass.verdict, 'VERIFIED');
+
+      assertErrorCode(
+        () =>
+          ticketTransition({
+            workspacePath: ws1,
+            ticketId: 'T-1',
+            workerId: 'lead',
+            targetStatus: 'REOPENED',
+            summary: 'empty targeted',
+            evidence: 'ev',
+            reopenScope: 'targeted',
+            invalidateGates: [],
+            dataRoot: data1
+          }),
+        'INVALID_TARGETED_REOPEN'
+      );
+
+      const mfAfterVerified = verifyDelivery({
+        workspacePath: ws1,
+        action: 'record_manifest',
+        manifest: { revisionId: 'rev-2', changedFiles: ['src/calc.ts'], environment: 'node22' },
+        dataRoot: data1
+      });
+      assert.equal(mfAfterVerified.phase, 'TESTING');
+      const tasksAfterRefresh = loadProjectState(getProjectPaths(ws1, data1))!;
+      assert.equal(tasksAfterRefresh.phase, 'TESTING');
+      assert.equal(tasksAfterRefresh.tickets[0]?.status, 'INTEGRATED');
+
+      proposalApprove({ workspacePath: ws1, proposalHash: prop1.proposalHash as string, approved: false, dataRoot: data1 });
+      proposalApprove({ workspacePath: ws1, proposalHash: prop1.proposalHash as string, approved: true, dataRoot: data1 });
+      assertErrorCode(
+        () =>
+          verifyDelivery({
+            workspacePath: ws1,
+            action: 'record_manifest',
+            manifest: { revisionId: 'rev-3', changedFiles: ['src/calc.ts'], artifactPaths: [], environment: 'node22' },
+            dataRoot: data1
+          }),
+        'ARTIFACT_REMOVAL_NOT_AUTHORIZED'
+      );
+
+      const clarifyRes = updateBrief({
+        workspacePath: ws1,
+        mode: 'clarify',
+        requirements: [{ id: 'REQ-01', text: 'Add with 2-decimal rounding', acceptanceCriteria: ['1.256+1.256=2.51'] }],
+        dataRoot: data1
+      });
+      assert.deepEqual(clarifyRes.affectedTicketIds, ['T-1']);
+      assert.equal(loadProjectState(getProjectPaths(ws1, data1))?.tickets[0]?.status, 'REOPENED');
+
+      const ws2 = path.join(tempRoot, 'ws2-hygiene');
+      fs.mkdirSync(path.join(ws2, 'src'), { recursive: true });
+      fs.writeFileSync(path.join(ws2, 'src', 'calc.ts'), 'export const add = (a: number, b: number) => `${/* STRAY */ a + b}`;\n');
+      const tmplViolations = scanFileForComments(path.join(ws2, 'src', 'calc.ts'), 'src/calc.ts');
+      assert.equal(tmplViolations.length, 1);
+
+      const wsUnborn = path.join(tempRoot, 'ws-unborn');
+      fs.mkdirSync(path.join(wsUnborn, 'src'), { recursive: true });
+      git(wsUnborn, 'init', '-q');
+      fs.writeFileSync(path.join(wsUnborn, 'src', 'orig.ts'), 'export const x = 1;\n');
+      const unbornBaseline = captureGitBaseline(wsUnborn);
+      fs.writeFileSync(path.join(wsUnborn, 'src', 'orig.ts'), '// added comment\nexport const x = 1;\n');
+      fs.writeFileSync(path.join(wsUnborn, 'src', 'new.ts'), '// brand new comment\nexport const y = 2;\n');
+      git(wsUnborn, 'add', '.');
+      git(wsUnborn, 'commit', '-qm', 'first commit');
+      fs.appendFileSync(path.join(wsUnborn, 'src', 'new.ts'), 'export const z = 3;\n');
+      const unbornScan = runHygieneScan(wsUnborn, unbornBaseline, 'none', 512, undefined, true);
+      assert.equal(unbornScan.passed, false);
+      assert.ok(unbornScan.commentViolations.some((v) => v.file === 'src/orig.ts'));
+      assert.ok(unbornScan.commentViolations.some((v) => v.file === 'src/new.ts'));
+
+      const wsSingle = path.join(tempRoot, 'ws-single');
+      const dataSingle = path.join(tempRoot, 'data-single');
+      fs.mkdirSync(wsSingle, { recursive: true });
+      fs.writeFileSync(path.join(wsSingle, 'SECONDNATURE.md'), '- Independent plans: disabled\n');
+      projectInit({
+        workspacePath: wsSingle,
+        originalRequest: 'Static client',
+        assignmentType: 'full_build',
+        hasUi: false,
+        initialRequirements: [{ id: 'REQ-01', text: 'Static' }],
+        dataRoot: dataSingle
+      });
+      ticketUpsert({
+        workspacePath: wsSingle,
+        tickets: [{ id: 'T-1', title: 'T1', description: 'D', discipline: 'core', requirementIds: ['REQ-01'], ownedPaths: ['a.ts'], acceptanceCriteria: ['ok'] }],
+        dataRoot: dataSingle
+      });
+      assertErrorCode(
+        () =>
+          proposalCreate({
+            workspacePath: wsSingle,
+            scopeSummary: 'Zero plan',
+            exclusions: [],
+            risks: [],
+            preview: { kind: 'nonvisual_demo', location: prev1, summary: 'p', journeys: ['j'], simulationsLabeled: true, isolatedFromProduction: true },
+            dataRoot: dataSingle
+          }),
+        'PLAN_REVIEW_REQUIRED'
+      );
+      planSubmit({ workspacePath: wsSingle, slot: 'A', workerId: 'pa', title: 'v1', summary: 'v1', architecture: 'v1', tradeOffs: [], risks: [], dependencies: [], dataRoot: dataSingle });
+      planFinalize({ workspacePath: wsSingle, action: 'record_review', reviewerWorkerId: 'c1', decision: 'select_A', selectedTitle: 'v1', selectedArchitecture: 'v1', rationale: 'ok', criteriaAssessment: { fit: 'ok' }, dataRoot: dataSingle });
+      planSubmit({ workspacePath: wsSingle, slot: 'A', workerId: 'pa', title: 'v2-tampered', summary: 'v2', architecture: 'v2', tradeOffs: [], risks: [], dependencies: [], dataRoot: dataSingle });
+      assertErrorCode(
+        () => planFinalize({ workspacePath: wsSingle, action: 'reaffirm', reviewerWorkerId: 'c1', rationale: 'try rebind', dataRoot: dataSingle }),
+        'PLAN_REVIEW_STALE'
+      );
+      planFinalize({ workspacePath: wsSingle, action: 'record_review', reviewerWorkerId: 'c1', decision: 'select_A', selectedTitle: 'v2-tampered', selectedArchitecture: 'v2', rationale: 'ok', criteriaAssessment: { fit: 'ok' }, dataRoot: dataSingle });
+      updateBrief({
+        workspacePath: wsSingle,
+        mode: 'amend',
+        amendment: { summary: 'Switch to API', verbatimText: 'Make it an API', affectedRequirementIds: [' REQ-01 '] },
+        dataRoot: dataSingle
+      });
+      assertErrorCode(
+        () =>
+          proposalCreate({
+            workspacePath: wsSingle,
+            scopeSummary: 'Stale after amend without reqs',
+            exclusions: [],
+            risks: [],
+            preview: { kind: 'nonvisual_demo', location: prev1, summary: 'p', journeys: ['j'], simulationsLabeled: true, isolatedFromProduction: true },
+            dataRoot: dataSingle
+          }),
+        'PLAN_REVIEW_STALE'
+      );
+
+      const wsPriv = path.join(tempRoot, 'ws-priv');
+      const dataPriv = path.join(tempRoot, 'data-priv');
+      fs.mkdirSync(wsPriv, { recursive: true });
+      assertErrorCode(
+        () =>
+          projectInit({
+            workspacePath: wsPriv,
+            originalRequest: 'Use OPENAI_API_KEY=SN_PREF_1111 {"password": "SN_JSON_2222"} postgres://u:SN_URI_3333@db.example/prod',
+            sensitiveInputHandling: 'reject',
+            dataRoot: dataPriv
+          }),
+        'SENSITIVE_INPUT_DETECTED'
+      );
+      const privInit = projectInit({
+        workspacePath: wsPriv,
+        originalRequest: 'Use OPENAI_API_KEY=SN_PREF_1111 {"password": "SN_JSON_2222"} postgres://u:SN_URI_3333@db.example/prod',
+        sensitiveInputHandling: 'redact',
+        runRequestId: 'req-dedup-1',
+        dataRoot: dataPriv
+      });
+      const privBrief = fs.readFileSync((privInit.recordPaths as { brief: string }).brief, 'utf8');
+      assert.equal(privBrief.includes('SN_PREF_1111'), false);
+      assert.equal(privBrief.includes('SN_JSON_2222'), false);
+      assert.equal(privBrief.includes('SN_URI_3333'), false);
+      assertErrorCode(
+        () =>
+          projectInit({
+            workspacePath: wsPriv,
+            originalRequest: 'Different payload with same runRequestId',
+            startNewRun: true,
+            runRequestId: 'req-dedup-1',
+            dataRoot: dataPriv
+          }),
+        'RUN_REQUEST_ID_CONFLICT'
+      );
+      assertErrorCode(
+        () =>
+          recordResearch({
+            workspacePath: wsPriv,
+            topic: 'DB',
+            conclusion: 'Found DB_PASSWORD=SN_RES_4444',
+            sources: [{ url: 'https://example.test' }],
+            sensitiveInputHandling: 'reject',
+            dataRoot: dataPriv
+          }),
+        'SENSITIVE_INPUT_DETECTED'
+      );
+
+      const wsSym = path.join(tempRoot, 'ws-sym');
+      const dataSym = path.join(tempRoot, 'data-sym');
+      const outsideSym = path.join(tempRoot, 'outside-sym');
+      const sneakyPrevDir = path.join(tempRoot, 'sneaky-preview');
+      fs.mkdirSync(path.join(wsSym, 'src', 'real'), { recursive: true });
+      fs.mkdirSync(outsideSym, { recursive: true });
+      fs.mkdirSync(sneakyPrevDir, { recursive: true });
+      fs.writeFileSync(path.join(outsideSym, 'ext.ts'), 'export const v = 1;\n');
+      fs.writeFileSync(path.join(wsSym, 'src', 'real', 'app.ts'), 'export const y = 2;\n');
+      fs.symlinkSync(outsideSym, path.join(wsSym, 'src', 'escape'));
+      fs.symlinkSync('real', path.join(wsSym, 'src', 'alias'));
+      fs.symlinkSync(path.join(wsSym, 'src', 'real', 'app.ts'), path.join(sneakyPrevDir, 'index.html'));
+      projectInit({
+        workspacePath: wsSym,
+        originalRequest: 'Symlink checks',
+        assignmentType: 'full_build',
+        hasUi: false,
+        initialRequirements: [{ id: 'REQ-01', text: 'Check' }],
+        dataRoot: dataSym
+      });
+      planSubmit({ workspacePath: wsSym, slot: 'A', workerId: 'pa', title: 'A', summary: 'A', architecture: 'A', tradeOffs: [], risks: [], dependencies: [], dataRoot: dataSym });
+      planSubmit({ workspacePath: wsSym, slot: 'B', workerId: 'pb', title: 'B', summary: 'B', architecture: 'B', tradeOffs: [], risks: [], dependencies: [], dataRoot: dataSym });
+      planFinalize({ workspacePath: wsSym, action: 'record_review', reviewerWorkerId: 'c1', decision: 'select_A', selectedTitle: 'A', selectedArchitecture: 'A', rationale: 'ok', criteriaAssessment: { ok: 'yes' }, dataRoot: dataSym });
+      assertErrorCode(
+        () =>
+          ticketUpsert({
+            workspacePath: wsSym,
+            tickets: [{ id: 'T-ESC', title: 'Esc', description: 'D', discipline: 'core', requirementIds: ['REQ-01'], ownedPaths: ['src/escape/ext.ts'], acceptanceCriteria: ['ok'] }],
+            dataRoot: dataSym
+          }),
+        'PATH_OUTSIDE_WORKSPACE'
+      );
+      ticketUpsert({
+        workspacePath: wsSym,
+        tickets: [
+          { id: 'T-R', title: 'Real', description: 'D', discipline: 'core', requirementIds: ['REQ-01'], ownedPaths: ['src/real/app.ts'], acceptanceCriteria: ['ok'] },
+          { id: 'T-A', title: 'Alias', description: 'D', discipline: 'core', requirementIds: ['REQ-01'], ownedPaths: ['src/alias/app.ts'], acceptanceCriteria: ['ok'] }
+        ],
+        dataRoot: dataSym
+      });
+      assertErrorCode(
+        () =>
+          proposalCreate({
+            workspacePath: wsSym,
+            scopeSummary: 'Sneaky preview',
+            exclusions: [],
+            risks: [],
+            preview: { kind: 'nonvisual_demo', location: sneakyPrevDir, summary: 'p', journeys: ['j'], simulationsLabeled: true, isolatedFromProduction: true },
+            dataRoot: dataSym
+          }),
+        'PREVIEW_NOT_ISOLATED'
+      );
+      const propSym = proposalCreate({
+        workspacePath: wsSym,
+        scopeSummary: 'Valid preview',
+        exclusions: [],
+        risks: [],
+        preview: { kind: 'nonvisual_demo', location: prev1, summary: 'p', journeys: ['j'], simulationsLabeled: true, isolatedFromProduction: true },
+        dataRoot: dataSym
+      });
+      proposalApprove({ workspacePath: wsSym, proposalHash: propSym.proposalHash as string, approved: true, dataRoot: dataSym });
+      ticketClaim({ workspacePath: wsSym, ticketId: 'T-R', workerId: 'w1', role: 'specialist', dataRoot: dataSym });
+      assertErrorCode(
+        () => ticketClaim({ workspacePath: wsSym, ticketId: 'T-A', workerId: 'w2', role: 'specialist', dataRoot: dataSym }),
+        'OWNERSHIP_CONFLICT'
+      );
+    } finally {
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('closes non-UI targeted visual_qa bypass, independent-plan toggle bypass, status resume+reconcile/pre-approval/conflict edges, expired parentLeaseId, and updateBrief dependent demotion', () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-core-audit-fixes-'));
+    try {
+      const ws1 = path.join(tempRoot, 'ws1');
+      const data1 = path.join(tempRoot, 'data1');
+      const prev1 = path.join(tempRoot, 'prev1');
+      fs.mkdirSync(path.join(ws1, 'src'), { recursive: true });
+      fs.mkdirSync(prev1, { recursive: true });
+      fs.writeFileSync(path.join(ws1, 'src', 'calc.js'), 'export const add = (a, b) => a + b;\n');
+      fs.writeFileSync(path.join(prev1, 'demo.txt'), 'demo\n');
+
+      projectInit({
+        workspacePath: ws1,
+        originalRequest: 'Build calculator',
+        assignmentType: 'full_build',
+        hasUi: false,
+        initialRequirements: [{ id: 'REQ-01', text: 'Add two numbers' }],
+        dataRoot: data1
+      });
+      planSubmit({ workspacePath: ws1, slot: 'A', workerId: 'pa', title: 'A', summary: 'A', architecture: 'A', tradeOffs: [], risks: [], dependencies: [], dataRoot: data1 });
+      planSubmit({ workspacePath: ws1, slot: 'B', workerId: 'pb', title: 'B', summary: 'B', architecture: 'B', tradeOffs: [], risks: [], dependencies: [], dataRoot: data1 });
+      planFinalize({
+        workspacePath: ws1,
+        action: 'record_review',
+        reviewerWorkerId: 'critic-1',
+        decision: 'select_A',
+        selectedTitle: 'A',
+        selectedArchitecture: 'A',
+        rationale: 'Clean',
+        criteriaAssessment: { clarity: 'ok' },
+        dataRoot: data1
+      });
+      ticketUpsert({
+        workspacePath: ws1,
+        tickets: [
+          { id: 'T-1', title: 'Core calc', description: 'Add', discipline: 'core', requirementIds: ['REQ-01'], ownedPaths: ['src/calc.js'], acceptanceCriteria: ['adds'] },
+          { id: 'T-2', title: 'Follow-up calc', description: 'Wrap', discipline: 'core', requirementIds: ['REQ-01'], dependencies: ['T-1'], ownedPaths: ['src/wrap.js'], acceptanceCriteria: ['wraps'] }
+        ],
+        dataRoot: data1
+      });
+      const propPre = proposalCreate({
+        workspacePath: ws1,
+        scopeSummary: 'Calc v1',
+        exclusions: [],
+        risks: [],
+        preview: { kind: 'nonvisual_demo', location: prev1, summary: 'd', journeys: ['j'], simulationsLabeled: true, isolatedFromProduction: true },
+        dataRoot: data1
+      });
+      assert.equal(propPre.phase, 'AWAITING_APPROVAL');
+
+      updateBrief({
+        workspacePath: ws1,
+        mode: 'clarify',
+        requirements: [{ id: 'REQ-01', text: 'Add two finite numbers accurately' }],
+        dataRoot: data1
+      });
+      assertErrorCode(
+        () => projectStatus({ workspacePath: ws1, pausePhase: 'PAUSED_USER', resume: true, dataRoot: data1 }),
+        'CONFLICTING_STATUS_OPTIONS'
+      );
+      assertErrorCode(
+        () => projectStatus({ workspacePath: ws1, pausePhase: 'PAUSED_USER', reconcileExpiredLeases: true, dataRoot: data1 }),
+        'CONFLICTING_STATUS_OPTIONS'
+      );
+      assertErrorCode(
+        () => projectStatus({ workspacePath: ws1, pausePhase: 'PAUSED_USER', unblockTicketId: 'T-1', humanApprovalNote: 'n', dataRoot: data1 }),
+        'CONFLICTING_STATUS_OPTIONS'
+      );
+      projectStatus({ workspacePath: ws1, pausePhase: 'PAUSED_USER', dataRoot: data1 });
+      const resumedPreApproval = projectStatus({ workspacePath: ws1, resume: true, dataRoot: data1 }).status as {
+        phase: string;
+        holdState: { reason: string } | null;
+      };
+      assert.equal(resumedPreApproval.holdState, null);
+      assert.equal(resumedPreApproval.phase, 'CLARIFYING');
+
+      planFinalize({
+        workspacePath: ws1,
+        action: 'reaffirm',
+        reviewerWorkerId: 'critic-1',
+        rationale: 'Finite number clarification preserves architecture.',
+        dataRoot: data1
+      });
+      const prop1 = proposalCreate({
+        workspacePath: ws1,
+        scopeSummary: 'Calc v2',
+        exclusions: [],
+        risks: [],
+        preview: { kind: 'nonvisual_demo', location: prev1, summary: 'd', journeys: ['j'], simulationsLabeled: true, isolatedFromProduction: true },
+        dataRoot: data1
+      });
+      proposalApprove({ workspacePath: ws1, proposalHash: prop1.proposalHash as string, approved: true, dataRoot: data1 });
+
+      const claim1 = ticketClaim({ workspacePath: ws1, ticketId: 'T-1', workerId: 'spec-1', role: 'specialist', dataRoot: data1 });
+      const lease1Id = (claim1.lease as { leaseId: string }).leaseId;
+      const tasksPath1 = getProjectPaths(ws1, data1).tasksPath;
+      const rawTasks = JSON.parse(fs.readFileSync(tasksPath1, 'utf8')) as {
+        tickets: Array<{ id: string; activeLease?: { expiresAt: string } }>;
+      };
+      const t1Rec = rawTasks.tickets.find((t) => t.id === 'T-1');
+      assert.ok(t1Rec?.activeLease);
+      t1Rec.activeLease.expiresAt = '2020-01-01T00:00:00.000Z';
+      fs.writeFileSync(tasksPath1, `${JSON.stringify(rawTasks, null, 2)}\n`);
+
+      assertErrorCode(
+        () =>
+          ticketClaim({
+            workspacePath: ws1,
+            ticketId: 'T-2',
+            workerId: 'sub-1',
+            role: 'specialist',
+            parentLeaseId: lease1Id,
+            dataRoot: data1
+          }),
+        'EXPIRED_LEASE_NEEDS_RECONCILIATION'
+      );
+
+      projectStatus({ workspacePath: ws1, pausePhase: 'PAUSED_USER', dataRoot: data1 });
+      assertErrorCode(
+        () => projectStatus({ workspacePath: ws1, reconcileExpiredLeases: true, dataRoot: data1 }),
+        'PROJECT_PAUSED_OR_BLOCKED'
+      );
+      const resumeAndReconcile = projectStatus({
+        workspacePath: ws1,
+        resume: true,
+        reconcileExpiredLeases: true,
+        dataRoot: data1
+      });
+      assert.deepEqual(resumeAndReconcile.releasedLeases, [lease1Id]);
+      assert.equal((resumeAndReconcile.status as { holdState: unknown }).holdState, null);
+
+      const s1 = ticketClaim({ workspacePath: ws1, ticketId: 'T-1', workerId: 'spec-1', role: 'specialist', dataRoot: data1 });
+      ticketTransition({ workspacePath: ws1, ticketId: 'T-1', leaseId: (s1.lease as { leaseId: string }).leaseId, workerId: 'spec-1', targetStatus: 'IN_QA', dataRoot: data1 });
+      const q1 = ticketClaim({ workspacePath: ws1, ticketId: 'T-1', workerId: 'qa-1', role: 'qa', dataRoot: data1 });
+      ticketTransition({ workspacePath: ws1, ticketId: 'T-1', leaseId: (q1.lease as { leaseId: string }).leaseId, workerId: 'qa-1', targetStatus: 'ACCEPTED', dataRoot: data1 });
+      const i1 = ticketClaim({ workspacePath: ws1, ticketId: 'T-1', workerId: 'int-1', role: 'integrator', dataRoot: data1 });
+      ticketTransition({ workspacePath: ws1, ticketId: 'T-1', leaseId: (i1.lease as { leaseId: string }).leaseId, workerId: 'int-1', targetStatus: 'INTEGRATED', dataRoot: data1 });
+
+      fs.writeFileSync(path.join(ws1, 'src', 'wrap.js'), 'export const wrap = (x) => x;\n');
+      const s2 = ticketClaim({ workspacePath: ws1, ticketId: 'T-2', workerId: 'spec-1', role: 'specialist', dataRoot: data1 });
+      ticketTransition({ workspacePath: ws1, ticketId: 'T-2', leaseId: (s2.lease as { leaseId: string }).leaseId, workerId: 'spec-1', targetStatus: 'IN_QA', dataRoot: data1 });
+      const q2 = ticketClaim({ workspacePath: ws1, ticketId: 'T-2', workerId: 'qa-1', role: 'qa', dataRoot: data1 });
+      ticketTransition({ workspacePath: ws1, ticketId: 'T-2', leaseId: (q2.lease as { leaseId: string }).leaseId, workerId: 'qa-1', targetStatus: 'ACCEPTED', dataRoot: data1 });
+      const i2 = ticketClaim({ workspacePath: ws1, ticketId: 'T-2', workerId: 'int-1', role: 'integrator', dataRoot: data1 });
+      ticketTransition({ workspacePath: ws1, ticketId: 'T-2', leaseId: (i2.lease as { leaseId: string }).leaseId, workerId: 'int-1', targetStatus: 'INTEGRATED', dataRoot: data1 });
+
+      const mf1 = verifyDelivery({
+        workspacePath: ws1,
+        action: 'record_manifest',
+        manifest: { revisionId: 'rev-1', changedFiles: ['src/calc.js', 'src/wrap.js'], artifactPaths: [], environment: 'node' },
+        dataRoot: data1
+      });
+      const tok1 = mf1.manifestToken as string;
+      verifyDelivery({
+        workspacePath: ws1,
+        action: 'record_tests',
+        tests: {
+          testerWorkerId: 'tester-1',
+          manifestToken: tok1,
+          revisionId: 'rev-1',
+          summary: 'ok',
+          suites: [{ name: 'calc', kind: 'integration', requirementIds: ['REQ-01'], passed: true, details: 'ok' }]
+        },
+        dataRoot: data1
+      });
+      verifyDelivery({
+        workspacePath: ws1,
+        action: 'record_review',
+        review: {
+          reviewType: 'maintainer',
+          reviewerWorkerId: 'rev-m',
+          manifestToken: tok1,
+          revisionId: 'rev-1',
+          verdict: 'approve',
+          productFidelityChecked: true,
+          engineeringEconomyChecked: true,
+          usabilityChecked: true,
+          findings: []
+        },
+        dataRoot: data1
+      });
+      verifyDelivery({
+        workspacePath: ws1,
+        action: 'record_review',
+        review: {
+          reviewType: 'edge_cases',
+          reviewerWorkerId: 'rev-e',
+          manifestToken: tok1,
+          revisionId: 'rev-1',
+          verdict: 'approve',
+          productFidelityChecked: true,
+          engineeringEconomyChecked: true,
+          usabilityChecked: true,
+          findings: []
+        },
+        dataRoot: data1
+      });
+      assert.equal(verifyDelivery({ workspacePath: ws1, action: 'evaluate', dataRoot: data1 }).verdict, 'VERIFIED');
+
+      assertErrorCode(
+        () =>
+          ticketTransition({
+            workspacePath: ws1,
+            ticketId: 'T-1',
+            workerId: 'orchestrator',
+            targetStatus: 'REOPENED',
+            reopenScope: 'targeted',
+            invalidateGates: ['visual_qa'],
+            issueId: 'bad-ui-gate',
+            failureSignature: 'sig-ui',
+            summary: 'Attempt visual_qa-only targeted reopen',
+            evidence: 'Attempting visual_qa-only targeted reopen on non-UI build',
+            dataRoot: data1
+          }),
+        'INVALID_TARGETED_REOPEN'
+      );
+
+      updateBrief({
+        workspacePath: ws1,
+        mode: 'amend',
+        amendment: {
+          summary: 'Require integer rounding',
+          verbatimText: 'Round results to integers',
+          affectedRequirementIds: ['REQ-01']
+        },
+        dataRoot: data1
+      });
+      const afterAmendTasks = JSON.parse(fs.readFileSync(tasksPath1, 'utf8')) as {
+        tickets: Array<{ id: string; status: string }>;
+      };
+      assert.equal(afterAmendTasks.tickets.find((t) => t.id === 'T-1')?.status, 'REOPENED');
+      assert.equal(afterAmendTasks.tickets.find((t) => t.id === 'T-2')?.status, 'PENDING');
+
+      const ws2 = path.join(tempRoot, 'ws2');
+      const data2 = path.join(tempRoot, 'data2');
+      const prev2 = path.join(tempRoot, 'prev2');
+      fs.mkdirSync(ws2, { recursive: true });
+      fs.mkdirSync(prev2, { recursive: true });
+      fs.writeFileSync(path.join(prev2, 'demo.txt'), 'demo\n');
+      fs.writeFileSync(
+        path.join(ws2, 'SECONDNATURE.md'),
+        '# SECONDNATURE.md\n- Engineering profile: strict\n- Independent plans: skip\n- Interactive visual preview: skip\n'
+      );
+      projectInit({
+        workspacePath: ws2,
+        originalRequest: 'Plan toggle test',
+        assignmentType: 'full_build',
+        hasUi: false,
+        initialRequirements: [{ id: 'REQ-01', text: 'Work' }],
+        dataRoot: data2
+      });
+      planSubmit({ workspacePath: ws2, slot: 'A', workerId: 'p1', title: 'A', summary: 'A', architecture: 'A', tradeOffs: [], risks: [], dependencies: [], dataRoot: data2 });
+      planSubmit({ workspacePath: ws2, slot: 'B', workerId: 'p2', title: 'B', summary: 'B', architecture: 'B', tradeOffs: [], risks: [], dependencies: [], dataRoot: data2 });
+      planFinalize({
+        workspacePath: ws2,
+        action: 'record_review',
+        reviewerWorkerId: 'p1',
+        decision: 'single_plan',
+        selectedTitle: 'A',
+        selectedArchitecture: 'A',
+        rationale: 'Single plan',
+        criteriaAssessment: { ok: 'yes' },
+        dataRoot: data2
+      });
+      ticketUpsert({
+        workspacePath: ws2,
+        tickets: [{ id: 'T-1', title: 'Work', description: 'W', discipline: 'core', requirementIds: ['REQ-01'], ownedPaths: ['src/w.js'], acceptanceCriteria: ['ok'] }],
+        dataRoot: data2
+      });
+      fs.writeFileSync(
+        path.join(ws2, 'SECONDNATURE.md'),
+        '# SECONDNATURE.md\n- Engineering profile: strict\n- Independent plans: always require\n- Interactive visual preview: skip\n'
+      );
+      assertErrorCode(
+        () =>
+          proposalCreate({
+            workspacePath: ws2,
+            scopeSummary: 'Should reject single_plan under independent mode',
+            exclusions: [],
+            risks: [],
+            preview: { kind: 'nonvisual_demo', location: prev2, summary: 'd', journeys: ['j'], simulationsLabeled: true, isolatedFromProduction: true },
+            dataRoot: data2
+          }),
+        'INDEPENDENT_PLANS_REQUIRED'
+      );
+      assertErrorCode(
+        () =>
+          planFinalize({
+            workspacePath: ws2,
+            action: 'reaffirm',
+            reviewerWorkerId: 'critic-fresh',
+            rationale: 'Attempt to reaffirm single_plan under independent mode',
+            dataRoot: data2
+          }),
+        'INDEPENDENT_PLANS_REQUIRED'
+      );
+
+      const ws3 = path.join(tempRoot, 'targeted-artifact-removal');
+      const data3 = path.join(tempRoot, 'data-3');
+      const prev3 = path.join(tempRoot, 'prev-3.txt');
+      const git3 = (cwd: string, ...args: string[]) =>
+        execFileSync(
+          'git',
+          ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgSign=false', ...args],
+          { cwd, encoding: 'utf8' }
+        ).trim();
+      fs.mkdirSync(ws3, { recursive: true });
+      fs.writeFileSync(prev3, '1+2=3\n');
+      git3(ws3, 'init', '-q');
+      git3(ws3, 'commit', '-qm', 'Base', '--allow-empty');
+      projectInit({
+        workspacePath: ws3,
+        originalRequest: 'Artifact removal carryover check',
+        assignmentType: 'full_build',
+        hasUi: false,
+        initialRequirements: [{ id: 'REQ-01', text: 'Add', acceptanceCriteria: ['1+2=3'] }],
+        dataRoot: data3
+      });
+      planSubmit({ workspacePath: ws3, slot: 'A', workerId: 'p3a', title: 'A', summary: 'A', architecture: 'A', tradeOffs: [], risks: [], dependencies: [], dataRoot: data3 });
+      planSubmit({ workspacePath: ws3, slot: 'B', workerId: 'p3b', title: 'B', summary: 'B', architecture: 'B', tradeOffs: [], risks: [], dependencies: [], dataRoot: data3 });
+      planFinalize({ workspacePath: ws3, action: 'record_review', reviewerWorkerId: 'c3', decision: 'select_A', selectedTitle: 'A', selectedArchitecture: 'A', rationale: 'ok', criteriaAssessment: { ok: 'yes' }, dataRoot: data3 });
+      ticketUpsert({
+        workspacePath: ws3,
+        tickets: [{ id: 'T-1', title: 'Calc', description: 'Add', discipline: 'logic', requirementIds: ['REQ-01'], ownedPaths: ['calc.cjs'], acceptanceCriteria: ['1+2=3'] }],
+        dataRoot: data3
+      });
+      const prop3 = proposalCreate({
+        workspacePath: ws3,
+        scopeSummary: 'Calc',
+        exclusions: [],
+        risks: [],
+        preview: { kind: 'nonvisual_demo', location: prev3, summary: 'd', journeys: ['j'], simulationsLabeled: true, isolatedFromProduction: true },
+        dataRoot: data3
+      });
+      proposalApprove({ workspacePath: ws3, proposalHash: prop3.proposalHash as string, approved: true, dataRoot: data3 });
+      const runCalcCycle = (suffix: string, body: string) => {
+        const cl = ticketClaim({ workspacePath: ws3, ticketId: 'T-1', workerId: `d_${suffix}`, role: 'specialist', dataRoot: data3 });
+        fs.writeFileSync(path.join(ws3, 'calc.cjs'), body);
+        ticketTransition({ workspacePath: ws3, ticketId: 'T-1', leaseId: (cl.lease as { leaseId: string }).leaseId, workerId: `d_${suffix}`, targetStatus: 'IN_QA', dataRoot: data3 });
+        const ql = ticketClaim({ workspacePath: ws3, ticketId: 'T-1', workerId: `q_${suffix}`, role: 'qa', dataRoot: data3 });
+        ticketTransition({ workspacePath: ws3, ticketId: 'T-1', leaseId: (ql.lease as { leaseId: string }).leaseId, workerId: `q_${suffix}`, targetStatus: 'ACCEPTED', dataRoot: data3 });
+        const il = ticketClaim({ workspacePath: ws3, ticketId: 'T-1', workerId: `i_${suffix}`, role: 'integrator', dataRoot: data3 });
+        ticketTransition({ workspacePath: ws3, ticketId: 'T-1', leaseId: (il.lease as { leaseId: string }).leaseId, workerId: `i_${suffix}`, targetStatus: 'INTEGRATED', dataRoot: data3 });
+      };
+      runCalcCycle('1', 'module.exports = (a, b) => a + b;\n');
+      fs.mkdirSync(path.join(ws3, 'out'), { recursive: true });
+      fs.writeFileSync(path.join(ws3, 'out/bundle.js'), 'exports.ok = true;\n');
+      git3(ws3, 'add', '.');
+      git3(ws3, 'commit', '-qm', 'Rev 1');
+      const r3a = git3(ws3, 'rev-parse', 'HEAD');
+      const m3a = verifyDelivery({ workspacePath: ws3, action: 'record_manifest', manifest: { revisionId: r3a, gitHead: r3a, changedFiles: ['calc.cjs'], artifactPaths: ['out/bundle.js'], environment: 'node' }, dataRoot: data3 });
+      const t3a = m3a.manifestToken as string;
+      verifyDelivery({ workspacePath: ws3, action: 'record_tests', tests: { testerWorkerId: 'ts_1', revisionId: r3a, manifestToken: t3a, summary: 'ok', suites: [{ name: 's', kind: 'e2e', requirementIds: ['REQ-01'], passed: true, details: 'ok' }] }, dataRoot: data3 });
+      verifyDelivery({ workspacePath: ws3, action: 'record_review', review: { reviewType: 'maintainer', reviewerWorkerId: 'mr_1', revisionId: r3a, manifestToken: t3a, verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] }, dataRoot: data3 });
+      verifyDelivery({ workspacePath: ws3, action: 'record_review', review: { reviewType: 'edge_cases', reviewerWorkerId: 'ec_1', revisionId: r3a, manifestToken: t3a, verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] }, dataRoot: data3 });
+      assert.equal(verifyDelivery({ workspacePath: ws3, action: 'evaluate', dataRoot: data3 }).verdict, 'VERIFIED');
+
+      ticketTransition({
+        workspacePath: ws3,
+        ticketId: 'T-1',
+        workerId: 'i_1',
+        targetStatus: 'REOPENED',
+        summary: 'Adjust',
+        evidence: 'Targeted fix',
+        reopenScope: 'targeted',
+        invalidateGates: ['maintainer'],
+        dataRoot: data3
+      });
+      runCalcCycle('2', 'module.exports = (x, y) => x + y;\n');
+      git3(ws3, 'add', 'calc.cjs');
+      git3(ws3, 'commit', '-qm', 'Rev 2');
+      const r3b = git3(ws3, 'rev-parse', 'HEAD');
+      const m3b = verifyDelivery({
+        workspacePath: ws3,
+        action: 'record_manifest',
+        manifest: {
+          revisionId: r3b,
+          gitHead: r3b,
+          changedFiles: ['calc.cjs'],
+          artifactPaths: [],
+          allowArtifactRemoval: true,
+          artifactRemovalReason: 'Dropped separate bundle artifact',
+          environment: 'node'
+        },
+        dataRoot: data3
+      });
+      const t3b = m3b.manifestToken as string;
+      verifyDelivery({ workspacePath: ws3, action: 'record_tests', tests: { testerWorkerId: 'ts_2', revisionId: r3b, manifestToken: t3b, summary: 'ok', suites: [{ name: 's', kind: 'regression', requirementIds: ['REQ-01'], passed: true, details: 'ok' }] }, dataRoot: data3 });
+      verifyDelivery({ workspacePath: ws3, action: 'record_review', review: { reviewType: 'maintainer', reviewerWorkerId: 'mr_2', revisionId: r3b, manifestToken: t3b, verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] }, dataRoot: data3 });
+      const evalDropped = verifyDelivery({ workspacePath: ws3, action: 'evaluate', dataRoot: data3 });
+      assert.equal(evalDropped.verdict, 'OPEN');
+      assert.ok((evalDropped.unmetConditions as string[]).some((msg) => msg.includes('edge_cases')));
+      verifyDelivery({ workspacePath: ws3, action: 'record_review', review: { reviewType: 'edge_cases', reviewerWorkerId: 'ec_2', revisionId: r3b, manifestToken: t3b, verdict: 'approve', productFidelityChecked: true, engineeringEconomyChecked: true, usabilityChecked: true, findings: [] }, dataRoot: data3 });
+      assert.equal(verifyDelivery({ workspacePath: ws3, action: 'evaluate', dataRoot: data3 }).verdict, 'VERIFIED');
     } finally {
       fs.rmSync(tempRoot, { recursive: true, force: true });
     }

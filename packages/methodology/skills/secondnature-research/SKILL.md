@@ -17,13 +17,15 @@ Use this skill when the user specifically requests technical discovery, feasibil
 ## Workflow
 
 1. **Initialize or Attach (`sn_project_init` / `sn_project_status`):**
-   - Call `sn_project_init` with `workspacePath`, verbatim `originalRequest`, `assignmentType: "research"`, and `hasUi: false` (or `true` if researching a UI product), or inspect existing state via `sn_project_status`.
+   - If the workspace already has an active or pending build, inspect it with `sn_project_status` first; do not disturb active worker leases, proposal approval, or build phase.
+   - Otherwise call `sn_project_init` with `workspacePath`, verbatim `originalRequest`, `assignmentType: "research"`, and `hasUi: false` (or `true` if researching a UI product), warning before persisting pasted secrets and offering `sensitiveInputHandling: "redact" | "reject"` when appropriate.
 2. **Delegate Clean Discovery (`researcher`):**
    - Inspect permitted workspace structure, existing conventions, installed runtimes/tooling, uncommitted changes, and missing prerequisites.
    - Compare 2-3 viable approaches against the user's stated constraints, maintenance cost, privacy/security posture, and licensing.
 3. **Record Structured Findings (`sn_record_research`):**
    - Call `sn_record_research` for each distinct topic with `topic`, `conclusion`, dated `sources` (`url`, `title`, `retrievedAt`), `alternatives`, and `constraints`.
-   - If the user answers follow-up preference questions, persist them via `sn_update_brief` (`mode: "clarify"`).
+   - When an active or pending build exists in the workspace, record standalone research with `scope: "standalone"` (the safe isolated default) so the active build is never forced into `CHANGE_REVIEW` or interrupted. Pass `scope: "build"` (or `attachToBuild: true`) ONLY when the user explicitly chooses to attach material findings to the active build.
+   - If the user answers follow-up preference questions for a standalone research session (without an active build), persist them via `sn_update_brief` (`mode: "clarify"`).
 4. **Deliver Concise Research Brief:**
    - Return a plain-language recommendation, compared alternatives with decisive trade-offs, missing prerequisites or host permissions that would require explicit approval, open product questions (if any), and dated primary-source citations.
    - Keep raw search results and command output out of the main chat unless the user asks for them.

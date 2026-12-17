@@ -131,7 +131,7 @@ const SKILL_CODEX_NOTES: Record<string, string> = {
     '',
     '- **Optional `.codex/agents/secondnature-*.toml` & `workspace-write` inheritance caveat:** Under a `workspace-write` parent session (`codex-cli 0.177.4 / 0.178.0`), custom `.codex/agents/*.toml` files declaring `sandbox_mode = "read-only"` inherit `workspace-write` rather than receiving OS-level read-only enforcement. Enforce read-only discipline on discovery, planning, QA, and review roles through role instructions and workspace diff checks.',
     '- **Blind Planner A/B isolation (`collaboration.list_agents`):** Because `collaboration.list_agents` exposes a finished subagent\'s final reply verbatim in `agent_status.completed`, `secondnature-planner-a` and `secondnature-planner-b` must submit all architectural content strictly via `sn_plan_submit`, NEVER call `list_agents` or `send_message`, and return ONLY `{ "slot": "A"|"B", "briefHash": "...", "sealed": true }` as their final reply.',
-    '- **MCP annotations & non-interactive flags:** All 12 `sn_*` tools declare `destructiveHint: false` and `openWorldHint: false`, so they execute directly under `codex exec -s workspace-write -c \'approval_policy="never"\'` without `--approve-for-me` (do not combine `--approve-for-me` with `-s workspace-write`, as Codex rejects that combination).',
+    '- **MCP annotations & non-interactive flags:** All 12 `sn_*` tools declare `readOnlyHint: false` and `openWorldHint: false`; `sn_ticket_claim` declares `destructiveHint: false`, while the 11 tools that can revoke leases, clear evidence, archive runs, overwrite slots, or reopen tickets declare `destructiveHint: true` (with `sn_ticket_upsert` as the sole `idempotentHint: true` tool). Under `codex exec -s workspace-write -c \'approval_policy="never"\'` tools execute without `--approve-for-me` (do not combine `--approve-for-me` with `-s workspace-write`, as Codex rejects that combination).',
     '- **Visual previews & live Visual QA:** Inspect isolated previews and live running deliverables in the Codex desktop browser (or local system browser fallback under Codex CLI). In headless terminal runs without a graphical surface, record `surface: "UNVERIFIED_VISUAL"` honestly rather than fabricating passing visual booleans.'
   ].join('\n')
 };
@@ -465,7 +465,7 @@ export function buildCodexBundle(options: BuildOptions = {}): BuildResult {
   const methodologyDir = path.resolve(options.methodologyDir ?? path.join(repoRoot, 'packages', 'methodology'));
   const assetsDir = path.resolve(options.assetsDir ?? path.join(repoRoot, 'assets'));
   const outputDir = path.resolve(options.outputDir ?? getDefaultBundleOutputDir());
-  const version = options.version ?? pkgMeta.version ?? '0.1.2';
+  const version = options.version ?? pkgMeta.version ?? '0.1.3';
   const marketplaceName = normalizeMarketplaceName(options.marketplaceName) ?? MARKETPLACE_DEFAULT_NAME;
 
   const manifestPath = path.join(methodologyDir, 'manifest.json');

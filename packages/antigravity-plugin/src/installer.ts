@@ -20,7 +20,13 @@ import {
   UpgradeOptions,
   UpgradeResult
 } from './types.js';
-import { atomicWriteFile, isPathInside, readJsonFile, validateAntigravityBundle } from './validation.js';
+import {
+  atomicWriteFile,
+  isPathInside,
+  readJsonFile,
+  runMcpServerStartupCheck,
+  validateAntigravityBundle
+} from './validation.js';
 
 export interface AntigravityInstallLayout {
   mode: InstallMode;
@@ -68,34 +74,22 @@ export function resolveInstallLayout(
   targetDir?: string,
   pluginsDir?: string
 ): AntigravityInstallLayout {
+  if (pluginsDir && targetDir) {
+    throw new Error('Conflicting options: --plugins-dir cannot be combined with --target-dir.');
+  }
+
   let resolvedTarget: string;
   let resolvedPluginsDir: string;
 
   if (pluginsDir) {
     resolvedPluginsDir = path.resolve(pluginsDir);
-    resolvedTarget = path.resolve(targetDir ?? resolvedPluginsDir);
+    resolvedTarget = resolvedPluginsDir;
   } else if (mode === 'global') {
-    if (!targetDir) {
-      resolvedTarget = path.resolve(os.homedir());
-      resolvedPluginsDir = path.join(resolvedTarget, '.gemini', 'config', 'plugins');
-    } else {
-      resolvedTarget = path.resolve(targetDir);
-      if (path.basename(resolvedTarget) === 'plugins') {
-        resolvedPluginsDir = resolvedTarget;
-      } else {
-        resolvedPluginsDir = path.join(resolvedTarget, '.gemini', 'config', 'plugins');
-      }
-    }
+    resolvedTarget = path.resolve(targetDir ?? os.homedir());
+    resolvedPluginsDir = path.join(resolvedTarget, '.gemini', 'config', 'plugins');
   } else {
     resolvedTarget = path.resolve(targetDir ?? process.cwd());
-    if (
-      path.basename(resolvedTarget) === 'plugins' &&
-      path.basename(path.dirname(resolvedTarget)) === '.agents'
-    ) {
-      resolvedPluginsDir = resolvedTarget;
-    } else {
-      resolvedPluginsDir = path.join(resolvedTarget, '.agents', 'plugins');
-    }
+    resolvedPluginsDir = path.join(resolvedTarget, '.agents', 'plugins');
   }
 
   const pluginDir = path.join(resolvedPluginsDir, PLUGIN_NAME);
@@ -418,6 +412,114 @@ function inspectExistingPluginDir(dirPath: string): DirectoryInspection {
   };
 }
 
+function getSystemBoundaryRoots(): Set<string> {
+  const roots = new Set<string>([path.parse(path.resolve('/')).root]);
+  for (const candidate of [os.tmpdir(), os.homedir()]) {
+    if (!candidate) {
+      continue;
+    }
+    const resolved = path.resolve(candidate);
+    roots.add(resolved);
+    try {
+      roots.add(fs.realpathSync(resolved));
+    } catch {}
+  }
+  if (process.platform === 'darwin') {
+    roots.add('/tmp');
+    roots.add('/private/tmp');
+    roots.add('/var');
+    roots.add('/private/var');
+    roots.add('/etc');
+    roots.add('/private/etc');
+  }
+  return roots;
+}
+
+function assertCreatableDirectoryPath(dirPath: string, stopAtDir: string, label: string): void {
+  const resolvedStop = path.resolve(stopAtDir);
+  const resolvedDir = path.resolve(dirPath);
+  if (resolvedDir !== resolvedStop) {
+    if (!isPathInside(resolvedStop, resolvedDir)) {
+      throw new Error(`Refusing to proceed: ${label} path "${resolvedDir}" is outside expected root "${resolvedStop}".`);
+    }
+    let stopStat: fs.Stats | undefined;
+    try {
+      stopStat = fs.statSync(resolvedStop);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        throw error;
+      }
+    }
+    if (stopStat && !stopStat.isDirectory()) {
+      throw new Error(`Refusing to proceed: target root "${resolvedStop}" already exists and is not a directory.`);
+    }
+  }
+  const chain: string[] = [];
+  let cursor = resolvedDir;
+  while (cursor !== resolvedStop) {
+    chain.unshift(cursor);
+    const parent = path.dirname(cursor);
+    if (parent === cursor) {
+      break;
+    }
+    cursor = parent;
+  }
+  for (const segment of chain) {
+    let lstat: fs.Stats;
+    try {
+      lstat = fs.lstatSync(segment);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        continue;
+      }
+      throw error;
+    }
+    if (lstat.isSymbolicLink()) {
+      throw new Error(`Refusing to proceed: ${label} path "${segment}" is a symbolic link.`);
+    }
+    if (!lstat.isDirectory()) {
+      throw new Error(`Refusing to proceed: ${label} path "${segment}" already exists and is not a directory.`);
+    }
+  }
+}
+
+function assertSafePluginsDir(layout: AntigravityInstallLayout, explicitPluginsDir: boolean): void {
+  if (!explicitPluginsDir) {
+    assertCreatableDirectoryPath(layout.pluginsDir, layout.targetDir, 'Antigravity plugins directory');
+    return;
+  }
+  const boundaryRoots = getSystemBoundaryRoots();
+  const chain: string[] = [];
+  let cursor = path.resolve(layout.pluginsDir);
+  while (true) {
+    chain.unshift(cursor);
+    const parent = path.dirname(cursor);
+    if (parent === cursor || boundaryRoots.has(parent)) {
+      break;
+    }
+    cursor = parent;
+  }
+  for (const segment of chain) {
+    let lstat: fs.Stats;
+    try {
+      lstat = fs.lstatSync(segment);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        continue;
+      }
+      throw error;
+    }
+    if (lstat.isSymbolicLink()) {
+      throw new Error(`Refusing to proceed: Antigravity plugins directory path "${segment}" is a symbolic link.`);
+    }
+    if (!lstat.isDirectory()) {
+      throw new Error(
+        `Refusing to proceed: Antigravity plugins directory path "${segment}" already exists and is not a directory.`
+      );
+    }
+  }
+}
+
 function formatOwnershipRejection(
   action: 'install' | 'upgrade' | 'uninstall',
   inspection: DirectoryInspection,
@@ -426,7 +528,7 @@ function formatOwnershipRejection(
   if (inspection.kind === 'secondnature_codex') {
     const guidance =
       mode === 'workspace'
-        ? 'Upgrade Codex to v0.1.2 (which moves Codex repo installs to .codex/plugins/secondnature), or install Antigravity globally (--mode global) or into a separate --plugins-dir.'
+        ? 'Upgrade Codex to v0.1.3 (which moves Codex repo installs to .codex/plugins/secondnature), or install Antigravity globally (--mode global) or into a separate --plugins-dir.'
         : 'Choose a separate --plugins-dir or inspect/move the existing Codex installation manually.';
     return `Refusing to ${action} Secondnature for Antigravity at ${inspection.path}: that directory is owned by Secondnature for Codex. ${guidance}`;
   }
@@ -443,17 +545,20 @@ function formatOwnershipRejection(
   return `Refusing to ${action} Secondnature for Antigravity at ${inspection.path}: ${inspection.detail}. Choose a separate --plugins-dir or --target-dir, or inspect the existing path manually.`;
 }
 
-function findLeftoverStagingArtifacts(parentDir: string): string[] {
-  if (!isRegularDirectoryNoFollow(parentDir)) {
-    return [];
+function findLeftoverRecoveryPaths(parentDirs: string[]): string[] {
+  const found = new Set<string>();
+  const uniqueParents = [...new Set(parentDirs.map((d) => path.resolve(d)))];
+  for (const parentDir of uniqueParents) {
+    if (!isRegularDirectoryNoFollow(parentDir)) {
+      continue;
+    }
+    for (const name of fs.readdirSync(parentDir)) {
+      if (name.startsWith(`.${PLUGIN_NAME}-staging-`) || name.startsWith(`.${PLUGIN_NAME}-backup-`)) {
+        found.add(path.join(parentDir, name));
+      }
+    }
   }
-  return fs
-    .readdirSync(parentDir)
-    .filter(
-      (name) =>
-        name.startsWith(`.${PLUGIN_NAME}-staging-`) || name.startsWith(`.${PLUGIN_NAME}-backup-`)
-    )
-    .sort();
+  return [...found].sort();
 }
 
 function listOtherPlugins(pluginsDir: string): string[] {
@@ -546,7 +651,19 @@ function replacePluginDirectoryAtomically(
   assertNonOverlappingSourceAndTarget(resolvedSource, resolvedTarget);
 
   const parentDir = path.dirname(resolvedTarget);
-  fs.mkdirSync(parentDir, { recursive: true });
+  const createdDirs: string[] = [];
+  let cursor = parentDir;
+  while (!fs.existsSync(cursor)) {
+    createdDirs.unshift(cursor);
+    const nextParent = path.dirname(cursor);
+    if (nextParent === cursor) {
+      break;
+    }
+    cursor = nextParent;
+  }
+  if (createdDirs.length > 0) {
+    fs.mkdirSync(parentDir, { recursive: true });
+  }
 
   const suffix = `${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
   const stagingDir = path.join(parentDir, `.${PLUGIN_NAME}-staging-${suffix}`);
@@ -566,9 +683,6 @@ function replacePluginDirectoryAtomically(
     if (onAfterSwap) {
       onAfterSwap();
     }
-    if (movedExistingToBackup) {
-      fs.rmSync(backupDir, { recursive: true, force: true });
-    }
   } catch (error) {
     if (swappedStagingIntoTarget) {
       try {
@@ -580,9 +694,27 @@ function replacePluginDirectoryAtomically(
         fs.renameSync(backupDir, resolvedTarget);
       } catch {}
     }
+    try {
+      fs.rmSync(stagingDir, { recursive: true, force: true });
+    } catch {}
+    for (const dir of [...createdDirs].reverse()) {
+      removeEmptyDirectoryIfUnused(dir);
+    }
     throw error;
   } finally {
-    fs.rmSync(stagingDir, { recursive: true, force: true });
+    try {
+      fs.rmSync(stagingDir, { recursive: true, force: true });
+    } catch {}
+  }
+
+  if (movedExistingToBackup) {
+    try {
+      fs.rmSync(backupDir, { recursive: true, force: true });
+    } catch {
+      process.stderr.write(
+        `secondnature-antigravity warning: install/upgrade succeeded, but temporary backup could not be removed automatically; remove manually: ${backupDir}\n`
+      );
+    }
   }
 }
 
@@ -615,6 +747,8 @@ export function installAntigravityPlugin(options: InstallOptions): InstallResult
   if (!validation.valid || !validation.version) {
     throw new Error(`Refusing to install invalid Antigravity plugin bundle:\n- ${validation.issues.join('\n- ')}`);
   }
+
+  assertSafePluginsDir(layout, Boolean(options.pluginsDir));
 
   const existingInspection = inspectExistingPluginDir(layout.pluginDir);
   if (
@@ -658,6 +792,8 @@ export function installAntigravityPlugin(options: InstallOptions): InstallResult
 export function upgradeAntigravityPlugin(options: UpgradeOptions): UpgradeResult {
   const layout = resolveInstallLayout(options.mode, options.targetDir, options.pluginsDir);
   const bundleDir = path.resolve(options.bundleDir ?? getDefaultBundlePluginDir());
+
+  assertSafePluginsDir(layout, Boolean(options.pluginsDir));
 
   const existingInspection = inspectExistingPluginDir(layout.pluginDir);
   if (existingInspection.kind === 'absent') {
@@ -718,6 +854,7 @@ export function upgradeAntigravityPlugin(options: UpgradeOptions): UpgradeResult
 
 export function uninstallAntigravityPlugin(options: UninstallOptions): UninstallResult {
   const layout = resolveInstallLayout(options.mode, options.targetDir, options.pluginsDir);
+  assertSafePluginsDir(layout, Boolean(options.pluginsDir));
   const existingInspection = inspectExistingPluginDir(layout.pluginDir);
   if (
     existingInspection.kind !== 'absent' &&
@@ -729,12 +866,36 @@ export function uninstallAntigravityPlugin(options: UninstallOptions): Uninstall
   const preservedPlugins = listOtherPlugins(layout.pluginsDir);
 
   let removedPlugin = false;
+  const suffix = `${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
+  const backupDir = path.join(path.dirname(layout.pluginDir), `.${PLUGIN_NAME}-backup-uninstall-${suffix}`);
+  let movedToBackup = false;
+
   if (existingInspection.kind === 'secondnature_antigravity') {
-    fs.rmSync(layout.pluginDir, { recursive: true, force: true });
-    removedPlugin = true;
+    try {
+      fs.renameSync(layout.pluginDir, backupDir);
+      movedToBackup = true;
+      removedPlugin = true;
+    } catch (error) {
+      if (movedToBackup && !fs.existsSync(layout.pluginDir) && fs.existsSync(backupDir)) {
+        try {
+          fs.renameSync(backupDir, layout.pluginDir);
+        } catch {}
+      }
+      throw error;
+    }
   }
 
-  if (layout.mode === 'workspace') {
+  if (movedToBackup) {
+    try {
+      fs.rmSync(backupDir, { recursive: true, force: true });
+    } catch {
+      process.stderr.write(
+        `secondnature-antigravity warning: uninstall succeeded, but temporary backup could not be removed automatically; remove manually: ${backupDir}\n`
+      );
+    }
+  }
+
+  if (layout.mode === 'workspace' && !options.pluginsDir) {
     removeEmptyDirectoryIfUnused(layout.pluginsDir);
     if (path.basename(path.dirname(layout.pluginsDir)) === '.agents') {
       removeEmptyDirectoryIfUnused(path.dirname(layout.pluginsDir));
@@ -755,27 +916,36 @@ export function uninstallAntigravityPlugin(options: UninstallOptions): Uninstall
 export function runDoctor(options: DoctorOptions = {}): DoctorReport {
   if (options.pluginDir) {
     const resolvedPluginDir = path.resolve(options.pluginDir);
+    const recoveryPaths = findLeftoverRecoveryPaths([path.dirname(resolvedPluginDir)]);
     const { pluginDirName, customizationLink } = formatCustomizationLink(resolvedPluginDir);
     let lstat: fs.Stats | undefined;
     try {
       lstat = fs.lstatSync(resolvedPluginDir);
     } catch {}
     if (!lstat) {
+      const checks: DoctorCheck[] = [
+        {
+          name: 'plugin-directory',
+          passed: false,
+          detail: `Plugin directory not found at ${resolvedPluginDir}`
+        }
+      ];
+      const issues: string[] = [`Plugin directory not found at ${resolvedPluginDir}`];
+      if (recoveryPaths.length > 0) {
+        const recDetail = `Found interrupted-install recovery artifact(s) near missing target: ${recoveryPaths.join(', ')}. Inspect and manually restore or delete these directories; doctor will not auto-delete or execute unverified files.`;
+        checks.push({ name: 'recovery-artifacts', passed: false, detail: recDetail });
+        issues.push(recDetail);
+      }
       return {
-        status: 'unavailable',
+        status: recoveryPaths.length > 0 ? 'issues' : 'unavailable',
         pluginDir: resolvedPluginDir,
         pluginDirName,
         customizationLink,
         skills: [],
         agents: [],
-        checks: [
-          {
-            name: 'plugin-directory',
-            passed: false,
-            detail: `Plugin directory not found at ${resolvedPluginDir}`
-          }
-        ],
-        issues: [`Plugin directory not found at ${resolvedPluginDir}`]
+        ...(recoveryPaths.length > 0 ? { recoveryPaths } : {}),
+        checks,
+        issues
       };
     }
     if (lstat.isSymbolicLink() || !lstat.isDirectory()) {
@@ -787,6 +957,7 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
         customizationLink,
         skills: [],
         agents: [],
+        ...(recoveryPaths.length > 0 ? { recoveryPaths } : {}),
         checks: [{ name: 'plugin-directory', passed: false, detail }],
         issues: [detail]
       };
@@ -796,8 +967,22 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
       runAgyValidate: options.runAgyValidate,
       agyBinary: options.agyBinary
     });
+    const checks = [...validation.checks];
+    const issues = [...validation.issues];
+    if (recoveryPaths.length > 0) {
+      const detail = `Found leftover interrupted-install directories: ${recoveryPaths.join(', ')}. Inspect and manually restore or remove them.`;
+      checks.push({ name: 'staging-hygiene', passed: false, detail });
+      issues.push(detail);
+    }
+    if (validation.valid && validation.mcpServerCommand) {
+      const startup = runMcpServerStartupCheck(resolvedPluginDir, validation.mcpServerCommand);
+      checks.push(startup);
+      if (!startup.passed) {
+        issues.push(startup.detail);
+      }
+    }
     return {
-      status: validation.issues.length === 0 ? 'available' : 'issues',
+      status: issues.length === 0 ? 'available' : 'issues',
       pluginDir: resolvedPluginDir,
       pluginDirName,
       customizationLink,
@@ -806,39 +991,18 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
       agents: validation.agents,
       rulesBytes: validation.rulesBytes,
       mcpServerCommand: validation.mcpServerCommand,
-      checks: validation.checks,
-      issues: validation.issues
+      ...(recoveryPaths.length > 0 ? { recoveryPaths } : {}),
+      checks,
+      issues
     };
   }
 
   const mode: InstallMode = options.mode ?? 'global';
   const layout = resolveInstallLayout(mode, options.targetDir, options.pluginsDir);
-  const inspection = inspectExistingPluginDir(layout.pluginDir);
-
-  if (inspection.kind === 'absent') {
-    return {
-      status: 'unavailable',
-      mode,
-      targetDir: layout.targetDir,
-      pluginsDir: layout.pluginsDir,
-      pluginDir: layout.pluginDir,
-      pluginDirName: layout.pluginDirName,
-      customizationLink: layout.customizationLink,
-      skills: [],
-      agents: [],
-      checks: [
-        {
-          name: 'installation-presence',
-          passed: false,
-          detail: `Secondnature is not installed at ${layout.pluginDir}`
-        }
-      ],
-      issues: []
-    };
-  }
-
-  if (inspection.kind !== 'secondnature_antigravity') {
-    const detail = formatOwnershipRejection('install', inspection, mode);
+  try {
+    assertSafePluginsDir(layout, Boolean(options.pluginsDir));
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
     return {
       status: 'issues',
       mode,
@@ -849,8 +1013,65 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
       customizationLink: layout.customizationLink,
       skills: [],
       agents: [],
-      checks: [{ name: 'installation-ownership', passed: false, detail }],
+      checks: [{ name: 'path-safety', passed: false, detail }],
       issues: [detail]
+    };
+  }
+  const recoveryPaths = findLeftoverRecoveryPaths([layout.pluginsDir]);
+  const inspection = inspectExistingPluginDir(layout.pluginDir);
+
+  if (inspection.kind === 'absent') {
+    const checks: DoctorCheck[] = [
+      {
+        name: 'installation-presence',
+        passed: false,
+        detail: `Secondnature is not installed at ${layout.pluginDir}`
+      }
+    ];
+    const issues: string[] = [];
+    if (recoveryPaths.length > 0) {
+      const recDetail = `Found interrupted-install recovery artifact(s) even though target plugin directory is absent: ${recoveryPaths.join(', ')}. Inspect the backup/staging directory and manually restore or delete it; doctor does not auto-delete or execute unverified recovery files.`;
+      checks.push({ name: 'recovery-artifacts', passed: false, detail: recDetail });
+      issues.push(recDetail);
+    }
+    return {
+      status: recoveryPaths.length > 0 ? 'issues' : 'unavailable',
+      mode,
+      targetDir: layout.targetDir,
+      pluginsDir: layout.pluginsDir,
+      pluginDir: layout.pluginDir,
+      pluginDirName: layout.pluginDirName,
+      customizationLink: layout.customizationLink,
+      skills: [],
+      agents: [],
+      ...(recoveryPaths.length > 0 ? { recoveryPaths } : {}),
+      checks,
+      issues
+    };
+  }
+
+  if (inspection.kind !== 'secondnature_antigravity') {
+    const detail = formatOwnershipRejection('install', inspection, mode);
+    const checks: DoctorCheck[] = [{ name: 'installation-ownership', passed: false, detail }];
+    const issues: string[] = [detail];
+    if (recoveryPaths.length > 0) {
+      const recDetail = `Found leftover interrupted-install directories: ${recoveryPaths.join(', ')}`;
+      checks.push({ name: 'recovery-artifacts', passed: false, detail: recDetail });
+      issues.push(recDetail);
+    }
+    return {
+      status: 'issues',
+      mode,
+      targetDir: layout.targetDir,
+      pluginsDir: layout.pluginsDir,
+      pluginDir: layout.pluginDir,
+      pluginDirName: layout.pluginDirName,
+      customizationLink: layout.customizationLink,
+      skills: [],
+      agents: [],
+      ...(recoveryPaths.length > 0 ? { recoveryPaths } : {}),
+      checks,
+      issues
     };
   }
 
@@ -863,9 +1084,8 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
   ];
   const issues: string[] = [];
 
-  const leftoverArtifacts = findLeftoverStagingArtifacts(layout.pluginsDir);
-  if (leftoverArtifacts.length > 0) {
-    const detail = `Found leftover interrupted-install directories in ${layout.pluginsDir}: ${leftoverArtifacts.join(', ')}`;
+  if (recoveryPaths.length > 0) {
+    const detail = `Found leftover interrupted-install directories in ${layout.pluginsDir}: ${recoveryPaths.join(', ')}`;
     checks.push({ name: 'staging-hygiene', passed: false, detail });
     issues.push(detail);
   }
@@ -876,6 +1096,14 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
   });
   checks.push(...validation.checks);
   issues.push(...validation.issues);
+
+  if (validation.valid && validation.mcpServerCommand) {
+    const startup = runMcpServerStartupCheck(layout.pluginDir, validation.mcpServerCommand);
+    checks.push(startup);
+    if (!startup.passed) {
+      issues.push(startup.detail);
+    }
+  }
 
   const recordPath = path.join(layout.pluginDir, INSTALL_RECORD_FILENAME);
   if (fs.existsSync(recordPath)) {
@@ -920,6 +1148,7 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
     agents: validation.agents,
     rulesBytes: validation.rulesBytes,
     mcpServerCommand: validation.mcpServerCommand,
+    ...(recoveryPaths.length > 0 ? { recoveryPaths } : {}),
     checks,
     issues
   };

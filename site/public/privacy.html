@@ -27,6 +27,7 @@
         <a href="/#demo">Demo</a>
         <a href="/#guardrails">Guardrails</a>
         <a href="/#install">Install</a>
+        <a href="/#customize">Customize</a>
         <a href="/support">Support</a>
       </nav>
 
@@ -83,6 +84,9 @@
           <p>
             Records resolve from explicit <code>dataRoot</code>, <code>$SECONDNATURE_DATA_DIR</code>, <code>$PLUGIN_DATA</code>, or <code>~/.local/share/secondnature/projects/&lt;repo-hash&gt;/</code>. Before creating any directory, lock, preview, archive, or record, <code>secondnature-core</code> validates that the resolved path (including across symlinks and non-existing descendants) does not reside inside your workspace, containing Git worktree, or <code>.git</code> directory — returning <code>UNSAFE_DATA_ROOT</code> rather than writing there, and never deleting or silently moving legacy files.
           </p>
+          <p>
+            <strong>Sensitive input notice:</strong> Because <code>brief.md</code>, <code>decisions.md</code>, and <code>tasks.json</code> persist your request, requirement, and research text locally, avoid pasting passwords, API keys, or private tokens into prompts. On <code>sn_project_init</code>, <code>sn_update_brief</code>, and <code>sn_record_research</code>, you can pass explicit <code>sensitiveInputHandling: "redact"</code> (replaces detected secret patterns — including prefixed env vars, JSON-quoted secrets, and credentialed URIs — with deterministic placeholders while recording a redaction notice) or <code>"reject"</code> so you can resubmit sanitized input without silently distorting intent. Other tool fields (such as plan or ticket text) are not automatically scanned, so keep credentials out of prompts and tool arguments altogether.
+          </p>
         </section>
 
         <section class="doc-card">
@@ -91,17 +95,17 @@
             Local workflow records persist on your computer only for as long as you keep them. Uninstalling either host plugin intentionally preserves your local project records, unrelated plugins, host configs (such as <code>~/.gemini/config/config.json</code>), and any <code>SECONDNATURE.md</code> file so you never lose work accidentally.
           </p>
           <p>
-            You can inspect the exact storage path with <code>sn_project_status</code> and remove state at any time by deleting a single folder under <code>projects/&lt;repo-hash&gt;/</code> or deleting your configured Secondnature data directory (for example, <code>~/.local/share/secondnature</code>, <code>$SECONDNATURE_DATA_DIR</code>, or the host’s <code>$PLUGIN_DATA</code> folder).
+            To delete records for one workspace safely, inspect the exact confirmed directory returned by <code>sn_project_status</code> at <code>status.storage.recordsDir</code> (for example, <code>.../projects/&lt;repo-hash&gt;/</code>) and remove only that project-specific folder. <strong>Do not blindly delete a shared root directory</strong> (such as <code>~/.local/share/secondnature</code>, <code>$SECONDNATURE_DATA_DIR</code>, or the host’s <code>$PLUGIN_DATA</code> folder) unless you intentionally want to erase workflow history for every project stored under that root.
           </p>
         </section>
 
         <section class="doc-card">
           <h2>4. Coding host and third-party handling</h2>
           <p>
-            Secondnature runs inside your chosen coding host (such as OpenAI Codex / ChatGPT Desktop or Google Antigravity). Model prompts, tool call payloads, workspace reads, and account usage are processed by that host under its own privacy policy, terms, and workspace retention settings.
+            Secondnature runs inside your chosen coding host (such as OpenAI Codex / ChatGPT Desktop or Google Antigravity). Model prompts, tool call payloads, workspace reads, and account usage are processed by that host and its model providers under the host’s own privacy policy, terms, and workspace retention settings.
           </p>
           <p>
-            Secondnature charges no additional subscription and never requests, stores, or transmits provider API keys, billing credentials, or third-party tokens. Standard host model usage still applies.
+            Secondnature requires no Secondnature account, separate subscription, or Secondnature-managed API key, and never transmits data to a Secondnature server. However, any secrets or credentials that you paste directly into a prompt are processed by your coding host and persisted locally in <code>brief.md</code>/<code>tasks.json</code> unless excluded or redacted via <code>sensitiveInputHandling</code>. Standard host model usage still applies.
           </p>
         </section>
 

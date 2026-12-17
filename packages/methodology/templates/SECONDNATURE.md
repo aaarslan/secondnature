@@ -60,5 +60,5 @@ A specification sheet tailors craft style, stack preferences, and bounded limits
 - Optional explicit overrides (omit when using `strict` or `adaptive` directly; when present, they override the preset above and switch the effective profile to `custom` unless they match `strict` or `adaptive` exactly):
   - `Comments in generated code: none | minimal | allowed` (`none` keeps only mandatory legal headers, shebangs, and compiler/linter directives)
   - `Testing timing: end of initial implementation phase | continuous`
-- Supported workflow toggles — replace `always require` with `skip` only when intentionally opting out for a specialized workspace
+- Supported workflow toggles — replace `always require` with `skip` (or `false`) only when intentionally opting out for a specialized workspace; when `Independent plans: skip` (`requireIndependentPlans: false`), record the single chosen architecture directly via `sn_plan_finalize(action="record_review", decision="single_plan")` without dispatching blind Planner A / Planner B
 - Hard safety ceilings enforced by `secondnature-core` — concurrent workers `1-10`, delegation depth `1-4`, correction attempts `1-5` per issue, project reopens `1-15`, disk growth `32-2048 MB`, preview size `1-100 MB`, lease TTL `60-7200 s`

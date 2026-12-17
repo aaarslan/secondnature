@@ -5,6 +5,7 @@ import path from 'node:path';
 import { getDefaultBundlePluginDir } from './bundle.js';
 import {
   AGENT_MANAGED_MARKER,
+  AgentConflict,
   DoctorCheck,
   DoctorOptions,
   DoctorReport,
@@ -31,11 +32,11 @@ import {
   isPathInside,
   normalizeMarketplaceName,
   readJsonFile,
+  runMcpServerStartupCheck,
   sha256Hex,
   validatePluginBundle
 } from './validation.js';
 
-const SECONDNATURE_AGENT_NAME_PATTERN = new RegExp(`^name\\s*=\\s*"${PLUGIN_NAME}-[^"]+"\\s*$`, 'm');
 const PLUGIN_PREFIX_PATTERN = new RegExp(`^${PLUGIN_NAME}-`);
 const ANTIGRAVITY_SCHEMA_URL = 'https://antigravity.google/schemas/v1/plugin.json';
 
@@ -71,18 +72,124 @@ interface DirectoryInspection {
   version?: string;
 }
 
+type AgentFileClassification =
+  | 'absent'
+  | 'clean_tracked'
+  | 'modified_tracked'
+  | 'untracked_marker_copy'
+  | 'untracked_collision';
+
+interface FileBackupEntry {
+  filePath: string;
+  existed: boolean;
+  bytes?: Buffer;
+  mode?: number;
+}
+
+class FileRollbackJournal {
+  private readonly fileBackups = new Map<string, FileBackupEntry>();
+  private readonly createdDirs: string[] = [];
+
+  recordFileBeforeMutation(filePath: string): void {
+    const resolved = path.resolve(filePath);
+    if (this.fileBackups.has(resolved)) {
+      return;
+    }
+    try {
+      const lstat = fs.lstatSync(resolved);
+      if (lstat.isFile() && !lstat.isSymbolicLink()) {
+        this.fileBackups.set(resolved, {
+          filePath: resolved,
+          existed: true,
+          bytes: fs.readFileSync(resolved),
+          mode: lstat.mode & 0o777
+        });
+        return;
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        this.fileBackups.set(resolved, { filePath: resolved, existed: false });
+        return;
+      }
+      throw error;
+    }
+    this.fileBackups.set(resolved, { filePath: resolved, existed: false });
+  }
+
+  ensureDirectory(dirPath: string): void {
+    const resolved = path.resolve(dirPath);
+    const missingChain: string[] = [];
+    let cursor = resolved;
+    while (!fs.existsSync(cursor)) {
+      missingChain.push(cursor);
+      const parent = path.dirname(cursor);
+      if (parent === cursor) {
+        break;
+      }
+      cursor = parent;
+    }
+    if (missingChain.length > 0) {
+      fs.mkdirSync(resolved, { recursive: true });
+      for (const created of missingChain.reverse()) {
+        if (!this.createdDirs.includes(created)) {
+          this.createdDirs.push(created);
+        }
+      }
+    }
+  }
+
+  rollback(): void {
+    const entries = [...this.fileBackups.values()].reverse();
+    for (const entry of entries) {
+      try {
+        if (entry.existed && entry.bytes !== undefined) {
+          atomicWriteFile(entry.filePath, entry.bytes, entry.mode);
+        } else if (!entry.existed && fs.existsSync(entry.filePath)) {
+          fs.unlinkSync(entry.filePath);
+        }
+      } catch {}
+    }
+    for (const dir of [...this.createdDirs].reverse()) {
+      removeEmptyDirectoryIfUnused(dir);
+    }
+  }
+}
+
+function resolveComparablePath(targetPath: string): string {
+  const resolved = path.resolve(targetPath);
+  try {
+    return fs.realpathSync(resolved);
+  } catch {
+    const trailing: string[] = [];
+    let cursor = resolved;
+    while (true) {
+      const parent = path.dirname(cursor);
+      if (parent === cursor) {
+        return resolved;
+      }
+      trailing.unshift(path.basename(cursor));
+      cursor = parent;
+      try {
+        const realBase = fs.realpathSync(cursor);
+        return path.join(realBase, ...trailing);
+      } catch {}
+    }
+  }
+}
+
 function resolveInstallLayout(mode: InstallMode, targetDir?: string): InstallLayout {
   const resolvedTarget = path.resolve(targetDir ?? (mode === 'personal' ? os.homedir() : process.cwd()));
   const agentsPluginsDir = path.join(resolvedTarget, '.agents', 'plugins');
   const codexPluginsDir = path.join(resolvedTarget, '.codex', 'plugins');
   if (mode === 'repo') {
+    const targetIsHome = resolveComparablePath(resolvedTarget) === resolveComparablePath(os.homedir());
     return {
       mode,
       targetDir: resolvedTarget,
       agentsPluginsDir,
       marketplacePath: path.join(agentsPluginsDir, 'marketplace.json'),
       pluginDir: path.join(codexPluginsDir, PLUGIN_NAME),
-      legacyPluginDir: path.join(agentsPluginsDir, PLUGIN_NAME),
+      ...(targetIsHome ? {} : { legacyPluginDir: path.join(agentsPluginsDir, PLUGIN_NAME) }),
       codexAgentsDir: path.join(resolvedTarget, '.codex', 'agents'),
       marketplaceRelativePluginPath: `./.codex/plugins/${PLUGIN_NAME}`
     };
@@ -96,6 +203,39 @@ function resolveInstallLayout(mode: InstallMode, targetDir?: string): InstallLay
     codexAgentsDir: path.join(resolvedTarget, '.codex', 'agents'),
     marketplaceRelativePluginPath: `./.agents/plugins/${PLUGIN_NAME}`
   };
+}
+
+function pathEntryExistsNoFollow(targetPath: string): boolean {
+  try {
+    fs.lstatSync(targetPath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isLegacyRepoCodexInspection(
+  inspection: DirectoryInspection | undefined,
+  targetDir: string,
+  marketplaceCatalog?: MarketplaceCatalog
+): boolean {
+  if (!inspection || inspection.kind !== 'secondnature_codex') {
+    return false;
+  }
+  if (inspection.record) {
+    return inspection.record.mode === 'repo';
+  }
+  const isGitRepo = pathEntryExistsNoFollow(path.join(targetDir, '.git'));
+  if (!isGitRepo || !marketplaceCatalog) {
+    return false;
+  }
+  const legacyResolved = resolveComparablePath(inspection.path);
+  return (marketplaceCatalog.plugins ?? []).some(
+    (plugin) =>
+      Boolean(plugin) &&
+      plugin.name === PLUGIN_NAME &&
+      resolveMarketplaceEntryTarget(targetDir, plugin) === legacyResolved
+  );
 }
 
 function isRegularFileNoFollow(filePath: string): boolean {
@@ -113,6 +253,98 @@ function isRegularDirectoryNoFollow(dirPath: string): boolean {
     return stat.isDirectory() && !stat.isSymbolicLink();
   } catch {
     return false;
+  }
+}
+
+function assertCreatableDirectoryPath(dirPath: string, stopAtDir: string, label: string): void {
+  const resolvedStop = path.resolve(stopAtDir);
+  const resolvedDir = path.resolve(dirPath);
+  if (resolvedDir !== resolvedStop) {
+    if (!isPathInside(resolvedStop, resolvedDir)) {
+      throw new Error(`Refusing to proceed: ${label} path "${resolvedDir}" is outside expected root "${resolvedStop}".`);
+    }
+    let stopStat: fs.Stats | undefined;
+    try {
+      stopStat = fs.statSync(resolvedStop);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        throw error;
+      }
+    }
+    if (stopStat && !stopStat.isDirectory()) {
+      throw new Error(`Refusing to proceed: target root "${resolvedStop}" already exists and is not a directory.`);
+    }
+  }
+  const chain: string[] = [];
+  let cursor = resolvedDir;
+  while (cursor !== resolvedStop) {
+    chain.unshift(cursor);
+    const parent = path.dirname(cursor);
+    if (parent === cursor) {
+      break;
+    }
+    cursor = parent;
+  }
+  for (const segment of chain) {
+    let lstat: fs.Stats;
+    try {
+      lstat = fs.lstatSync(segment);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        continue;
+      }
+      throw error;
+    }
+    if (lstat.isSymbolicLink()) {
+      throw new Error(`Refusing to proceed: ${label} path "${segment}" is a symbolic link.`);
+    }
+    if (!lstat.isDirectory()) {
+      throw new Error(`Refusing to proceed: ${label} path "${segment}" already exists and is not a directory.`);
+    }
+  }
+}
+
+function preflightInstallDestinations(
+  layout: InstallLayout,
+  bundleDir: string,
+  willSyncAgents: boolean
+): void {
+  assertCreatableDirectoryPath(path.dirname(layout.pluginDir), layout.targetDir, 'plugin parent');
+  assertCreatableDirectoryPath(layout.agentsPluginsDir, layout.targetDir, 'marketplace parent');
+
+  try {
+    const mStat = fs.lstatSync(layout.marketplacePath);
+    if (mStat.isSymbolicLink() || !mStat.isFile()) {
+      throw new Error(
+        `Refusing to proceed: marketplace path "${layout.marketplacePath}" is not a regular file.`
+      );
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      throw error;
+    }
+  }
+
+  if (willSyncAgents) {
+    assertCreatableDirectoryPath(layout.codexAgentsDir, layout.targetDir, 'Codex agents directory');
+    const templatesDir = path.join(bundleDir, 'agent-templates');
+    if (isRegularDirectoryNoFollow(templatesDir) && isRegularDirectoryNoFollow(layout.codexAgentsDir)) {
+      for (const name of fs.readdirSync(templatesDir).filter((n) => n.endsWith('.toml'))) {
+        const dst = path.join(layout.codexAgentsDir, name);
+        try {
+          const stat = fs.lstatSync(dst);
+          if (stat.isSymbolicLink() || stat.isDirectory()) {
+            throw new Error(
+              `Refusing to proceed: agent destination "${dst}" is a directory or symbolic link.`
+            );
+          }
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+            throw error;
+          }
+        }
+      }
+    }
   }
 }
 
@@ -244,12 +476,41 @@ function inspectExistingPluginDir(dirPath: string): DirectoryInspection {
     }
 
     if (recordHost === 'codex') {
-      if (raw.installedAgents !== undefined && !Array.isArray(raw.installedAgents)) {
-        return {
-          kind: 'malformed_record',
-          path: dirPath,
-          detail: `${INSTALL_RECORD_FILENAME} at ${recordPath} has invalid installedAgents field`
-        };
+      if (raw.installedAgents !== undefined) {
+        if (!Array.isArray(raw.installedAgents)) {
+          return {
+            kind: 'malformed_record',
+            path: dirPath,
+            detail: `${INSTALL_RECORD_FILENAME} at ${recordPath} has invalid installedAgents field`
+          };
+        }
+        for (const item of raw.installedAgents) {
+          if (typeof item !== 'object' || item === null || Array.isArray(item)) {
+            return {
+              kind: 'malformed_record',
+              path: dirPath,
+              detail: `${INSTALL_RECORD_FILENAME} at ${recordPath} has malformed installedAgents entry`
+            };
+          }
+          const rec = item as Record<string, unknown>;
+          const validFilename =
+            typeof rec.filename === 'string' &&
+            rec.filename.length > 0 &&
+            rec.filename === path.basename(rec.filename) &&
+            !rec.filename.includes('/') &&
+            !rec.filename.includes('\\') &&
+            rec.filename !== '.' &&
+            rec.filename !== '..';
+          const validRoleId = typeof rec.roleId === 'string' && rec.roleId.trim().length > 0;
+          const validSha = typeof rec.sha256 === 'string' && /^[a-f0-9]{64}$/i.test(rec.sha256);
+          if (!validFilename || !validRoleId || !validSha) {
+            return {
+              kind: 'malformed_record',
+              path: dirPath,
+              detail: `${INSTALL_RECORD_FILENAME} at ${recordPath} has malformed installedAgents entry`
+            };
+          }
+        }
       }
       parsedRecord = raw as unknown as InstallRecord;
     }
@@ -438,17 +699,20 @@ function formatOwnershipRejection(
   return `Refusing to ${action} Secondnature for Codex at ${inspection.path}: ${inspection.detail}. ${alternative}`;
 }
 
-function findLeftoverStagingArtifacts(parentDir: string): string[] {
-  if (!isRegularDirectoryNoFollow(parentDir)) {
-    return [];
+function findLeftoverRecoveryPaths(parentDirs: string[]): string[] {
+  const found = new Set<string>();
+  const uniqueParents = [...new Set(parentDirs.map((d) => path.resolve(d)))];
+  for (const parentDir of uniqueParents) {
+    if (!isRegularDirectoryNoFollow(parentDir)) {
+      continue;
+    }
+    for (const name of fs.readdirSync(parentDir)) {
+      if (name.startsWith(`.${PLUGIN_NAME}-staging-`) || name.startsWith(`.${PLUGIN_NAME}-backup-`)) {
+        found.add(path.join(parentDir, name));
+      }
+    }
   }
-  return fs
-    .readdirSync(parentDir)
-    .filter(
-      (name) =>
-        name.startsWith(`.${PLUGIN_NAME}-staging-`) || name.startsWith(`.${PLUGIN_NAME}-backup-`)
-    )
-    .sort();
+  return [...found].sort();
 }
 
 function copyDirectoryPreservingPermissions(srcDir: string, dstDir: string): void {
@@ -513,24 +777,31 @@ function assertNonOverlappingSourceAndTarget(sourceBundleDir: string, targetPlug
   }
 }
 
-function replacePluginDirectoryAtomically(
+function executeTransactionalPluginSwap(
   sourceBundleDir: string,
   targetPluginDir: string,
   initialRecord: InstallRecord,
-  onAfterSwap?: () => void
+  legacyDirToRemove: string | undefined,
+  onAfterSwap: (journal: FileRollbackJournal) => void
 ): void {
   const resolvedSource = path.resolve(sourceBundleDir);
   const resolvedTarget = path.resolve(targetPluginDir);
   assertNonOverlappingSourceAndTarget(resolvedSource, resolvedTarget);
 
+  const journal = new FileRollbackJournal();
   const parentDir = path.dirname(resolvedTarget);
-  fs.mkdirSync(parentDir, { recursive: true });
+  journal.ensureDirectory(parentDir);
 
   const suffix = `${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
   const stagingDir = path.join(parentDir, `.${PLUGIN_NAME}-staging-${suffix}`);
   const backupDir = path.join(parentDir, `.${PLUGIN_NAME}-backup-${suffix}`);
+  const legacyBackupDir = legacyDirToRemove
+    ? path.join(path.dirname(legacyDirToRemove), `.${PLUGIN_NAME}-backup-legacy-${suffix}`)
+    : undefined;
+
   let movedExistingToBackup = false;
   let swappedStagingIntoTarget = false;
+  let movedLegacyToBackup = false;
 
   try {
     copyDirectoryPreservingPermissions(resolvedSource, stagingDir);
@@ -541,13 +812,21 @@ function replacePluginDirectoryAtomically(
     }
     fs.renameSync(stagingDir, resolvedTarget);
     swappedStagingIntoTarget = true;
-    if (onAfterSwap) {
-      onAfterSwap();
-    }
-    if (movedExistingToBackup) {
-      fs.rmSync(backupDir, { recursive: true, force: true });
+
+    onAfterSwap(journal);
+
+    if (legacyDirToRemove && legacyBackupDir && fs.existsSync(legacyDirToRemove)) {
+      fs.renameSync(legacyDirToRemove, legacyBackupDir);
+      movedLegacyToBackup = true;
     }
   } catch (error) {
+    if (movedLegacyToBackup && legacyDirToRemove && legacyBackupDir && fs.existsSync(legacyBackupDir)) {
+      try {
+        if (!fs.existsSync(legacyDirToRemove)) {
+          fs.renameSync(legacyBackupDir, legacyDirToRemove);
+        }
+      } catch {}
+    }
     if (swappedStagingIntoTarget) {
       try {
         fs.rmSync(resolvedTarget, { recursive: true, force: true });
@@ -558,15 +837,53 @@ function replacePluginDirectoryAtomically(
         fs.renameSync(backupDir, resolvedTarget);
       } catch {}
     }
+    try {
+      fs.rmSync(stagingDir, { recursive: true, force: true });
+    } catch {}
+    journal.rollback();
     throw error;
   } finally {
-    fs.rmSync(stagingDir, { recursive: true, force: true });
+    try {
+      fs.rmSync(stagingDir, { recursive: true, force: true });
+    } catch {}
+  }
+
+  const cleanupLeftovers: string[] = [];
+  if (movedExistingToBackup) {
+    try {
+      fs.rmSync(backupDir, { recursive: true, force: true });
+    } catch {
+      cleanupLeftovers.push(backupDir);
+    }
+  }
+  if (movedLegacyToBackup && legacyBackupDir) {
+    try {
+      fs.rmSync(legacyBackupDir, { recursive: true, force: true });
+    } catch {
+      cleanupLeftovers.push(legacyBackupDir);
+    }
+  }
+  if (cleanupLeftovers.length > 0) {
+    process.stderr.write(
+      `secondnature-codex warning: install/upgrade succeeded, but temporary backup could not be removed automatically; remove manually: ${cleanupLeftovers.join(', ')}\n`
+    );
   }
 }
 
 function readExistingMarketplace(marketplacePath: string): MarketplaceCatalog | undefined {
-  if (!fs.existsSync(marketplacePath)) {
-    return undefined;
+  let lstat: fs.Stats;
+  try {
+    lstat = fs.lstatSync(marketplacePath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return undefined;
+    }
+    throw error;
+  }
+  if (lstat.isSymbolicLink() || !lstat.isFile()) {
+    throw new Error(
+      `Refusing to read or modify marketplace file at ${marketplacePath}: path is a symbolic link or not a regular file`
+    );
   }
   const parsed = readJsonFile<unknown>(marketplacePath);
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
@@ -587,22 +904,96 @@ function getMarketplaceCatalogName(catalog?: MarketplaceCatalog): string | undef
   return trimmed || undefined;
 }
 
-function assertMarketplaceNameCompatible(
-  marketplacePath: string,
+function resolveMarketplaceEntryTarget(
+  targetDir: string,
+  entry: MarketplacePluginEntry | undefined
+): string | undefined {
+  if (!entry || entry.source?.source !== 'local' || typeof entry.source?.path !== 'string') {
+    return undefined;
+  }
+  const trimmed = entry.source.path.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  return resolveComparablePath(path.resolve(targetDir, trimmed));
+}
+
+function defaultMarketplaceDisplayName(marketplaceName: string): string {
+  return marketplaceName === MARKETPLACE_DEFAULT_NAME
+    ? MARKETPLACE_DEFAULT_DISPLAY_NAME
+    : `${MARKETPLACE_DEFAULT_DISPLAY_NAME} (${marketplaceName})`;
+}
+
+function isDefaultMarketplaceInterface(
+  iface: MarketplaceCatalog['interface'],
+  marketplaceName: string
+): boolean {
+  if (iface === undefined) {
+    return true;
+  }
+  if (iface === null || typeof iface !== 'object' || Array.isArray(iface)) {
+    return false;
+  }
+  const ifaceKeys = Object.keys(iface);
+  return (
+    ifaceKeys.length === 0 ||
+    (ifaceKeys.length === 1 &&
+      ifaceKeys[0] === 'displayName' &&
+      iface.displayName === defaultMarketplaceDisplayName(marketplaceName))
+  );
+}
+
+function assertMarketplaceOwnershipForWrite(
+  layout: InstallLayout,
   catalog: MarketplaceCatalog | undefined,
-  requestedMarketplaceName: string | undefined
+  ownedPluginDirs: string[],
+  requestedMarketplaceName: string | undefined,
+  createdMarketplace?: boolean
 ): void {
-  if (!catalog || !requestedMarketplaceName) {
+  if (!catalog) {
     return;
   }
-  const existingName = getMarketplaceCatalogName(catalog);
-  const unrelatedNames = (catalog.plugins ?? [])
-    .filter((plugin) => plugin && plugin.name !== PLUGIN_NAME)
-    .map((plugin) => String(plugin.name));
-  if (unrelatedNames.length > 0 && existingName && existingName !== requestedMarketplaceName) {
-    throw new Error(
-      `Existing marketplace.json at ${marketplacePath} uses marketplace name "${existingName}" with unrelated plugins (${unrelatedNames.join(', ')}); omit --marketplace-name to register inside it or choose a separate target directory.`
-    );
+  const ownedSet = new Set(ownedPluginDirs.map((dir) => resolveComparablePath(dir)));
+  for (const plugin of catalog.plugins ?? []) {
+    if (!plugin || plugin.name !== PLUGIN_NAME) {
+      continue;
+    }
+    const entryTarget = resolveMarketplaceEntryTarget(layout.targetDir, plugin);
+    if (!entryTarget || !ownedSet.has(entryTarget)) {
+      const rawSource =
+        typeof plugin.source?.path === 'string'
+          ? plugin.source.path
+          : JSON.stringify(plugin.source ?? null);
+      throw new Error(
+        `Refusing to overwrite foreign marketplace entry "${PLUGIN_NAME}" in ${layout.marketplacePath} pointing to "${rawSource}" (expected ${layout.marketplaceRelativePluginPath}). Inspect marketplace.json or install into a separate --target-dir.`
+      );
+    }
+  }
+  if (requestedMarketplaceName) {
+    const existingName = getMarketplaceCatalogName(catalog);
+    const ownedPresent = (catalog.plugins ?? []).some((plugin) => {
+      if (!plugin || plugin.name !== PLUGIN_NAME) {
+        return false;
+      }
+      const entryTarget = resolveMarketplaceEntryTarget(layout.targetDir, plugin);
+      return entryTarget !== undefined && ownedSet.has(entryTarget);
+    });
+    const unrelatedNames = (catalog.plugins ?? [])
+      .filter((plugin) => plugin && plugin.name !== PLUGIN_NAME)
+      .map((plugin) => String(plugin.name));
+    if (
+      existingName &&
+      existingName !== requestedMarketplaceName &&
+      (!ownedPresent || unrelatedNames.length > 0 || createdMarketplace === false)
+    ) {
+      const reason =
+        unrelatedNames.length > 0
+          ? `with unrelated plugins (${unrelatedNames.join(', ')})`
+          : 'that was not created for this installation';
+      throw new Error(
+        `Existing marketplace.json at ${layout.marketplacePath} uses marketplace name "${existingName}" ${reason}; omit --marketplace-name to register inside it or choose a separate target directory.`
+      );
+    }
   }
 }
 
@@ -641,9 +1032,12 @@ function previewMarketplacePlan(
 
 function upsertMarketplaceEntry(
   layout: InstallLayout,
-  existing?: MarketplaceCatalog,
+  existing: MarketplaceCatalog | undefined,
+  ownedPluginDirs: string[],
+  journal: FileRollbackJournal,
   requestedMarketplaceName?: string,
-  fallbackMarketplaceName?: string
+  fallbackMarketplaceName?: string,
+  createdMarketplace?: boolean
 ): {
   marketplaceName: string;
   preservedPlugins: string[];
@@ -652,15 +1046,15 @@ function upsertMarketplaceEntry(
   const catalog = existing ?? readExistingMarketplace(layout.marketplacePath);
   const entry = createMarketplaceEntry(layout.marketplaceRelativePluginPath);
 
+  journal.ensureDirectory(path.dirname(layout.marketplacePath));
+  journal.recordFileBeforeMutation(layout.marketplacePath);
+
   if (!catalog) {
     const resolvedName = requestedMarketplaceName ?? fallbackMarketplaceName ?? MARKETPLACE_DEFAULT_NAME;
     const freshCatalog: MarketplaceCatalog = {
       name: resolvedName,
       interface: {
-        displayName:
-          resolvedName === MARKETPLACE_DEFAULT_NAME
-            ? MARKETPLACE_DEFAULT_DISPLAY_NAME
-            : `${MARKETPLACE_DEFAULT_DISPLAY_NAME} (${resolvedName})`
+        displayName: defaultMarketplaceDisplayName(resolvedName)
       },
       plugins: [entry]
     };
@@ -672,9 +1066,10 @@ function upsertMarketplaceEntry(
     };
   }
 
-  assertMarketplaceNameCompatible(layout.marketplacePath, catalog, requestedMarketplaceName);
+  assertMarketplaceOwnershipForWrite(layout, catalog, ownedPluginDirs, requestedMarketplaceName, createdMarketplace);
 
   const currentPlugins = catalog.plugins ?? [];
+  const ownedSet = new Set(ownedPluginDirs.map((dir) => resolveComparablePath(dir)));
   const preservedNames = currentPlugins
     .filter((plugin) => plugin && plugin.name !== PLUGIN_NAME)
     .map((plugin) => String(plugin.name));
@@ -682,7 +1077,8 @@ function upsertMarketplaceEntry(
   const nextPlugins: MarketplacePluginEntry[] = [];
   let replaced = false;
   for (const plugin of currentPlugins) {
-    if (plugin && plugin.name === PLUGIN_NAME) {
+    const entryTarget = resolveMarketplaceEntryTarget(layout.targetDir, plugin);
+    if (plugin && plugin.name === PLUGIN_NAME && entryTarget && ownedSet.has(entryTarget)) {
       if (!replaced) {
         nextPlugins.push(entry);
         replaced = true;
@@ -697,9 +1093,19 @@ function upsertMarketplaceEntry(
 
   const existingName = getMarketplaceCatalogName(catalog);
   const resolvedName = requestedMarketplaceName ?? existingName ?? fallbackMarketplaceName ?? MARKETPLACE_DEFAULT_NAME;
+  const shouldUpdateDefaultDisplayName = Boolean(
+    existingName &&
+      resolvedName !== existingName &&
+      catalog.interface &&
+      typeof catalog.interface === 'object' &&
+      !Array.isArray(catalog.interface) &&
+      Object.keys(catalog.interface).length === 1 &&
+      catalog.interface.displayName === defaultMarketplaceDisplayName(existingName)
+  );
   const updatedCatalog: MarketplaceCatalog = {
     ...catalog,
     name: resolvedName,
+    ...(shouldUpdateDefaultDisplayName ? { interface: { displayName: defaultMarketplaceDisplayName(resolvedName) } } : {}),
     plugins: nextPlugins
   };
   atomicWriteFile(layout.marketplacePath, `${JSON.stringify(updatedCatalog, null, 2)}\n`);
@@ -726,6 +1132,8 @@ function removeMarketplaceEntry(
   layout: InstallLayout,
   existing: MarketplaceCatalog | undefined,
   ownedMarketplaceName: string,
+  ownedPluginDirs: string[],
+  journal: FileRollbackJournal,
   createdMarketplace?: boolean
 ): {
   updated: boolean;
@@ -737,21 +1145,42 @@ function removeMarketplaceEntry(
     return { updated: false, removedFile: false, preservedPlugins: [] };
   }
 
+  const ownedSet = new Set(ownedPluginDirs.map((dir) => resolveComparablePath(dir)));
   const currentPlugins = catalog.plugins ?? [];
-  const remaining = currentPlugins.filter((plugin) => !plugin || plugin.name !== PLUGIN_NAME);
-  const preservedPlugins = remaining.map((plugin) => String(plugin.name));
+  const remaining: MarketplacePluginEntry[] = [];
+  let removedOwnedCount = 0;
 
-  if (remaining.length === currentPlugins.length) {
+  for (const plugin of currentPlugins) {
+    const entryTarget = resolveMarketplaceEntryTarget(layout.targetDir, plugin);
+    const isOwnedMatch =
+      Boolean(plugin) &&
+      plugin.name === PLUGIN_NAME &&
+      entryTarget !== undefined &&
+      ownedSet.has(entryTarget);
+    if (isOwnedMatch) {
+      removedOwnedCount += 1;
+    } else {
+      remaining.push(plugin);
+    }
+  }
+
+  const preservedPlugins = remaining.map((plugin) => String(plugin?.name ?? ''));
+  if (removedOwnedCount === 0) {
     return { updated: false, removedFile: false, preservedPlugins };
   }
 
   const standardKeys = new Set(['name', 'interface', 'plugins']);
   const extraKeys = Object.keys(catalog).filter((key) => !standardKeys.has(key));
+  const defaultInterfaceOnly = isDefaultMarketplaceInterface(catalog.interface, ownedMarketplaceName);
   const catalogName = getMarketplaceCatalogName(catalog);
-  const isSecondnatureCatalog =
-    catalogName === ownedMarketplaceName && extraKeys.length === 0 && createdMarketplace !== false;
+  const provenOwnedCatalog =
+    createdMarketplace === true &&
+    catalogName === ownedMarketplaceName &&
+    extraKeys.length === 0 &&
+    defaultInterfaceOnly;
 
-  if (remaining.length === 0 && isSecondnatureCatalog) {
+  journal.recordFileBeforeMutation(layout.marketplacePath);
+  if (remaining.length === 0 && provenOwnedCatalog) {
     fs.unlinkSync(layout.marketplacePath);
     return { updated: true, removedFile: true, preservedPlugins: [] };
   }
@@ -764,41 +1193,47 @@ function removeMarketplaceEntry(
   return { updated: true, removedFile: false, preservedPlugins };
 }
 
-function isSecondnatureOwnedAgentFile(
+function classifyAgentFile(
   filePath: string,
   previousRecords: InstalledAgentRecord[]
-): boolean {
+): { classification: AgentFileClassification; record?: InstalledAgentRecord } {
   if (!isRegularFileNoFollow(filePath)) {
-    return false;
+    return { classification: 'absent' };
   }
-  const content = fs.readFileSync(filePath, 'utf8');
   const filename = path.basename(filePath);
+  const content = fs.readFileSync(filePath, 'utf8');
   const currentHash = sha256Hex(content);
   const matchedRecord = previousRecords.find((rec) => rec.filename === filename);
-  if (matchedRecord && matchedRecord.sha256 === currentHash) {
-    return true;
+  if (matchedRecord) {
+    return {
+      classification: matchedRecord.sha256 === currentHash ? 'clean_tracked' : 'modified_tracked',
+      record: matchedRecord
+    };
   }
-  const hasMarker = content.includes(AGENT_MANAGED_MARKER);
-  const hasSecondnatureName = SECONDNATURE_AGENT_NAME_PATTERN.test(content);
-  return hasMarker && hasSecondnatureName;
+  if (content.includes(AGENT_MANAGED_MARKER)) {
+    return { classification: 'untracked_marker_copy' };
+  }
+  return { classification: 'untracked_collision' };
 }
 
 function syncOptionalAgents(
   bundleDir: string,
   codexAgentsDir: string,
   previousRecords: InstalledAgentRecord[],
-  force: boolean
+  force: boolean,
+  journal: FileRollbackJournal
 ): {
   writtenRecords: InstalledAgentRecord[];
   writtenFiles: string[];
   skippedFiles: string[];
+  agentConflicts: AgentConflict[];
 } {
   const templatesDir = path.join(bundleDir, 'agent-templates');
   if (!fs.existsSync(templatesDir)) {
-    return { writtenRecords: [], writtenFiles: [], skippedFiles: [] };
+    return { writtenRecords: [], writtenFiles: [], skippedFiles: [], agentConflicts: [] };
   }
 
-  fs.mkdirSync(codexAgentsDir, { recursive: true });
+  journal.ensureDirectory(codexAgentsDir);
   const templateFiles = fs
     .readdirSync(templatesDir)
     .filter((name) => name.endsWith('.toml'))
@@ -807,18 +1242,31 @@ function syncOptionalAgents(
   const writtenRecords: InstalledAgentRecord[] = [];
   const writtenFiles: string[] = [];
   const skippedFiles: string[] = [];
+  const agentConflicts: AgentConflict[] = [];
   const activeTemplateNames = new Set(templateFiles);
 
   for (const filename of templateFiles) {
     const srcPath = path.join(templatesDir, filename);
     const dstPath = path.join(codexAgentsDir, filename);
     const content = fs.readFileSync(srcPath, 'utf8');
+    const { classification, record } = classifyAgentFile(dstPath, previousRecords);
 
-    if (fs.existsSync(dstPath) && !isSecondnatureOwnedAgentFile(dstPath, previousRecords) && !force) {
+    if (classification !== 'absent' && classification !== 'clean_tracked' && !force) {
       skippedFiles.push(filename);
+      const detail =
+        classification === 'modified_tracked'
+          ? `Preserved customized Secondnature agent file ${filename} (SHA-256 differs from recorded template). Pass --force to overwrite.`
+          : classification === 'untracked_marker_copy'
+            ? `Preserved untracked agent file ${filename} (not recorded in ${INSTALL_RECORD_FILENAME}, even though it contains the managed marker). Pass --force to overwrite.`
+            : `Preserved colliding non-Secondnature agent file ${filename}. Pass --force to overwrite.`;
+      agentConflicts.push({ filename, reason: classification, detail });
+      if (record) {
+        writtenRecords.push(record);
+      }
       continue;
     }
 
+    journal.recordFileBeforeMutation(dstPath);
     atomicWriteFile(dstPath, content);
     const roleId = filename.replace(PLUGIN_PREFIX_PATTERN, '').replace(/\.toml$/, '');
     writtenRecords.push({
@@ -834,32 +1282,39 @@ function syncOptionalAgents(
       continue;
     }
     const stalePath = path.join(codexAgentsDir, prev.filename);
-    if (fs.existsSync(stalePath) && isSecondnatureOwnedAgentFile(stalePath, previousRecords)) {
+    const { classification } = classifyAgentFile(stalePath, previousRecords);
+    if (classification === 'clean_tracked' || (classification === 'modified_tracked' && force)) {
+      journal.recordFileBeforeMutation(stalePath);
       fs.unlinkSync(stalePath);
+    } else if (classification === 'modified_tracked') {
+      skippedFiles.push(prev.filename);
+      agentConflicts.push({
+        filename: prev.filename,
+        reason: 'modified_tracked',
+        detail: `Preserved retired but user-modified agent file ${prev.filename}. Pass --force to remove.`
+      });
+      writtenRecords.push(prev);
     }
   }
 
-  return { writtenRecords, writtenFiles, skippedFiles };
+  return { writtenRecords, writtenFiles, skippedFiles, agentConflicts };
 }
 
-function findInstalledSecondnatureAgents(
+function findTrackedInstalledAgents(
   codexAgentsDir: string,
   previousRecords: InstalledAgentRecord[]
 ): string[] {
   if (!isRegularDirectoryNoFollow(codexAgentsDir)) {
     return [];
   }
-  const names = new Set<string>();
-  for (const entry of fs.readdirSync(codexAgentsDir)) {
-    if (!entry.endsWith('.toml')) {
-      continue;
-    }
-    const fullPath = path.join(codexAgentsDir, entry);
-    if (isSecondnatureOwnedAgentFile(fullPath, previousRecords)) {
-      names.add(entry);
+  const names: string[] = [];
+  for (const rec of previousRecords) {
+    const fullPath = path.join(codexAgentsDir, rec.filename);
+    if (isRegularFileNoFollow(fullPath)) {
+      names.push(rec.filename);
     }
   }
-  return [...names].sort();
+  return names.sort();
 }
 
 export function installCodexPlugin(options: InstallOptions): InstallResult {
@@ -878,25 +1333,41 @@ export function installCodexPlugin(options: InstallOptions): InstallResult {
     throw new Error(`Refusing to install invalid plugin bundle:\n- ${validation.issues.join('\n- ')}`);
   }
 
+  preflightInstallDestinations(layout, bundleDir, options.withAgents === true);
+
   const primaryInspection = inspectExistingPluginDir(layout.pluginDir);
   if (primaryInspection.kind !== 'absent' && primaryInspection.kind !== 'secondnature_codex') {
     throw new Error(formatOwnershipRejection('install', primaryInspection, layout.mode));
   }
 
+  const existingMarketplace = readExistingMarketplace(layout.marketplacePath);
+
   const legacyInspection =
     layout.legacyPluginDir && primaryInspection.kind === 'absent'
       ? inspectExistingPluginDir(layout.legacyPluginDir)
       : undefined;
-  const migratingLegacyCodex = legacyInspection?.kind === 'secondnature_codex';
-
-  const existingMarketplace = readExistingMarketplace(layout.marketplacePath);
+  const migratingLegacyCodex = isLegacyRepoCodexInspection(
+    legacyInspection,
+    layout.targetDir,
+    existingMarketplace
+  );
   const existingRecord =
     primaryInspection.kind === 'secondnature_codex'
       ? primaryInspection.record
       : migratingLegacyCodex
         ? legacyInspection?.record
         : undefined;
-  assertMarketplaceNameCompatible(layout.marketplacePath, existingMarketplace, requestedMarketplaceName);
+  const ownedPluginDirs = [
+    layout.pluginDir,
+    ...(migratingLegacyCodex && layout.legacyPluginDir ? [layout.legacyPluginDir] : [])
+  ];
+  assertMarketplaceOwnershipForWrite(
+    layout,
+    existingMarketplace,
+    ownedPluginDirs,
+    requestedMarketplaceName,
+    existingRecord?.createdMarketplace
+  );
   const previousAgentRecords = existingRecord?.installedAgents ?? [];
 
   const marketplacePlan = previewMarketplacePlan(
@@ -906,7 +1377,7 @@ export function installCodexPlugin(options: InstallOptions): InstallResult {
   );
   const now = new Date().toISOString();
   const preservedAgentRecords = previousAgentRecords.filter((rec) =>
-    fs.existsSync(path.join(layout.codexAgentsDir, rec.filename))
+    isRegularFileNoFollow(path.join(layout.codexAgentsDir, rec.filename))
   );
   const initialRecord: InstallRecord = {
     pluginName: PLUGIN_NAME,
@@ -931,35 +1402,43 @@ export function installCodexPlugin(options: InstallOptions): InstallResult {
   };
   let installedAgents: string[] = [];
   let skippedAgents: string[] = [];
+  let agentConflicts: AgentConflict[] = [];
 
-  replacePluginDirectoryAtomically(bundleDir, layout.pluginDir, initialRecord, () => {
-    marketplaceUpdate = upsertMarketplaceEntry(
-      layout,
-      existingMarketplace,
-      requestedMarketplaceName,
-      existingRecord?.marketplaceName
-    );
-    if (options.withAgents) {
-      const syncResult = syncOptionalAgents(
-        bundleDir,
-        layout.codexAgentsDir,
-        previousAgentRecords,
-        options.force === true
+  executeTransactionalPluginSwap(
+    bundleDir,
+    layout.pluginDir,
+    initialRecord,
+    migratingLegacyCodex ? layout.legacyPluginDir : undefined,
+    (journal) => {
+      marketplaceUpdate = upsertMarketplaceEntry(
+        layout,
+        existingMarketplace,
+        ownedPluginDirs,
+        journal,
+        requestedMarketplaceName,
+        existingRecord?.marketplaceName,
+        existingRecord?.createdMarketplace
       );
-      installedAgents = syncResult.writtenFiles;
-      skippedAgents = syncResult.skippedFiles;
-      writeInstallRecord(layout.pluginDir, {
-        ...initialRecord,
-        marketplaceName: marketplaceUpdate.marketplaceName,
-        createdMarketplace: existingRecord?.createdMarketplace ?? marketplaceUpdate.createdMarketplace,
-        installedAgents: syncResult.writtenRecords
-      });
+      if (options.withAgents) {
+        const syncResult = syncOptionalAgents(
+          bundleDir,
+          layout.codexAgentsDir,
+          previousAgentRecords,
+          options.force === true,
+          journal
+        );
+        installedAgents = syncResult.writtenFiles;
+        skippedAgents = syncResult.skippedFiles;
+        agentConflicts = syncResult.agentConflicts;
+        writeInstallRecord(layout.pluginDir, {
+          ...initialRecord,
+          marketplaceName: marketplaceUpdate.marketplaceName,
+          createdMarketplace: existingRecord?.createdMarketplace ?? marketplaceUpdate.createdMarketplace,
+          installedAgents: syncResult.writtenRecords
+        });
+      }
     }
-  });
-
-  if (migratingLegacyCodex && layout.legacyPluginDir) {
-    fs.rmSync(layout.legacyPluginDir, { recursive: true, force: true });
-  }
+  );
 
   return {
     action: 'install',
@@ -971,6 +1450,7 @@ export function installCodexPlugin(options: InstallOptions): InstallResult {
     version: validation.version,
     installedAgents,
     skippedAgents,
+    agentConflicts,
     preservedMarketplacePlugins: marketplaceUpdate.preservedPlugins
   };
 }
@@ -980,19 +1460,28 @@ export function upgradeCodexPlugin(options: UpgradeOptions): UpgradeResult {
   const bundleDir = path.resolve(options.bundleDir ?? getDefaultBundlePluginDir());
   const requestedMarketplaceName = normalizeMarketplaceName(options.marketplaceName);
 
+  assertCreatableDirectoryPath(path.dirname(layout.pluginDir), layout.targetDir, 'plugin parent');
+  assertCreatableDirectoryPath(layout.agentsPluginsDir, layout.targetDir, 'marketplace parent');
+
   const primaryInspection = inspectExistingPluginDir(layout.pluginDir);
   let migratingLegacyCodex = false;
   let activeInspection = primaryInspection;
+  let preloadedMarketplace: MarketplaceCatalog | undefined;
+  let marketplaceLoaded = false;
 
   if (primaryInspection.kind === 'absent') {
     if (layout.legacyPluginDir) {
       const legacyInspection = inspectExistingPluginDir(layout.legacyPluginDir);
-      if (legacyInspection.kind === 'secondnature_codex') {
+      if (legacyInspection.kind === 'secondnature_codex' && !legacyInspection.record) {
+        preloadedMarketplace = readExistingMarketplace(layout.marketplacePath);
+        marketplaceLoaded = true;
+      }
+      if (isLegacyRepoCodexInspection(legacyInspection, layout.targetDir, preloadedMarketplace)) {
         migratingLegacyCodex = true;
         activeInspection = legacyInspection;
       } else if (legacyInspection.kind !== 'absent') {
         throw new Error(
-          `Secondnature for Codex is not installed at ${layout.pluginDir}. Found ${legacyInspection.detail} at legacy path ${layout.legacyPluginDir}; left untouched. Run "install" to install Codex into ${layout.pluginDir}.`
+          `Secondnature for Codex is not installed at ${layout.pluginDir}. Found ${legacyInspection.detail} at ${layout.legacyPluginDir}; left untouched. Run "install" to install Codex into ${layout.pluginDir}.`
         );
       } else {
         throw new Error(
@@ -1019,16 +1508,28 @@ export function upgradeCodexPlugin(options: UpgradeOptions): UpgradeResult {
     throw new Error(`Refusing to upgrade with invalid plugin bundle:\n- ${validation.issues.join('\n- ')}`);
   }
 
-  const existingMarketplace = readExistingMarketplace(layout.marketplacePath);
   const existingRecord = activeInspection.record;
-  assertMarketplaceNameCompatible(layout.marketplacePath, existingMarketplace, requestedMarketplaceName);
-  const previousVersion = activeInspection.version;
-
   const previousAgentRecords = existingRecord?.installedAgents ?? [];
-  const existingOwnedAgents = findInstalledSecondnatureAgents(layout.codexAgentsDir, previousAgentRecords);
   const shouldSyncAgents =
-    options.withAgents === true ||
-    (options.withAgents === undefined && (previousAgentRecords.length > 0 || existingOwnedAgents.length > 0));
+    options.withAgents === true || (options.withAgents === undefined && previousAgentRecords.length > 0);
+
+  preflightInstallDestinations(layout, bundleDir, shouldSyncAgents);
+
+  const existingMarketplace = marketplaceLoaded
+    ? preloadedMarketplace
+    : readExistingMarketplace(layout.marketplacePath);
+  const ownedPluginDirs = [
+    layout.pluginDir,
+    ...(migratingLegacyCodex && layout.legacyPluginDir ? [layout.legacyPluginDir] : [])
+  ];
+  assertMarketplaceOwnershipForWrite(
+    layout,
+    existingMarketplace,
+    ownedPluginDirs,
+    requestedMarketplaceName,
+    existingRecord?.createdMarketplace
+  );
+  const previousVersion = activeInspection.version;
 
   const marketplacePlan = previewMarketplacePlan(
     existingMarketplace,
@@ -1059,35 +1560,43 @@ export function upgradeCodexPlugin(options: UpgradeOptions): UpgradeResult {
   };
   let upgradedAgents: string[] = [];
   let skippedAgents: string[] = [];
+  let agentConflicts: AgentConflict[] = [];
 
-  replacePluginDirectoryAtomically(bundleDir, layout.pluginDir, initialRecord, () => {
-    marketplaceUpdate = upsertMarketplaceEntry(
-      layout,
-      existingMarketplace,
-      requestedMarketplaceName,
-      existingRecord?.marketplaceName
-    );
-    if (shouldSyncAgents) {
-      const syncResult = syncOptionalAgents(
-        bundleDir,
-        layout.codexAgentsDir,
-        previousAgentRecords,
-        options.force === true
+  executeTransactionalPluginSwap(
+    bundleDir,
+    layout.pluginDir,
+    initialRecord,
+    migratingLegacyCodex ? layout.legacyPluginDir : undefined,
+    (journal) => {
+      marketplaceUpdate = upsertMarketplaceEntry(
+        layout,
+        existingMarketplace,
+        ownedPluginDirs,
+        journal,
+        requestedMarketplaceName,
+        existingRecord?.marketplaceName,
+        existingRecord?.createdMarketplace
       );
-      upgradedAgents = syncResult.writtenFiles;
-      skippedAgents = syncResult.skippedFiles;
-      writeInstallRecord(layout.pluginDir, {
-        ...initialRecord,
-        marketplaceName: marketplaceUpdate.marketplaceName,
-        createdMarketplace: existingRecord?.createdMarketplace ?? marketplaceUpdate.createdMarketplace,
-        installedAgents: syncResult.writtenRecords
-      });
+      if (shouldSyncAgents) {
+        const syncResult = syncOptionalAgents(
+          bundleDir,
+          layout.codexAgentsDir,
+          previousAgentRecords,
+          options.force === true,
+          journal
+        );
+        upgradedAgents = syncResult.writtenFiles;
+        skippedAgents = syncResult.skippedFiles;
+        agentConflicts = syncResult.agentConflicts;
+        writeInstallRecord(layout.pluginDir, {
+          ...initialRecord,
+          marketplaceName: marketplaceUpdate.marketplaceName,
+          createdMarketplace: existingRecord?.createdMarketplace ?? marketplaceUpdate.createdMarketplace,
+          installedAgents: syncResult.writtenRecords
+        });
+      }
     }
-  });
-
-  if (migratingLegacyCodex && layout.legacyPluginDir) {
-    fs.rmSync(layout.legacyPluginDir, { recursive: true, force: true });
-  }
+  );
 
   return {
     action: 'upgrade',
@@ -1100,6 +1609,7 @@ export function upgradeCodexPlugin(options: UpgradeOptions): UpgradeResult {
     version: validation.version,
     upgradedAgents,
     skippedAgents,
+    agentConflicts,
     preservedMarketplacePlugins: marketplaceUpdate.preservedPlugins
   };
 }
@@ -1107,6 +1617,13 @@ export function upgradeCodexPlugin(options: UpgradeOptions): UpgradeResult {
 export function uninstallCodexPlugin(options: UninstallOptions): UninstallResult {
   const layout = resolveInstallLayout(options.mode, options.targetDir);
   const requestedMarketplaceName = normalizeMarketplaceName(options.marketplaceName);
+
+  assertCreatableDirectoryPath(path.dirname(layout.pluginDir), layout.targetDir, 'plugin parent');
+  assertCreatableDirectoryPath(layout.agentsPluginsDir, layout.targetDir, 'marketplace parent');
+  if (options.withAgents) {
+    assertCreatableDirectoryPath(layout.codexAgentsDir, layout.targetDir, 'Codex agents directory');
+  }
+
   const existingMarketplace = readExistingMarketplace(layout.marketplacePath);
 
   const primaryInspection = inspectExistingPluginDir(layout.pluginDir);
@@ -1117,20 +1634,30 @@ export function uninstallCodexPlugin(options: UninstallOptions): UninstallResult
   const legacyInspection = layout.legacyPluginDir
     ? inspectExistingPluginDir(layout.legacyPluginDir)
     : undefined;
-  const legacyEntry = (existingMarketplace?.plugins ?? []).find(
+  const legacyIsOwnedRepo = isLegacyRepoCodexInspection(
+    legacyInspection,
+    layout.targetDir,
+    existingMarketplace
+  );
+
+  const matchingMarketplaceEntries = (existingMarketplace?.plugins ?? []).filter(
     (plugin) => plugin && plugin.name === PLUGIN_NAME
   );
   const marketplacePointsToLegacy =
     Boolean(layout.legacyPluginDir) &&
-    typeof legacyEntry?.source?.path === 'string' &&
-    path.resolve(layout.targetDir, legacyEntry.source.path) === path.resolve(layout.legacyPluginDir!);
+    matchingMarketplaceEntries.some(
+      (entry) =>
+        resolveMarketplaceEntryTarget(layout.targetDir, entry) ===
+        resolveComparablePath(layout.legacyPluginDir!)
+    );
 
   if (
     primaryInspection.kind === 'absent' &&
     legacyInspection &&
     legacyInspection.kind !== 'absent' &&
-    legacyInspection.kind !== 'secondnature_codex' &&
+    !legacyIsOwnedRepo &&
     legacyInspection.kind !== 'secondnature_antigravity' &&
+    legacyInspection.record?.mode !== 'personal' &&
     marketplacePointsToLegacy
   ) {
     throw new Error(formatOwnershipRejection('uninstall', legacyInspection, layout.mode));
@@ -1139,8 +1666,8 @@ export function uninstallCodexPlugin(options: UninstallOptions): UninstallResult
   const existingRecord =
     primaryInspection.kind === 'secondnature_codex'
       ? primaryInspection.record
-      : legacyInspection?.kind === 'secondnature_codex'
-        ? legacyInspection.record
+      : legacyIsOwnedRepo
+        ? legacyInspection?.record
         : undefined;
   const previousAgentRecords = existingRecord?.installedAgents ?? [];
 
@@ -1160,60 +1687,153 @@ export function uninstallCodexPlugin(options: UninstallOptions): UninstallResult
   }
   const ownedMarketplaceName = requestedMarketplaceName ?? recordedMarketplaceName ?? MARKETPLACE_DEFAULT_NAME;
 
-  let removedPlugin = false;
+  const ownedPluginDirs: string[] = [];
   let effectivePluginDir = layout.pluginDir;
-  if (primaryInspection.kind === 'secondnature_codex') {
-    fs.rmSync(layout.pluginDir, { recursive: true, force: true });
-    removedPlugin = true;
+  const removePrimary = primaryInspection.kind === 'secondnature_codex';
+  const removeLegacy = Boolean(legacyIsOwnedRepo && layout.legacyPluginDir);
+  if (removePrimary) {
+    ownedPluginDirs.push(layout.pluginDir);
   }
-  if (legacyInspection?.kind === 'secondnature_codex' && layout.legacyPluginDir) {
-    fs.rmSync(layout.legacyPluginDir, { recursive: true, force: true });
-    if (!removedPlugin) {
+  if (removeLegacy && layout.legacyPluginDir) {
+    ownedPluginDirs.push(layout.legacyPluginDir);
+    if (!removePrimary) {
       effectivePluginDir = layout.legacyPluginDir;
     }
-    removedPlugin = true;
   }
 
-  const marketplaceResult = removeMarketplaceEntry(
-    layout,
-    existingMarketplace,
-    ownedMarketplaceName,
-    existingRecord?.createdMarketplace
-  );
+  const suffix = `${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
+  const primaryBackupDir = path.join(path.dirname(layout.pluginDir), `.${PLUGIN_NAME}-backup-uninstall-${suffix}`);
+  const legacyBackupDir = layout.legacyPluginDir
+    ? path.join(path.dirname(layout.legacyPluginDir), `.${PLUGIN_NAME}-backup-uninstall-legacy-${suffix}`)
+    : undefined;
+  const journal = new FileRollbackJournal();
+
+  let movedPrimary = false;
+  let movedLegacy = false;
+  let removedPlugin = false;
+  let marketplaceResult: { updated: boolean; removedFile: boolean; preservedPlugins: string[] } = {
+    updated: false,
+    removedFile: false,
+    preservedPlugins: []
+  };
+  const removedAgents: string[] = [];
+  const preservedAgents: string[] = [];
+  const agentConflicts: AgentConflict[] = [];
+
+  try {
+    if (removePrimary) {
+      fs.renameSync(layout.pluginDir, primaryBackupDir);
+      movedPrimary = true;
+      removedPlugin = true;
+    }
+    if (removeLegacy && layout.legacyPluginDir && legacyBackupDir) {
+      fs.renameSync(layout.legacyPluginDir, legacyBackupDir);
+      movedLegacy = true;
+      removedPlugin = true;
+    }
+
+    marketplaceResult = removeMarketplaceEntry(
+      layout,
+      existingMarketplace,
+      ownedMarketplaceName,
+      ownedPluginDirs,
+      journal,
+      existingRecord?.createdMarketplace
+    );
+
+    if (isRegularDirectoryNoFollow(layout.codexAgentsDir)) {
+      const candidateNames = new Set<string>(previousAgentRecords.map((rec) => rec.filename));
+      for (const entry of fs.readdirSync(layout.codexAgentsDir)) {
+        if (entry.endsWith('.toml')) {
+          candidateNames.add(entry);
+        }
+      }
+
+      for (const filename of [...candidateNames].sort()) {
+        const fullPath = path.join(layout.codexAgentsDir, filename);
+        if (!pathEntryExistsNoFollow(fullPath)) {
+          continue;
+        }
+        const { classification } = classifyAgentFile(fullPath, previousAgentRecords);
+        if (options.withAgents) {
+          if (classification === 'clean_tracked') {
+            journal.recordFileBeforeMutation(fullPath);
+            fs.unlinkSync(fullPath);
+            removedAgents.push(filename);
+          } else if (classification === 'modified_tracked' && options.force === true) {
+            journal.recordFileBeforeMutation(fullPath);
+            fs.unlinkSync(fullPath);
+            removedAgents.push(filename);
+          } else {
+            preservedAgents.push(filename);
+            if (classification === 'modified_tracked') {
+              agentConflicts.push({
+                filename,
+                reason: 'modified_tracked',
+                detail: `Preserved user-modified tracked agent file ${filename} at ${fullPath}. Remove it manually if unwanted (--with-agents --force only applies while ${INSTALL_RECORD_FILENAME} is present before uninstalling).`
+              });
+            } else if (classification === 'untracked_marker_copy') {
+              agentConflicts.push({
+                filename,
+                reason: 'untracked_marker_copy',
+                detail: `Preserved untracked agent copy ${filename} at ${fullPath} (retains managed marker but is not in ${INSTALL_RECORD_FILENAME}). Remove manually if unwanted.`
+              });
+            }
+          }
+        } else {
+          preservedAgents.push(filename);
+        }
+      }
+    }
+  } catch (error) {
+    journal.rollback();
+    if (movedLegacy && layout.legacyPluginDir && legacyBackupDir && fs.existsSync(legacyBackupDir)) {
+      try {
+        fs.mkdirSync(path.dirname(layout.legacyPluginDir), { recursive: true });
+        if (!fs.existsSync(layout.legacyPluginDir)) {
+          fs.renameSync(legacyBackupDir, layout.legacyPluginDir);
+        }
+      } catch {}
+    }
+    if (movedPrimary && fs.existsSync(primaryBackupDir)) {
+      try {
+        fs.mkdirSync(path.dirname(layout.pluginDir), { recursive: true });
+        if (!fs.existsSync(layout.pluginDir)) {
+          fs.renameSync(primaryBackupDir, layout.pluginDir);
+        }
+      } catch {}
+    }
+    throw error;
+  }
+
+  const cleanupLeftovers: string[] = [];
+  if (movedPrimary) {
+    try {
+      fs.rmSync(primaryBackupDir, { recursive: true, force: true });
+    } catch {
+      cleanupLeftovers.push(primaryBackupDir);
+    }
+  }
+  if (movedLegacy && legacyBackupDir) {
+    try {
+      fs.rmSync(legacyBackupDir, { recursive: true, force: true });
+    } catch {
+      cleanupLeftovers.push(legacyBackupDir);
+    }
+  }
+  if (cleanupLeftovers.length > 0) {
+    process.stderr.write(
+      `secondnature-codex warning: uninstall succeeded, but temporary backup could not be removed automatically; remove manually: ${cleanupLeftovers.join(', ')}\n`
+    );
+  }
+
   removeEmptyDirectoryIfUnused(path.dirname(layout.pluginDir));
   removeEmptyDirectoryIfUnused(path.dirname(path.dirname(layout.pluginDir)));
   removeEmptyDirectoryIfUnused(layout.agentsPluginsDir);
   removeEmptyDirectoryIfUnused(path.dirname(layout.agentsPluginsDir));
-
-  const removedAgents: string[] = [];
-  const preservedAgents: string[] = [];
-
-  if (isRegularDirectoryNoFollow(layout.codexAgentsDir)) {
-    const candidateNames = new Set<string>(previousAgentRecords.map((rec) => rec.filename));
-    for (const entry of fs.readdirSync(layout.codexAgentsDir)) {
-      if (entry.endsWith('.toml')) {
-        candidateNames.add(entry);
-      }
-    }
-
-    for (const filename of [...candidateNames].sort()) {
-      const fullPath = path.join(layout.codexAgentsDir, filename);
-      if (!fs.existsSync(fullPath)) {
-        continue;
-      }
-      const owned = isSecondnatureOwnedAgentFile(fullPath, previousAgentRecords);
-      if (options.withAgents && owned) {
-        fs.unlinkSync(fullPath);
-        removedAgents.push(filename);
-      } else {
-        preservedAgents.push(filename);
-      }
-    }
-
-    if (options.withAgents) {
-      removeEmptyDirectoryIfUnused(layout.codexAgentsDir);
-      removeEmptyDirectoryIfUnused(path.dirname(layout.codexAgentsDir));
-    }
+  if (options.withAgents) {
+    removeEmptyDirectoryIfUnused(layout.codexAgentsDir);
+    removeEmptyDirectoryIfUnused(path.dirname(layout.codexAgentsDir));
   }
 
   return {
@@ -1228,6 +1848,7 @@ export function uninstallCodexPlugin(options: UninstallOptions): UninstallResult
     removedMarketplaceFile: marketplaceResult.removedFile,
     removedAgents,
     preservedAgents,
+    agentConflicts,
     preservedMarketplacePlugins: marketplaceResult.preservedPlugins
   };
 }
@@ -1237,26 +1858,35 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
 
   if (options.pluginDir) {
     const resolvedPluginDir = path.resolve(options.pluginDir);
+    const recoveryPaths = findLeftoverRecoveryPaths([path.dirname(resolvedPluginDir)]);
     let lstat: fs.Stats | undefined;
     try {
       lstat = fs.lstatSync(resolvedPluginDir);
     } catch {}
     if (!lstat) {
+      const checks: DoctorCheck[] = [
+        {
+          name: 'plugin-directory',
+          passed: false,
+          detail: `Plugin directory not found at ${resolvedPluginDir}`
+        }
+      ];
+      const issues: string[] = [`Plugin directory not found at ${resolvedPluginDir}`];
+      if (recoveryPaths.length > 0) {
+        const recDetail = `Found interrupted-install recovery artifact(s) near missing target: ${recoveryPaths.join(', ')}. Inspect and manually restore or delete these directories; doctor will not auto-delete or execute unverified files.`;
+        checks.push({ name: 'recovery-artifacts', passed: false, detail: recDetail });
+        issues.push(recDetail);
+      }
       return {
-        status: 'unavailable',
+        status: recoveryPaths.length > 0 ? 'issues' : 'unavailable',
         pluginDir: resolvedPluginDir,
         marketplaceName: requestedMarketplaceName,
         skills: [],
         agentTemplates: [],
         installedAgents: [],
-        checks: [
-          {
-            name: 'plugin-directory',
-            passed: false,
-            detail: `Plugin directory not found at ${resolvedPluginDir}`
-          }
-        ],
-        issues: [`Plugin directory not found at ${resolvedPluginDir}`]
+        ...(recoveryPaths.length > 0 ? { recoveryPaths } : {}),
+        checks,
+        issues
       };
     }
     if (lstat.isSymbolicLink() || !lstat.isDirectory()) {
@@ -1268,6 +1898,7 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
         skills: [],
         agentTemplates: [],
         installedAgents: [],
+        ...(recoveryPaths.length > 0 ? { recoveryPaths } : {}),
         checks: [{ name: 'plugin-directory', passed: false, detail }],
         issues: [detail]
       };
@@ -1276,13 +1907,26 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
     const validation = validatePluginBundle(resolvedPluginDir);
     const checks = [...validation.checks];
     const issues = [...validation.issues];
+    if (recoveryPaths.length > 0) {
+      const detail = `Found leftover interrupted-install directories: ${recoveryPaths.join(', ')}. Inspect and manually remove or restore them.`;
+      checks.push({ name: 'staging-hygiene', passed: false, detail });
+      issues.push(detail);
+    }
+    if (validation.valid && validation.mcpServerCommand) {
+      const startup = runMcpServerStartupCheck(resolvedPluginDir, validation.mcpServerCommand);
+      checks.push(startup);
+      if (!startup.passed) {
+        issues.push(startup.detail);
+      }
+    }
+
     const adjacentMarketplacePath = path.join(
       path.dirname(resolvedPluginDir),
       '.agents',
       'plugins',
       'marketplace.json'
     );
-    const hasAdjacentMarketplace = fs.existsSync(adjacentMarketplacePath);
+    const hasAdjacentMarketplace = pathEntryExistsNoFollow(adjacentMarketplacePath);
     let detectedMarketplaceName: string | undefined;
 
     if (hasAdjacentMarketplace) {
@@ -1303,11 +1947,9 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
           }
         }
       } catch (error) {
-        if (requestedMarketplaceName) {
-          const detail = error instanceof Error ? error.message : String(error);
-          checks.push({ name: 'marketplace-catalog', passed: false, detail });
-          issues.push(detail);
-        }
+        const detail = error instanceof Error ? error.message : String(error);
+        checks.push({ name: 'marketplace-catalog', passed: false, detail });
+        issues.push(detail);
       }
     } else if (requestedMarketplaceName) {
       const detail = `Missing marketplace.json at ${adjacentMarketplacePath} for expected --marketplace-name "${requestedMarketplaceName}"`;
@@ -1325,6 +1967,7 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
       agentTemplates: validation.agentTemplates,
       installedAgents: [],
       mcpServerCommand: validation.mcpServerCommand,
+      ...(recoveryPaths.length > 0 ? { recoveryPaths } : {}),
       checks,
       issues
     };
@@ -1332,6 +1975,37 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
 
   const mode: InstallMode = options.mode ?? 'personal';
   const layout = resolveInstallLayout(mode, options.targetDir);
+  const pathSafetyErrors: string[] = [];
+  for (const [checkDir, label] of [
+    [path.dirname(layout.pluginDir), 'plugin parent'],
+    [layout.agentsPluginsDir, 'marketplace parent']
+  ] as const) {
+    try {
+      assertCreatableDirectoryPath(checkDir, layout.targetDir, label);
+    } catch (error) {
+      pathSafetyErrors.push(error instanceof Error ? error.message : String(error));
+    }
+  }
+  if (pathSafetyErrors.length > 0) {
+    const detail = [...new Set(pathSafetyErrors)].join('; ');
+    return {
+      status: 'issues',
+      mode,
+      targetDir: layout.targetDir,
+      pluginDir: layout.pluginDir,
+      marketplacePath: layout.marketplacePath,
+      marketplaceName: requestedMarketplaceName,
+      skills: [],
+      agentTemplates: [],
+      installedAgents: [],
+      checks: [{ name: 'path-safety', passed: false, detail }],
+      issues: [detail]
+    };
+  }
+  const recoveryPaths = findLeftoverRecoveryPaths([
+    path.dirname(layout.pluginDir),
+    layout.agentsPluginsDir
+  ]);
   const primaryInspection = inspectExistingPluginDir(layout.pluginDir);
   const legacyInspection =
     layout.legacyPluginDir && primaryInspection.kind === 'absent'
@@ -1342,7 +2016,7 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
   let marketplaceError: string | undefined;
   let marketplaceCatalog: MarketplaceCatalog | undefined;
 
-  if (fs.existsSync(layout.marketplacePath)) {
+  if (pathEntryExistsNoFollow(layout.marketplacePath)) {
     try {
       marketplaceCatalog = readExistingMarketplace(layout.marketplacePath);
       marketplaceHasSecondnature = (marketplaceCatalog?.plugins ?? []).some(
@@ -1355,7 +2029,8 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
 
   const actualMarketplaceName = getMarketplaceCatalogName(marketplaceCatalog);
   const usingLegacyCodex =
-    primaryInspection.kind === 'absent' && legacyInspection?.kind === 'secondnature_codex';
+    primaryInspection.kind === 'absent' &&
+    isLegacyRepoCodexInspection(legacyInspection, layout.targetDir, marketplaceCatalog);
   const activeInspection = usingLegacyCodex ? legacyInspection! : primaryInspection;
   const activePluginDir = activeInspection.path;
 
@@ -1366,10 +2041,23 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
   ) {
     const legacyAntigravityNote =
       legacyInspection?.kind === 'secondnature_antigravity'
-        ? ` (Secondnature for Antigravity is present at ${legacyInspection.path} and does not conflict with Codex v0.1.2 repo installs)`
+        ? ` (Secondnature for Antigravity is present at ${legacyInspection.path} and does not conflict with Codex v0.1.3 repo installs)`
         : '';
+    const checks: DoctorCheck[] = [
+      {
+        name: 'installation-presence',
+        passed: false,
+        detail: `Secondnature is not installed for ${mode} marketplace at ${layout.targetDir}${legacyAntigravityNote}`
+      }
+    ];
+    const issues: string[] = [];
+    if (recoveryPaths.length > 0) {
+      const recDetail = `Found interrupted-install recovery artifact(s) even though target plugin directory is absent: ${recoveryPaths.join(', ')}. Inspect the backup/staging directory and manually restore or delete it; doctor does not auto-delete or execute unverified recovery files.`;
+      checks.push({ name: 'recovery-artifacts', passed: false, detail: recDetail });
+      issues.push(recDetail);
+    }
     return {
-      status: 'unavailable',
+      status: recoveryPaths.length > 0 ? 'issues' : 'unavailable',
       mode,
       targetDir: layout.targetDir,
       pluginDir: layout.pluginDir,
@@ -1378,14 +2066,9 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
       skills: [],
       agentTemplates: [],
       installedAgents: [],
-      checks: [
-        {
-          name: 'installation-presence',
-          passed: false,
-          detail: `Secondnature is not installed for ${mode} marketplace at ${layout.targetDir}${legacyAntigravityNote}`
-        }
-      ],
-      issues: []
+      ...(recoveryPaths.length > 0 ? { recoveryPaths } : {}),
+      checks,
+      issues
     };
   }
 
@@ -1400,6 +2083,11 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
       checks.push({ name: 'marketplace-catalog', passed: false, detail: marketplaceError });
       issues.push(marketplaceError);
     }
+    if (recoveryPaths.length > 0) {
+      const recDetail = `Found interrupted-install recovery artifact(s): ${recoveryPaths.join(', ')}. Inspect and manually restore or remove them.`;
+      checks.push({ name: 'recovery-artifacts', passed: false, detail: recDetail });
+      issues.push(recDetail);
+    }
     return {
       status: 'issues',
       mode,
@@ -1410,6 +2098,7 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
       skills: [],
       agentTemplates: [],
       installedAgents: [],
+      ...(recoveryPaths.length > 0 ? { recoveryPaths } : {}),
       checks,
       issues
     };
@@ -1419,6 +2108,11 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
     const detail = formatOwnershipRejection('install', activeInspection, mode);
     checks.push({ name: 'installation-ownership', passed: false, detail });
     issues.push(detail);
+    if (recoveryPaths.length > 0) {
+      const recDetail = `Found leftover interrupted-install directories: ${recoveryPaths.join(', ')}`;
+      checks.push({ name: 'recovery-artifacts', passed: false, detail: recDetail });
+      issues.push(recDetail);
+    }
     return {
       status: 'issues',
       mode,
@@ -1429,6 +2123,7 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
       skills: [],
       agentTemplates: [],
       installedAgents: [],
+      ...(recoveryPaths.length > 0 ? { recoveryPaths } : {}),
       checks,
       issues
     };
@@ -1442,9 +2137,8 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
       : `Verified Secondnature for Codex ownership at ${activePluginDir}`
   });
 
-  const leftoverArtifacts = findLeftoverStagingArtifacts(path.dirname(activePluginDir));
-  if (leftoverArtifacts.length > 0) {
-    const detail = `Found leftover interrupted-install directories in ${path.dirname(activePluginDir)}: ${leftoverArtifacts.join(', ')}`;
+  if (recoveryPaths.length > 0) {
+    const detail = `Found leftover interrupted-install directories: ${recoveryPaths.join(', ')}`;
     checks.push({ name: 'staging-hygiene', passed: false, detail });
     issues.push(detail);
   }
@@ -1452,6 +2146,14 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
   const validation = validatePluginBundle(activePluginDir);
   checks.push(...validation.checks);
   issues.push(...validation.issues);
+
+  if (validation.valid && validation.mcpServerCommand) {
+    const startup = runMcpServerStartupCheck(activePluginDir, validation.mcpServerCommand);
+    checks.push(startup);
+    if (!startup.passed) {
+      issues.push(startup.detail);
+    }
+  }
 
   const existingRecord = activeInspection.record;
   if (existingRecord) {
@@ -1476,7 +2178,9 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
     checks.push({ name: 'marketplace-catalog', passed: false, detail });
     issues.push(detail);
   } else {
-    const entry = (marketplaceCatalog.plugins ?? []).find((plugin) => plugin && plugin.name === PLUGIN_NAME);
+    const matchingEntries = (marketplaceCatalog.plugins ?? []).filter(
+      (plugin) => plugin && plugin.name === PLUGIN_NAME
+    );
     const catalogErrors: string[] = [];
     if (!actualMarketplaceName) {
       catalogErrors.push('marketplace.json is missing a non-empty "name" field');
@@ -1493,20 +2197,27 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
         `marketplace.json name "${actualMarketplaceName}" does not match install record marketplaceName "${existingRecord.marketplaceName}"`
       );
     }
-    if (!entry) {
+    if (matchingEntries.length === 0) {
       catalogErrors.push(`marketplace.json does not register "${PLUGIN_NAME}"`);
     } else {
-      if (entry.source?.source !== 'local') {
-        catalogErrors.push(`marketplace entry source.source must be "local"`);
+      if (matchingEntries.length > 1) {
+        catalogErrors.push(
+          `marketplace.json contains ${matchingEntries.length} duplicate "${PLUGIN_NAME}" entries`
+        );
       }
-      if (typeof entry.source?.path !== 'string' || !entry.source.path.startsWith('./')) {
-        catalogErrors.push(`marketplace entry source.path must be a relative path starting with "./"`);
-      } else {
-        const resolvedSource = path.resolve(layout.targetDir, entry.source.path);
-        if (resolvedSource !== path.resolve(activePluginDir)) {
-          catalogErrors.push(
-            `marketplace entry source.path "${entry.source.path}" resolves to ${resolvedSource}, expected ${activePluginDir}`
-          );
+      for (const entry of matchingEntries) {
+        if (entry.source?.source !== 'local') {
+          catalogErrors.push(`marketplace entry source.source must be "local"`);
+        }
+        if (typeof entry.source?.path !== 'string' || !entry.source.path.startsWith('./')) {
+          catalogErrors.push(`marketplace entry source.path must be a relative path starting with "./"`);
+        } else {
+          const resolvedSource = resolveComparablePath(path.resolve(layout.targetDir, entry.source.path));
+          if (resolvedSource !== resolveComparablePath(activePluginDir)) {
+            catalogErrors.push(
+              `marketplace entry source.path "${entry.source.path}" resolves to ${resolvedSource}, expected ${activePluginDir}`
+            );
+          }
         }
       }
     }
@@ -1519,7 +2230,7 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
       checks.push({
         name: 'marketplace-catalog',
         passed: true,
-        detail: `marketplace.json (${actualMarketplaceName}) registers "${PLUGIN_NAME}" -> ${entry!.source.path}`
+        detail: `marketplace.json (${actualMarketplaceName}) registers "${PLUGIN_NAME}" -> ${matchingEntries[0]!.source.path}`
       });
     } else {
       const detail = catalogErrors.join('; ');
@@ -1528,7 +2239,7 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
     }
   }
 
-  const installedAgents = findInstalledSecondnatureAgents(
+  const installedAgents = findTrackedInstalledAgents(
     layout.codexAgentsDir,
     existingRecord?.installedAgents ?? []
   );
@@ -1545,6 +2256,7 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
     agentTemplates: validation.agentTemplates,
     installedAgents,
     mcpServerCommand: validation.mcpServerCommand,
+    ...(recoveryPaths.length > 0 ? { recoveryPaths } : {}),
     checks,
     issues
   };

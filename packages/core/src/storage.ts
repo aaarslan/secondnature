@@ -8,7 +8,7 @@ import {
   resolveRealOrNormalized,
   sha256Hex
 } from './hygiene.js';
-import { DEFAULT_STRUCTURAL_LIMITS, ProjectState, SecondnatureError } from './types.js';
+import { DEFAULT_STRUCTURAL_LIMITS, HoldReason, ProjectState, SecondnatureError } from './types.js';
 
 const LOCK_TIMEOUT_MS = 5000;
 const LOCK_STALE_MS = 30000;
@@ -313,12 +313,19 @@ export function renderBriefMarkdown(state: ProjectState): string {
     '# Project Brief',
     '',
     `- Project ID: \`${state.projectId}\``,
+    ...(state.runId ? [`- Run ID: \`${state.runId}\``] : []),
     `- Workspace: \`${state.workspacePath}\``,
     `- Assignment: \`${state.assignmentType}\``,
     `- Phase: \`${state.phase}\``,
+    ...(state.holdState ? [`- Hold State: \`${state.holdState.reason}\``] : []),
     `- UI Product: \`${state.hasUi ? 'yes' : 'no'}\``,
+    ...(state.originalRequestRedacted
+      ? [
+          `- Request Privacy: \`explicitly_redacted\` (${state.redactedSensitiveCount ?? 1} sensitive fragment(s) excluded by caller option)`
+        ]
+      : []),
     '',
-    '## Original Request (Verbatim)',
+    state.originalRequestRedacted ? '## Original Request (Redacted by Explicit Choice)' : '## Original Request (Verbatim)',
     '',
     '```text',
     state.originalRequest,
@@ -370,6 +377,8 @@ export function renderBriefMarkdown(state: ProjectState): string {
 }
 
 export function renderDecisionsMarkdown(state: ProjectState): string {
+  const buildResearch = state.research.filter((f) => f.scope !== 'standalone');
+  const standaloneResearch = state.research.filter((f) => f.scope === 'standalone');
   const lines: string[] = [
     '# Research & Decisions',
     '',
@@ -377,10 +386,8 @@ export function renderDecisionsMarkdown(state: ProjectState): string {
     ''
   ];
 
-  if (state.research.length === 0) {
-    lines.push('_No research recorded yet._', '');
-  } else {
-    for (const finding of state.research) {
+  const appendResearchItems = (items: ProjectState['research']): void => {
+    for (const finding of items) {
       lines.push(`### ${finding.id}: ${finding.topic}`);
       lines.push(finding.conclusion);
       if (finding.sources.length > 0) {
@@ -401,6 +408,17 @@ export function renderDecisionsMarkdown(state: ProjectState): string {
       }
       lines.push('');
     }
+  };
+
+  if (buildResearch.length === 0) {
+    lines.push('_No build-scoped research recorded yet._', '');
+  } else {
+    appendResearchItems(buildResearch);
+  }
+
+  if (standaloneResearch.length > 0) {
+    lines.push('## Standalone Research Notes', '');
+    appendResearchItems(standaloneResearch);
   }
 
   lines.push('## Recorded Decisions', '');
@@ -425,16 +443,20 @@ export function renderDecisionsMarkdown(state: ProjectState): string {
 
 export function renderPlanMarkdown(state: ProjectState): string {
   const bothSealed = Boolean(state.sealedPlans.A && state.sealedPlans.B);
+  const independentEnabled = state.config.requireIndependentPlans;
   const lines: string[] = [
     '# Architecture Plan',
     '',
+    `- Independent dual planning: \`${independentEnabled ? 'required' : 'disabled (single-plan mode)'}\``,
     `- Plan A submitted: \`${state.sealedPlans.A ? 'yes' : 'no'}\``,
     `- Plan B submitted: \`${state.sealedPlans.B ? 'yes' : 'no'}\``,
-    `- Critic review complete: \`${state.planReview ? 'yes' : 'no'}\``,
+    `- Plan review recorded: \`${state.planReview ? 'yes' : 'no'}\``,
     ''
   ];
 
-  if (!bothSealed && (state.sealedPlans.A || state.sealedPlans.B)) {
+  if (!independentEnabled && !state.planReview) {
+    lines.push('_Independent dual planning is disabled by SECONDNATURE.md; proceeding in single-plan mode._', '');
+  } else if (!bothSealed && (state.sealedPlans.A || state.sealedPlans.B)) {
     lines.push('_Independent plan contents remain sealed until both Planner A and Planner B submit._', '');
   } else if (bothSealed && !state.planReview) {
     lines.push('_Both independent plans are submitted and remain sealed until Critic review is recorded._', '');
@@ -502,6 +524,13 @@ export function renderPlanMarkdown(state: ProjectState): string {
   return `${lines.join('\n').trimEnd()}\n`;
 }
 
+const HOLD_PHASES = new Set<HoldReason>([
+  'PAUSED_USER',
+  'BLOCKED_PERMISSION',
+  'STOPPED_LIMIT',
+  'CHANGE_REVIEW'
+]);
+
 export function loadProjectState(paths: ProjectPaths): ProjectState | undefined {
   if (!fs.existsSync(paths.tasksPath)) {
     return undefined;
@@ -511,6 +540,20 @@ export function loadProjectState(paths: ProjectPaths): ProjectState | undefined 
     const parsed = JSON.parse(raw) as ProjectState;
     parsed.totalProjectReopens = parsed.totalProjectReopens ?? 0;
     parsed.totalQaRejections = parsed.totalQaRejections ?? 0;
+    parsed.finalReviews = parsed.finalReviews ?? {};
+    if (!parsed.runId) {
+      parsed.runId = `legacy_${sha256Hex(`${parsed.projectId}:${parsed.createdAt}`).slice(0, 16)}`;
+    }
+    if (parsed.manifestSequence === undefined) {
+      parsed.manifestSequence = parsed.deliveryManifest ? 1 : 0;
+    }
+    if (!parsed.holdState && HOLD_PHASES.has(parsed.phase as HoldReason)) {
+      parsed.holdState = {
+        reason: parsed.phase as HoldReason,
+        setAt: parsed.updatedAt ?? parsed.createdAt,
+        priorPhase: 'IMPLEMENTING'
+      };
+    }
     if (parsed.config && !parsed.config.profile) {
       if (parsed.config.commentPolicy === 'none' && parsed.config.testingTiming === 'end_of_initial_phase') {
         parsed.config.profile = 'strict';
@@ -526,6 +569,9 @@ export function loadProjectState(paths: ProjectPaths): ProjectState | undefined 
     if (Array.isArray(parsed.tickets)) {
       for (const ticket of parsed.tickets) {
         ticket.issueAttempts = ticket.issueAttempts ?? {};
+        ticket.integratorWorkerIds = ticket.integratorWorkerIds ?? [];
+        ticket.qaWorkerIds =
+          ticket.qaWorkerIds ?? (ticket.lastQaWorkerId ? [ticket.lastQaWorkerId] : []);
       }
     }
     return parsed;

@@ -431,6 +431,7 @@ export interface DoctorReport {
   agents: string[];
   rulesBytes?: number;
   mcpServerCommand?: ResolvedMcpServerCommand;
+  recoveryPaths?: string[];
   checks: DoctorCheck[];
   issues: string[];
 }

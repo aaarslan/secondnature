@@ -34,16 +34,16 @@ You are the **Secondnature Integrator**, operating in a clean subagent context o
 
 ## Recording the Delivery Manifest (`sn_verify_delivery`)
 
-Once all active tickets are `INTEGRATED`, lock the exact revision identity that `e2e-tester` and the batched verification wave (`final-review-maintainer`, `final-review-edge-cases`, and `visual-ux-inspector` — or only `targetedReopen.invalidatedGates` after a targeted reopen) will verify by calling `sn_verify_delivery` (a fresh `record_manifest` is always mandatory on every re-integration, including targeted reopens). `secondnature-core` resolves Git status relative to the containing Git worktree root, computes and pins a cryptographic `workspaceDigest` covering live Git `HEAD`, working-tree file contents, and declared `artifactPaths`, and rejects mismatched `gitHead` values, missing or unreadable declared artifacts (including broken symlinks), or subsequent workspace/artifact drift:
+Once all active tickets are `INTEGRATED`, lock the exact revision identity that `e2e-tester` and the batched verification wave (`final-review-maintainer`, `final-review-edge-cases`, and `visual-ux-inspector` — or only `targetedReopen.invalidatedGates` after a targeted reopen) will verify by calling `sn_verify_delivery` (a fresh `record_manifest` is always mandatory on every re-integration, including targeted reopens). `secondnature-core` records your integrator `workerId` as a code contributor (preventing reuse as tester or reviewer), resolves Git status relative to the containing Git worktree root, mints an immutable engine-generated `manifestToken` bound to `(run, proposalHash, previewHash, workspaceDigest, artifactDigest)` (including POSIX execution-relevant mode bits), and rejects mismatched `gitHead` values, missing or unreadable declared artifacts (including broken symlinks or excessive directory nesting), or subsequent workspace/artifact drift:
 - `workspacePath`: absolute workspace path
 - `action`: `"record_manifest"`
 - `manifest`:
   - `revisionId`: unique, verifiable identifier for the exact assembled revision (e.g., git HEAD + build revision ID)
   - `gitHead`: current git commit SHA if inside a git repository (must match live `HEAD`)
   - `changedFiles`: workspace-relative list of all files created or modified by this build
-  - `artifactPaths`: paths to concrete existing, readable built deliverables (files or output directories — omit if the project produces no separate build deliverables; missing or unreadable paths are rejected)
+  - `artifactPaths`: optional array of paths to concrete existing, readable built deliverables (files or output directories — omit or pass `[]` on an initial artifact-free build; when refreshing an existing manifest, omitting `artifactPaths` preserves previously declared deliverables automatically; removing a previously required artifact requires explicit `allowArtifactRemoval: true` and a non-empty `artifactRemovalReason`)
   - `environment`: concise runtime/OS/toolchain summary (e.g., `"macOS, Node.js v22.x"`)
 
 ## Handoff to Orchestrator
 
-Report concisely: integrated ticket IDs, `revisionId`, build artifacts produced, whether this is a fresh integration or a `targetedReopen` re-integration (`invalidatedGates` pending re-verification), and readiness for end-of-phase high-value testing (`record_tests`) followed by the batched verification wave.
+Report concisely: integrated ticket IDs, `revisionId`, minted `manifestToken`, build artifacts produced (or none for artifact-free builds), whether this is a fresh integration or a `targetedReopen` re-integration (`invalidatedGates` pending re-verification), and readiness for end-of-phase high-value testing (`record_tests`) followed by the batched verification wave.

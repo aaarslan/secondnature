@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { CallToolResult, ToolAnnotations } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
@@ -20,7 +21,7 @@ import {
 import { SecondnatureError } from './types.js';
 
 export const SERVER_NAME = 'secondnature-core';
-export const SERVER_VERSION = '0.1.2';
+export const SERVER_VERSION = '0.1.3';
 
 function okResult(payload: Record<string, unknown>): CallToolResult {
   return {
@@ -64,17 +65,24 @@ function runSafely(fn: () => Record<string, unknown>): CallToolResult {
   }
 }
 
-const LOCAL_STATE_IDEMPOTENT_ANNOTATIONS: ToolAnnotations = {
-  readOnlyHint: false,
-  destructiveHint: false,
-  idempotentHint: true,
-  openWorldHint: false
-};
-
-const LOCAL_STATE_MUTATING_ANNOTATIONS: ToolAnnotations = {
+const LOCAL_STATE_ADDITIVE_ANNOTATIONS: ToolAnnotations = {
   readOnlyHint: false,
   destructiveHint: false,
   idempotentHint: false,
+  openWorldHint: false
+};
+
+const LOCAL_STATE_DESTRUCTIVE_ANNOTATIONS: ToolAnnotations = {
+  readOnlyHint: false,
+  destructiveHint: true,
+  idempotentHint: false,
+  openWorldHint: false
+};
+
+const LOCAL_STATE_DESTRUCTIVE_IDEMPOTENT_ANNOTATIONS: ToolAnnotations = {
+  readOnlyHint: false,
+  destructiveHint: true,
+  idempotentHint: true,
   openWorldHint: false
 };
 
@@ -129,6 +137,11 @@ function resolvePluginRoot(overrideRoot?: string): string | undefined {
       return path.resolve(candidate.trim());
     }
   }
+  const bundleRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+  const bundledReferences = path.join(bundleRoot, 'skills', 'secondnature', 'references');
+  if (fs.existsSync(bundledReferences) && fs.statSync(bundledReferences).isDirectory()) {
+    return bundleRoot;
+  }
   return undefined;
 }
 
@@ -176,14 +189,16 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
     {
       title: 'Initialize or attach Secondnature project',
       description:
-        'Initialize external private 4-record project state outside the workspace and containing Git worktree, preserve the verbatim user request, load SECONDNATURE.md, and snapshot git/disk baseline.',
-      annotations: LOCAL_STATE_IDEMPOTENT_ANNOTATIONS,
+        'Initialize external private 4-record project state outside the workspace and containing Git worktree, preserve the verbatim user request (with optional sensitiveInputHandling="warn"|"redact"|"reject"), load SECONDNATURE.md, and snapshot git/disk baseline. Passing startNewRun=true archives the previous run; untouched identical retries or matching runRequestId are deduplicated, while calls after progress archive again.',
+      annotations: LOCAL_STATE_DESTRUCTIVE_ANNOTATIONS,
       inputSchema: {
         workspacePath: z.string().min(1),
         originalRequest: z.string().min(1),
         assignmentType: z.enum(['full_build', 'research', 'design', 'review', 'optimize']).optional(),
         hasUi: z.boolean().optional(),
         startNewRun: z.boolean().optional(),
+        runRequestId: z.string().min(1).optional(),
+        sensitiveInputHandling: z.enum(['warn', 'redact', 'reject']).optional(),
         initialRequirements: z
           .array(
             z.object({
@@ -203,10 +218,10 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
   server.registerTool(
     'sn_project_status',
     {
-      title: 'Get compact project status and reconcile leases',
+      title: 'Get compact project status and manage hold/lease controls',
       description:
-        'Return compact anti-drift summary, structural counters, lease status, and optionally reconcile expired leases or pause/resume the project.',
-      annotations: LOCAL_STATE_MUTATING_ANNOTATIONS,
+        'Return compact anti-drift summary, live policy/verification/manifest inputs, and hold state. Plain calls are read-only; optional control flags can revoke leases, set or clear explicit hold states, or unblock escalated tickets.',
+      annotations: LOCAL_STATE_DESTRUCTIVE_ANNOTATIONS,
       inputSchema: {
         workspacePath: z.string().min(1),
         reconcileExpiredLeases: z.boolean().optional(),
@@ -226,8 +241,8 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
     {
       title: 'Record primary-source research finding',
       description:
-        'Persist a concise research conclusion with dated primary-source URLs, alternatives, and constraints into decisions.md.',
-      annotations: LOCAL_STATE_MUTATING_ANNOTATIONS,
+        'Persist a concise research conclusion with dated primary-source URLs, alternatives, and constraints into decisions.md. Use scope="standalone" (or default while an active proposal exists) to keep an active or pending build untouched, or scope="build" (attachToBuild=true) to intentionally attach material research to the build brief.',
+      annotations: LOCAL_STATE_DESTRUCTIVE_ANNOTATIONS,
       inputSchema: {
         workspacePath: z.string().min(1),
         topic: z.string().min(1),
@@ -243,6 +258,9 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
           .min(1),
         alternatives: z.array(z.string()).optional(),
         constraints: z.array(z.string()).optional(),
+        scope: z.enum(['build', 'standalone']).optional(),
+        attachToBuild: z.boolean().optional(),
+        sensitiveInputHandling: z.enum(['warn', 'redact', 'reject']).optional(),
         dataRoot: z.string().optional()
       }
     },
@@ -252,10 +270,10 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
   server.registerTool(
     'sn_update_brief',
     {
-      title: 'Update brief with clarifications or amendments',
+      title: 'Update brief with clarifications, duplicate-ID reconciliation, or amendments',
       description:
-        'Record clarified requirements and user decisions, or apply a formal amendment that invalidates affected downstream tickets and proposals.',
-      annotations: LOCAL_STATE_MUTATING_ANNOTATIONS,
+        'Record clarified requirements and user decisions, reconcile ambiguous legacy duplicate requirement IDs in place, or apply a formal amendment that invalidates affected downstream tickets and proposals into CHANGE_REVIEW.',
+      annotations: LOCAL_STATE_DESTRUCTIVE_ANNOTATIONS,
       inputSchema: {
         workspacePath: z.string().min(1),
         mode: z.enum(['clarify', 'amend']),
@@ -266,6 +284,14 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
               text: z.string().min(1),
               status: z.enum(['active', 'amended', 'removed']).optional(),
               acceptanceCriteria: z.array(z.string()).optional()
+            })
+          )
+          .optional(),
+        reconcileDuplicateRequirementIds: z
+          .array(
+            z.object({
+              index: z.number().int().nonnegative(),
+              newId: z.string().min(1)
             })
           )
           .optional(),
@@ -289,6 +315,7 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
             affectedRequirementIds: z.array(z.string().min(1))
           })
           .optional(),
+        sensitiveInputHandling: z.enum(['warn', 'redact', 'reject']).optional(),
         dataRoot: z.string().optional()
       }
     },
@@ -300,8 +327,8 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
     {
       title: 'Submit sealed independent architecture plan',
       description:
-        'Submit Planner A or Planner B into isolated sealed storage bound to the current briefHash without exposing sibling plan contents.',
-      annotations: LOCAL_STATE_MUTATING_ANNOTATIONS,
+        'Submit Planner A or Planner B into isolated sealed storage bound to the current briefHash without exposing sibling plan contents. Replacing a slot invalidates prior Critic review against the replaced plan.',
+      annotations: LOCAL_STATE_DESTRUCTIVE_ANNOTATIONS,
       inputSchema: {
         workspacePath: z.string().min(1),
         slot: z.enum(['A', 'B']),
@@ -321,18 +348,19 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
   server.registerTool(
     'sn_plan_finalize',
     {
-      title: 'Unlock sealed plans or record Critic verdict',
+      title: 'Unlock sealed plans, reaffirm unchanged architecture, or record Critic verdict',
       description:
-        'Allow an independent Critic worker to unlock both sealed plans once submitted against the same briefHash, and record the final plan selection or rejection.',
-      annotations: LOCAL_STATE_MUTATING_ANNOTATIONS,
+        'Allow an independent Critic worker to unlock sealed plans against the current briefHash, record the final plan selection (or single_plan when independent planning is disabled), or explicitly reaffirm an unchanged plan after non-amendment clarifications.',
+      annotations: LOCAL_STATE_DESTRUCTIVE_ANNOTATIONS,
       inputSchema: {
         workspacePath: z.string().min(1),
-        action: z.enum(['unlock', 'record_review']),
+        action: z.enum(['unlock', 'record_review', 'reaffirm']),
         reviewerWorkerId: z.string().min(1),
-        decision: z.enum(['select_A', 'select_B', 'combine', 'reject_both']).optional(),
+        decision: z.enum(['select_A', 'select_B', 'combine', 'reject_both', 'single_plan']).optional(),
         selectedTitle: z.string().min(1).optional(),
         selectedArchitecture: z.string().min(1).optional(),
         rationale: z.string().min(1).optional(),
+        expectedBriefHash: z.string().min(1).optional(),
         criteriaAssessment: z.record(z.string()).optional(),
         tradeOffs: z.array(z.string()).optional(),
         dataRoot: z.string().optional()
@@ -346,8 +374,8 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
     {
       title: 'Create or update dependency-ordered tickets',
       description:
-        'Upsert project tickets with requirement traceability, disjoint ownedPaths, interface contracts, and DAG cycle validation.',
-      annotations: LOCAL_STATE_IDEMPOTENT_ANNOTATIONS,
+        'Upsert project tickets with requirement traceability, disjoint ownedPaths, interface contracts, and DAG cycle validation. Materially changing an accepted/integrated ticket reopens it and downstream dependents and invalidates the proposal; repeating an identical payload is a no-op.',
+      annotations: LOCAL_STATE_DESTRUCTIVE_IDEMPOTENT_ANNOTATIONS,
       inputSchema: {
         workspacePath: z.string().min(1),
         tickets: z
@@ -379,8 +407,8 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
     {
       title: 'Create revision-locked build proposal with preview',
       description:
-        'Validate requirement coverage and isolated preview metadata, compute immutable proposalHash, and enter AWAITING_APPROVAL.',
-      annotations: LOCAL_STATE_MUTATING_ANNOTATIONS,
+        'Validate fresh planning, requirement coverage, and isolated preview metadata, compute immutable proposalHash, supersede any prior proposal, and enter AWAITING_APPROVAL.',
+      annotations: LOCAL_STATE_DESTRUCTIVE_ANNOTATIONS,
       inputSchema: {
         workspacePath: z.string().min(1),
         scopeSummary: z.string().min(1),
@@ -406,8 +434,8 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
     {
       title: 'Record user approval bound to exact proposalHash',
       description:
-        'Approve, decline, or withdraw approval for the current proposal revision using its exact proposalHash; re-verifies brief, plan, ticket scope, and live preview contents before unlocking ticket claiming, and revokes active leases on withdrawal.',
-      annotations: LOCAL_STATE_MUTATING_ANNOTATIONS,
+        'Approve, decline, or withdraw approval for the current proposal revision using its exact proposalHash; re-verifies brief, plan, ticket scope, policy, and live preview contents before unlocking ticket claiming, and revokes active leases and clears delivery evidence on withdrawal.',
+      annotations: LOCAL_STATE_DESTRUCTIVE_ANNOTATIONS,
       inputSchema: {
         workspacePath: z.string().min(1),
         proposalHash: z.string().min(1),
@@ -424,8 +452,8 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
     {
       title: 'Claim ticket lease with structural and ownership guards',
       description:
-        'Atomically claim a specialist, independent QA, or integrator lease after validating proposal approval, DAG readiness, disjoint ownedPaths, concurrency, depth, and disk bounds.',
-      annotations: LOCAL_STATE_MUTATING_ANNOTATIONS,
+        'Atomically claim a specialist, independent QA, or integrator lease after validating hold state, proposal approval, DAG readiness, symmetric overlapping-path locks whenever either role may write, concurrency, depth, and disk bounds.',
+      annotations: LOCAL_STATE_ADDITIVE_ANNOTATIONS,
       inputSchema: {
         workspacePath: z.string().min(1),
         ticketId: z.string().min(1),
@@ -443,8 +471,8 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
     {
       title: 'Transition ticket status with independent QA and retry bounds',
       description:
-        'Advance a ticket through IN_QA, ACCEPTED, REJECTED, INTEGRATED, or REOPENED while enforcing author != reviewer, zero-comment hygiene, per-issue retry bounds, identical-failure escalation, project-wide reopen safety cap, and optional scoped targeted re-verification.',
-      annotations: LOCAL_STATE_MUTATING_ANNOTATIONS,
+        'Advance a ticket through IN_QA, ACCEPTED, REJECTED, INTEGRATED, or REOPENED while enforcing hold guards, author/integrator independence, zero-comment hygiene, per-issue retry bounds, identical-failure escalation, project-wide reopen cap, and optional single-use targeted re-verification.',
+      annotations: LOCAL_STATE_DESTRUCTIVE_ANNOTATIONS,
       inputSchema: {
         workspacePath: z.string().min(1),
         ticketId: z.string().min(1),
@@ -468,10 +496,11 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
     {
       title: 'Record verification evidence and evaluate final delivery gate',
       description:
-        'Record delivery manifest pinned to a live workspace and readable artifact content digest, end-of-phase high-value test evidence, both independent final reviews, and independent visual UX/UI rubric results bound to the active approved proposal, or evaluate the authoritative VERIFIED/OPEN delivery gate against live workspace state.',
-      annotations: LOCAL_STATE_MUTATING_ANNOTATIONS,
+        'Record delivery manifest (minting an immutable manifestToken bound to run, proposal, preview, workspaceDigest, and POSIX-mode-aware artifactDigest), end-of-phase tests, independent final reviews, and independent visual UX/UI results bound to that exact manifestToken, or evaluate the authoritative VERIFIED/OPEN gate. Pass scope="standalone" to run isolated standalone review without disturbing an active build.',
+      annotations: LOCAL_STATE_DESTRUCTIVE_ANNOTATIONS,
       inputSchema: {
         workspacePath: z.string().min(1),
+        scope: z.enum(['build', 'standalone']).optional(),
         action: z.enum([
           'record_manifest',
           'record_tests',
@@ -484,13 +513,16 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
             revisionId: z.string().min(1),
             gitHead: z.string().optional(),
             changedFiles: z.array(z.string()),
-            artifactPaths: z.array(z.string()),
+            artifactPaths: z.array(z.string()).optional(),
+            allowArtifactRemoval: z.boolean().optional(),
+            artifactRemovalReason: z.string().min(1).optional(),
             environment: z.string().min(1)
           })
           .optional(),
         tests: z
           .object({
             testerWorkerId: z.string().min(1),
+            manifestToken: z.string().min(1),
             revisionId: z.string().min(1),
             summary: z.string().min(1),
             suites: z.array(
@@ -508,6 +540,7 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
           .object({
             reviewType: z.enum(['maintainer', 'edge_cases']),
             reviewerWorkerId: z.string().min(1),
+            manifestToken: z.string().min(1),
             revisionId: z.string().min(1),
             verdict: z.enum(['approve', 'block']),
             productFidelityChecked: z.boolean(),
@@ -528,6 +561,7 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
         visualQa: z
           .object({
             reviewerWorkerId: z.string().min(1),
+            manifestToken: z.string().min(1),
             revisionId: z.string().min(1),
             surface: z.string().min(1),
             applicable: z.boolean(),

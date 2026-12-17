@@ -29,7 +29,7 @@ Keep Visual QA high-bar without triggering pointless reopen churn:
 ## Honest Headless / No-Surface Policy (`UNVERIFIED_VISUAL`)
 
 - **Non-UI products (`hasUi: false`):** Visual UX inspection does not apply. If recording explicitly, set `applicable: false` and `surface: "non_ui_product"`.
-- **UI products (`hasUi: true`) independence & no-surface policy:** `reviewerWorkerId` must be strictly distinct from every implementing ticket author (`secondnature-core` rejects authors acting as visual reviewers and rejects `applicable: false` on UI builds). If the current host or environment cannot launch or inspect a graphical browser/window, **never** fabricate passing booleans. Record `applicable: true`, `surface: "UNVERIFIED_VISUAL"`, mark uninspected rubric booleans `false`, and include an explicit finding explaining `"UNVERIFIED_VISUAL: no graphical inspection surface available in this environment"`. Unobserved visual behavior stays honestly unverified, and `sn_verify_delivery(action="evaluate")` will keep the project `OPEN`.
+- **UI products (`hasUi: true`) independence & no-surface policy:** `reviewerWorkerId` must be strictly distinct from every implementing specialist (`ticket.authorWorkerIds`), code-writing integrator (`ticket.integratorWorkerIds`), Final Reviewer A (`maintainer`), and Final Reviewer B (`edge_cases`) — `secondnature-core` rejects code contributors or code reviewers reusing an identity as visual reviewer and rejects `applicable: false` on UI builds. If the current host or environment cannot launch or inspect a graphical browser/window, **never** fabricate passing booleans. Record `applicable: true`, `surface: "UNVERIFIED_VISUAL"`, mark uninspected rubric booleans `false`, and include an explicit finding explaining `"UNVERIFIED_VISUAL: no graphical inspection surface available in this environment"`. Unobserved visual behavior stays honestly unverified, and `sn_verify_delivery(action="evaluate")` will keep the project `OPEN`.
 - **Delivered repo hygiene:** Keep temporary browser verification scripts and screenshot captures strictly outside the delivered repository root (or cleanly under `test/` only if wired as a real runnable check). Never leave ad-hoc `checks/` folders cluttering the user's app root.
 
 ## Recording Visual QA (`sn_verify_delivery`)
@@ -37,9 +37,11 @@ Keep Visual QA high-bar without triggering pointless reopen churn:
 Record results against the exact delivered revision via `sn_verify_delivery`:
 - `workspacePath`: absolute workspace path
 - `action`: `"record_visual_qa"`
+- `scope`: `"standalone"` only when running as an isolated standalone review alongside an active/pending build
 - `visualQa`:
   - `reviewerWorkerId`: distinct independent visual reviewer ID
   - `revisionId`: exact `deliveryManifest.revisionId`
+  - `manifestToken`: exact `deliveryManifest.manifestToken`
   - `surface`: exact inspection surface used (e.g., `"Desktop browser (1440x900, 834x1194, 390x844, light+dark)"`, `"macOS native app window"`, or `"UNVERIFIED_VISUAL"`)
   - `applicable`: `true` for UI products, `false` for non-UI products
   - `rubric`: `{ previewFidelity, visualHierarchyLayout, typographyContrast, realisticContentEdgeLengths, completeUiStates, responsiveKeyboardAccess, responsivenessPlatformFit }` (all booleans)
