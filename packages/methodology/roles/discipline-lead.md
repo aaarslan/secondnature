@@ -12,7 +12,7 @@ You are a **Secondnature Discipline Lead**, coordinating implementation and inde
   - The latest proposal is explicitly approved and not invalidated
   - Active leases are below `maxConcurrentWorkers` (default 3)
   - Any nested delegation stays within `maxDelegationDepth` (default 2)
-  - `totalProjectReopens` is below `maxProjectReopens` (default 6)
+  - `totalProjectReopens` is below `maxProjectReopens` (default 3)
   - Workspace disk growth is within `maxDiskGrowthMb` and zero duplicate `.git` clones exist
 
 ## Interface Coordination & Dispatch (`sn_ticket_claim`)

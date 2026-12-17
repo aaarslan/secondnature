@@ -11,7 +11,9 @@ import {
   ALLOWED_PLUGIN_MANIFEST_KEYS,
   EXPECTED_SKILL_NAMES,
   EXPECTED_SUBAGENT_ROLE_IDS,
+  FLASH_MODEL_ROLES,
   MAX_RULES_BYTES,
+  MCP_DYNAMIC_TOOLS_FORBIDDEN_IN_FRONTMATTER,
   NO_WRITE_ROLES,
   PLANNER_FORBIDDEN_TOOLS,
   PLUGIN_LOGO,
@@ -691,18 +693,24 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
       ]) {
         const raw = fs.readFileSync(path.join(built.pluginDir, 'agents', planner.file), 'utf8');
         const fm = parseAgentFrontmatter(raw);
+        assert.equal(fm.model, 'inherit', `${planner.file} model`);
         assert.equal(fm.commandExecutionPolicy, 'off', `${planner.file} commandExecutionPolicy`);
         assert.equal(fm.inheritMcp, true, `${planner.file} inheritMcp`);
         assert.equal(fm.mainAgent, false, `${planner.file} mainAgent`);
         assert.equal(fm.subagent, true, `${planner.file} subagent`);
-        assert.ok(fm.tools.includes('read_file'), `${planner.file} must include read_file`);
-        assert.ok(fm.tools.includes('send_message'), `${planner.file} must include send_message`);
-        assert.ok(fm.tools.includes('call_mcp_tool'), `${planner.file} must include call_mcp_tool`);
+        assert.deepEqual(fm.tools, ['read_file', 'send_message'], `${planner.file} static tools`);
         for (const forbidden of PLANNER_FORBIDDEN_TOOLS) {
           assert.equal(
             fm.tools.includes(forbidden),
             false,
             `${planner.file} must exclude forbidden tool ${forbidden}`
+          );
+        }
+        for (const dynamicMcpTool of MCP_DYNAMIC_TOOLS_FORBIDDEN_IN_FRONTMATTER) {
+          assert.equal(
+            fm.tools.includes(dynamicMcpTool),
+            false,
+            `${planner.file} must NOT list dynamic MCP tool ${dynamicMcpTool} in static tools:`
           );
         }
         assert.ok(fm.body.includes('sn_plan_submit'));
@@ -717,14 +725,26 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
       const noWriteRoleSet = new Set<string>(NO_WRITE_ROLES);
       const shellFreeRoleSet = new Set<string>(SHELL_FREE_ROLES);
       const readOnlyShellRoleSet = new Set<string>(READ_ONLY_SHELL_ROLES);
+      const flashModelRoleSet = new Set<string>(FLASH_MODEL_ROLES);
 
       for (const roleId of EXPECTED_SUBAGENT_ROLE_IDS) {
         const agentFile = path.join(built.pluginDir, 'agents', `${PLUGIN_NAME}-${roleId}.md`);
         const raw = fs.readFileSync(agentFile, 'utf8');
         const fm = parseAgentFrontmatter(raw);
         assert.equal(fm.inheritMcp, true, `${roleId} inheritMcp`);
+        assert.equal(
+          fm.model,
+          flashModelRoleSet.has(roleId) ? 'flash' : 'inherit',
+          `${roleId} expected model tier`
+        );
         assert.ok(fm.tools.includes('send_message'), `${roleId} must include send_message`);
-        assert.ok(fm.tools.includes('call_mcp_tool'), `${roleId} must include call_mcp_tool`);
+        for (const dynamicMcpTool of MCP_DYNAMIC_TOOLS_FORBIDDEN_IN_FRONTMATTER) {
+          assert.equal(
+            fm.tools.includes(dynamicMcpTool),
+            false,
+            `${roleId} must NOT declare dynamic MCP tool "${dynamicMcpTool}" in static tools:`
+          );
+        }
         assert.equal(raw.includes('../skills/'), false, `${roleId} must not contain ../skills/ relative links`);
         for (const tool of fm.tools) {
           assert.ok(VERIFIED_ANTIGRAVITY_TOOL_SET.has(tool), `${roleId} has unverified tool ${tool}`);
@@ -754,9 +774,22 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
         'utf8'
       );
       const previewDesignerFm = parseAgentFrontmatter(previewDesignerRaw);
-      assert.ok(previewDesignerFm.tools.includes('invoke_subagent'));
-      assert.ok(previewDesignerFm.tools.includes('manage_subagents'));
+      assert.equal(previewDesignerFm.model, 'inherit');
+      assert.deepEqual(previewDesignerFm.tools, [
+        'read_file',
+        'write_file',
+        'edit_file',
+        'run_command',
+        'manage_task',
+        'send_message'
+      ]);
+      assert.equal(previewDesignerFm.tools.includes('invoke_subagent'), false);
+      assert.equal(previewDesignerFm.tools.includes('manage_subagents'), false);
       assert.ok(previewDesignerRaw.includes('Antigravity Preview Execution'));
+      assert.ok(previewDesignerRaw.includes('main orchestrator'));
+      assert.ok(previewDesignerRaw.includes('invoke_subagent(TypeName="browser", Model="flash")'));
+      assert.ok(previewDesignerRaw.includes('run_command(IsDaemon: true)'));
+      assert.ok(previewDesignerRaw.includes('manage_task(Action="kill")'));
       assert.ok(previewDesignerRaw.includes('secondnature://references/preview-shell'));
       assert.ok(previewDesignerRaw.includes('secondnature://references/visual-ux-rubric'));
 
@@ -765,13 +798,40 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
         'utf8'
       );
       const visualInspectorFm = parseAgentFrontmatter(visualInspectorRaw);
+      assert.equal(visualInspectorFm.model, 'inherit');
       assert.equal(visualInspectorFm.commandExecutionPolicy, 'sandbox');
-      assert.ok(visualInspectorFm.tools.includes('invoke_subagent'));
-      assert.ok(visualInspectorFm.tools.includes('manage_subagents'));
+      assert.deepEqual(visualInspectorFm.tools, ['read_file', 'run_command', 'manage_task', 'send_message']);
+      assert.equal(visualInspectorFm.tools.includes('invoke_subagent'), false);
+      assert.equal(visualInspectorFm.tools.includes('manage_subagents'), false);
       assert.equal(visualInspectorFm.tools.includes('write_file'), false);
       assert.equal(visualInspectorFm.tools.includes('edit_file'), false);
-      assert.ok(visualInspectorRaw.includes('Antigravity Live Browser QA'));
+      assert.ok(visualInspectorRaw.includes('Antigravity Live Browser QA (Orchestrator-Driven Capture)'));
+      assert.ok(visualInspectorRaw.includes('main orchestrator'));
+      assert.ok(visualInspectorRaw.includes('BROWSER_HOST_FACTS'));
+      assert.ok(visualInspectorRaw.includes('invoke_subagent(TypeName="browser", Model="flash")'));
+      assert.ok(visualInspectorRaw.includes('run_command(IsDaemon: true)'));
+      assert.ok(visualInspectorRaw.includes('manage_task(Action="kill")'));
       assert.ok(visualInspectorRaw.includes('secondnature://references/visual-ux-rubric'));
+
+      for (const skillName of ['secondnature', 'secondnature-design', 'secondnature-review']) {
+        const skillText = fs.readFileSync(
+          path.join(built.pluginDir, 'skills', skillName, 'SKILL.md'),
+          'utf8'
+        );
+        assert.ok(skillText.includes('main orchestrator'), `${skillName} missing main orchestrator browser note`);
+        assert.ok(
+          skillText.includes('invoke_subagent(TypeName="browser", Model="flash")'),
+          `${skillName} missing direct browser invoke note`
+        );
+        assert.ok(skillText.includes('run_command(IsDaemon: true)'), `${skillName} missing daemon start note`);
+        assert.ok(skillText.includes('manage_task(Action="kill")'), `${skillName} missing daemon kill note`);
+      }
+      const reviewSkillText = fs.readFileSync(
+        path.join(built.pluginDir, 'skills', 'secondnature-review', 'SKILL.md'),
+        'utf8'
+      );
+      assert.ok(reviewSkillText.includes('BROWSER_HOST_FACTS'));
+      assert.ok(reviewSkillText.includes('ONE batched verification wave'));
 
       const { maintainerPrompt, edgeCasesPrompt } = readProductReviewPrompts();
       const maintainerFiles = [
@@ -827,13 +887,53 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
       );
 
       runNegativeCase(
-        'planner-b-missing-call-mcp-tool',
+        'agent-static-call-mcp-tool',
+        (copyDir) => {
+          const p = path.join(copyDir, 'agents', 'secondnature-specialist.md');
+          const content = fs.readFileSync(p, 'utf8').replace('  - send_message\n', '  - send_message\n  - call_mcp_tool\n');
+          fs.writeFileSync(p, content, 'utf8');
+        },
+        'agents'
+      );
+
+      runNegativeCase(
+        'planner-b-static-call-mcp-tool',
         (copyDir) => {
           const p = path.join(copyDir, 'agents', 'secondnature-planner-b.md');
-          const content = fs.readFileSync(p, 'utf8').replace('  - call_mcp_tool\n', '');
+          const content = fs.readFileSync(p, 'utf8').replace('  - send_message\n', '  - send_message\n  - call_mcp_tool\n');
           fs.writeFileSync(p, content, 'utf8');
         },
         'planner-isolation'
+      );
+
+      runNegativeCase(
+        'agent-static-read-resource',
+        (copyDir) => {
+          const p = path.join(copyDir, 'agents', 'secondnature-researcher.md');
+          const content = fs.readFileSync(p, 'utf8').replace('  - send_message\n', '  - send_message\n  - read_resource\n');
+          fs.writeFileSync(p, content, 'utf8');
+        },
+        'agents'
+      );
+
+      runNegativeCase(
+        'visual-inspector-nested-subagent',
+        (copyDir) => {
+          const p = path.join(copyDir, 'agents', 'secondnature-visual-ux-inspector.md');
+          const content = fs.readFileSync(p, 'utf8').replace('  - send_message\n', '  - send_message\n  - invoke_subagent\n');
+          fs.writeFileSync(p, content, 'utf8');
+        },
+        'agents'
+      );
+
+      runNegativeCase(
+        'ticket-qa-wrong-model-tier',
+        (copyDir) => {
+          const p = path.join(copyDir, 'agents', 'secondnature-ticket-qa.md');
+          const content = fs.readFileSync(p, 'utf8').replace('model: flash\n', 'model: inherit\n');
+          fs.writeFileSync(p, content, 'utf8');
+        },
+        'agents'
       );
 
       runNegativeCase(

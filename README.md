@@ -46,18 +46,18 @@ flowchart LR
     E -- "Revise slice" --> D
     E -- "Approved" --> F["6. Clean Build + Ticket QA"]
     F --> G["7. Integrate & End-of-Phase Tests"]
-    G --> H["8. Maintainer & Edge-Case Reviews"]
-    H --> I["9. Live Visual UX & Slop Audit"]
-    I --> J["10. VERIFIED Delivery"]
+    G --> H["8. Batched Verification Wave (Reviews A+B & Visual QA)"]
+    H -- "Targeted / Full Reopen" --> F
+    H --> I["9. VERIFIED Delivery"]
 ```
 
 | Stage | What Happens | Deterministic Gate (`secondnature-core`) |
 | --- | --- | --- |
 | **Intake & Research** | Preserves your verbatim request, loads `SECONDNATURE.md`, snapshots git/disk baseline, and audits repo conventions & primary docs read-only. | `sn_project_init`, `sn_record_research`, `sn_update_brief` |
 | **Dual Plans & Critic** | Two blind planners submit competing designs for the frozen `briefHash`; an independent Critic unlocks and evaluates both. | `sn_plan_submit`, `sn_plan_finalize` |
-| **Live Preview & Approval** | Right-sized dependency ticket graph + isolated interactive preview (or non-UI demo). Stops and waits for your explicit approval. | `sn_ticket_upsert`, `sn_proposal_create`, `sn_proposal_approve` |
+| **Compact Preview & Approval** | Right-sized dependency ticket graph + compact (`~300–600` lines inside `#preview-stage`) isolated interactive preview (or non-UI demo). Stops and waits for your explicit approval. | `sn_ticket_upsert`, `sn_proposal_create`, `sn_proposal_approve` |
 | **Build & Independent QA** | Dynamic specialist teams implement clean, comment-free code within disjoint file ownership; fresh QA verifies each ticket. | `sn_ticket_claim`, `sn_ticket_transition` (`author != reviewer`, bounded retries) |
-| **Integrate, Test, Review & Visual QA** | Batched integration -> end-of-phase high-value tests -> Maintainer + Edge-Case final reviews -> live Visual UX & AI Slop Audit -> `VERIFIED` delivery. | `sn_verify_delivery` (manifest, tests, reviews, visual rubric, hygiene scan) |
+| **Integrate, Test & Batched Verification** | Batched integration -> end-of-phase high-value tests -> **one batched verification wave** (Maintainer Review + Edge-Case Review + live Visual UX & AI Slop Audit on the same `revisionId`), with scoped `reopenScope: "targeted"` + `invalidateGates` avoiding 7-subagent full cascades on surgical fixes -> `VERIFIED` delivery. | `sn_verify_delivery` (manifest, tests, reviews, visual rubric, targeted carryover, hygiene scan) |
 
 ---
 
@@ -138,7 +138,7 @@ Pass `--with-agents` (or `--remove-agents`) to also delete Secondnature-owned `.
 
 ## Quick Start (Google Antigravity App)
 
-> **Status:** Native Antigravity plugin packaging, strict `agy 1.5.31` schema validation (`0` errors, `0` warnings), and bundled stdio MCP runtime are verified locally; live Antigravity App / Gemini runtime qualification follows next.
+> **Status:** Native Antigravity plugin packaging, strict `agy 1.5.31` schema validation (`0` errors, `0` warnings), bundled stdio MCP runtime, and initial live Antigravity `1.5.31` runtime diagnostics (dynamic `inheritMcp` tool injection, top-level orchestrator `browser` capture, and macOS sandbox localhost server binding) are verified; full live Antigravity App / Gemini end-to-end qualification continues.
 
 ### 1. Build and Package the Native Bundle
 
@@ -146,7 +146,7 @@ Pass `--with-agents` (or `--remove-agents`) to also delete Secondnature-owned `.
 npm install && npm run build && npm run package:antigravity
 ```
 
-This assembles the self-contained Antigravity plugin at `packages/antigravity-plugin/dist/bundle/secondnature/` (`plugin.json`, `assets/logo.svg`, `mcp_config.json` launching bundled `secondnature-core` under server key `secondnature` with 12 `sn_*` tools + 3 `secondnature://references/*` MCP resources, all 5 skills + staged references, all 14 `agents/secondnature-*.md` subagents with unified `send_message` + `call_mcp_tool` allowlists, read-only shell under `sandbox` for discovery/review roles, and shell-free blind planners, plus session-scoped `rules/AGENTS.md`) and validates it locally (including `agy plugin validate --strict --json` when `agy` is available).
+This assembles the self-contained Antigravity plugin at `packages/antigravity-plugin/dist/bundle/secondnature/` (`plugin.json`, `assets/logo.svg`, `mcp_config.json` launching bundled `secondnature-core` under server key `secondnature` with 12 `sn_*` tools + 3 `secondnature://references/*` MCP resources, all 5 skills + staged references, all 14 `agents/secondnature-*.md` subagents with `inheritMcp: true` — keeping dynamically injected MCP tools out of static `tools:` frontmatter — `model: flash` for mechanical roles `ticket-planner`, `integrator`, and `ticket-qa`, `model: inherit` for architectural/coding/preview/review roles, read-only shell under `sandbox` for discovery/review/QA/visual roles, and shell-free blind planners, plus session-scoped `rules/AGENTS.md`) and validates it locally (including `agy plugin validate --strict --json` when `agy` is available).
 
 ### 2. Install, Verify, Upgrade, and Uninstall
 
@@ -206,7 +206,7 @@ Secondnature works out of the box with high-craft defaults. To tailor convention
 - Max concurrent workers: 3
 - Max delegation depth: 2
 - Max correction attempts: 2
-- Max project reopens: 6
+- Max project reopens: 3
 - Max disk growth MB: 512
 - Max preview MB: 25
 - Lease TTL seconds: 1800
@@ -239,7 +239,7 @@ Project memory is stored atomically outside your repository (`$SECONDNATURE_DATA
 
 | Boundary | Enforced By | What It Covers |
 | --- | --- | --- |
-| **Workflow & craft guardrails** | `secondnature-core` (deterministic) | Verbatim intent capture, multi-run archiving (`startNewRun: true`) & standalone-to-`full_build` upgrade, `proposalHash` approval lock before claiming implementation tickets, sealed Planner A/B slots, disjoint `ownedPaths` locks, batched integrator sibling lease release, `author != reviewer`, concurrency/depth/per-issue retry/reopen/disk caps with human `unblockTicketId` recovery, crash-recovery lease reconciliation, and diff-only comment/bloat hygiene scanning. |
+| **Workflow & craft guardrails** | `secondnature-core` (deterministic) | Verbatim intent capture, multi-run archiving (`startNewRun: true`) & standalone-to-`full_build` upgrade, `proposalHash` approval lock before claiming implementation tickets, sealed Planner A/B slots, disjoint `ownedPaths` locks, batched integrator sibling lease release, `author != reviewer`, concurrency/depth/per-issue retry/reopen (`default 3`, ceiling `1–15`)/disk caps with human `unblockTicketId` recovery, scoped `reopenScope: "targeted"` + `invalidateGates` verification carryover, crash-recovery lease reconciliation, and diff-only comment/bloat hygiene scanning. |
 | **OS safety, execution & spend** | Host (Codex / Antigravity) & OS | OS sandboxing, filesystem/network/command approval prompts, subagent isolation, graphical browser surfaces, and account quotas/billing. Secondnature never enables overages, provisions paid services, or alters billing. |
 
 ### Verified Local Codex Findings (`codex-cli 0.177.4 / 0.178.0`)
@@ -252,10 +252,19 @@ Phases 1–4 are implemented and verified live on local Codex (`codex-cli 0.177.
 - **Blind Planner A/B isolation via metadata-only replies:** Because `collaboration.list_agents` exposes a completed subagent's final reply verbatim in `agent_status.completed`, planners write all architectural content exclusively into private sealed storage via `sn_plan_submit`, never call `list_agents` or `send_message`, and return only `{ "slot": "A"|"B", "briefHash": "...", "sealed": true }` in their final message.
 - **Headless vs. graphical Visual QA:** In headless/terminal runs without a graphical inspection surface, visual acceptance remains explicitly marked `UNVERIFIED_VISUAL` rather than fabricating a pass; ChatGPT desktop browser surface qualification is tracked alongside the next host milestone.
 
+### Live-Observed Antigravity Runtime Findings (`agy 1.5.31`)
+
+Live diagnostics on Google Antigravity `1.5.31` surfaced four host runtime behaviors directly enforced by `packages/antigravity-plugin`:
+
+- **Dynamic MCP tool injection (`inheritMcp: true`):** `call_mcp_tool`, `list_resources`, and `read_resource` are injected dynamically at runtime by `inheritMcp: true` and are **not** static `tools:` registry keys. Listing them in agent `tools:` frontmatter causes startup failure (`unknown component: tool "..." not found in registry`); all 14 bundled agents set `inheritMcp: true` and omit those 3 names from static `tools:` (validated and rejected on tamper).
+- **Top-level orchestrator `browser` capture (no nested `browser`):** Live Antigravity blocks invoking the built-in `browser` subagent from inside nested subagents. `preview-designer` and `visual-ux-inspector` exclude `invoke_subagent`/`manage_subagents`; the **main orchestrator** starts the local server (`run_command(IsDaemon: true)`), invokes `browser` directly (`invoke_subagent(TypeName="browser", Model="flash")`) to capture desktop (`>=1280px`), mobile (`~390px`), Light & Dark, and closed+open dropdown screenshots plus `BROWSER_HOST_FACTS`, stops the daemon (`manage_task(Action="kill")`), and passes host-verified screenshots + facts to `secondnature-visual-ux-inspector` in one batched verification wave.
+- **Right-sized `model:` tiers:** Mechanical roles (`ticket-planner`, `integrator`, `ticket-qa`) run on `model: flash`, while architectural, coding, preview, and final review roles (`researcher`, `planner-a`, `planner-b`, `plan-critic`, `preview-designer`, `discipline-lead`, `specialist`, `e2e-tester`, `final-review-maintainer`, `final-review-edge-cases`, `visual-ux-inspector`) stay on `model: inherit`.
+- **Localhost sandbox server binding:** Binding local preview and app dev servers on `localhost` inside the macOS sandbox is verified, allowing direct top-level `browser` inspection without lifting OS sandboxing.
+
 ### Host Decisions
 
 1. **Local Codex first (primary — implemented & verified on CLI):** Full workflow built for local Codex using an independently installable, MIT-licensed local/repository marketplace first so safeguards are never stripped for public directory eligibility. ChatGPT desktop visual surface qualification and Codex CLI browser-fallback polish follow in the roadmap.
-2. **Google Antigravity App second (Phase 5 — packaged & locally validated):** Independent native Antigravity plugin bundle (`packages/antigravity-plugin`: `plugin.json`, `mcp_config.json`, `skills/`, 14 bundled `agents/secondnature-*.md` subagents with unified `send_message` + `call_mcp_tool` allowlists, no-write read-only shell under `sandbox` for discovery/review/QA roles, shell-free blind planners using parent-only `send_message` — noting honestly that `$PLUGIN_DATA/.../tasks.json` remains technically readable via `read_file` — MCP `secondnature://references/*` resources, and session-scoped `rules/AGENTS.md` that never affects ordinary non-Secondnature chats) sharing the exact same `secondnature-core` engine and methodology. Packaging, `agy 1.5.31 --strict` validation, and bundled MCP runtime are verified locally; live Antigravity App / Gemini qualification remains pending. Users stay cleanly in one host. Gemini Apps and deprecated Gemini CLI stay off the target list.
+2. **Google Antigravity App second (Phase 5 — packaged, validated & live-hardened):** Independent native Antigravity plugin bundle (`packages/antigravity-plugin`: `plugin.json`, `mcp_config.json`, `skills/`, 14 bundled `agents/secondnature-*.md` subagents with `inheritMcp: true` and zero static dynamic-MCP tool names, `model: flash` for mechanical roles, no-write read-only shell under `sandbox` for discovery/review/QA/visual roles, shell-free blind planners with static `['read_file', 'send_message']` allowlists — noting honestly that `$PLUGIN_DATA/.../tasks.json` remains technically readable via `read_file` — top-level orchestrator `browser` capture, MCP `secondnature://references/*` resources, and session-scoped `rules/AGENTS.md` that never affects ordinary non-Secondnature chats) sharing the exact same `secondnature-core` engine and methodology. Packaging, `agy 1.5.31 --strict` validation, bundled MCP runtime, and live `1.5.31` runtime diagnostics are verified; full end-to-end live Antigravity qualification continues. Users stay cleanly in one host. Gemini Apps and deprecated Gemini CLI stay off the target list.
 
 See [PRODUCT.md](PRODUCT.md) for full product requirements, [ARCHITECTURE.md](ARCHITECTURE.md) for the complete technical reference, and [AGENTS.md](AGENTS.md) for repository working agreements.
 

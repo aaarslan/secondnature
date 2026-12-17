@@ -37,7 +37,7 @@ A specification sheet tailors craft style, stack preferences, and bounded limits
 - Max concurrent workers: 3
 - Max delegation depth: 2
 - Max correction attempts: 2
-- Max project reopens: 6
+- Max project reopens: 3
 - Max disk growth MB: 512
 - Max preview MB: 25
 - Lease TTL seconds: 1800

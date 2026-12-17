@@ -20,6 +20,12 @@ Launch or connect to the real running application on `deliveryManifest.revisionI
    - **Cross-view coherence & validation:** Check that KPI counts, navigation badges, and status tags agree mathematically on the same screen (including boundary dates/thresholds), filtered views hide irrelevant filters, form validation errors appear inline near the offending field or above `Cancel`/`Save`, and KPI/summary metrics wrap or stack cleanly on mobile rather than disappearing.
    - **Breakpoints, keyboard, & console hygiene:** Inspect Desktop (`1440x900`), Tablet (`834x1194`), and Mobile (`390x844`) (or native min/default/wide window sizes), operate primary journeys via keyboard alone with visible `:focus-visible` rings, and confirm zero uncaught console, runtime, broken asset, or `/favicon.ico` 404 errors.
 
+## Severity Calibration & Anti-Churn Discipline
+
+Keep Visual QA high-bar without triggering pointless reopen churn:
+- **Fail a rubric dimension (blocking / triggers reopen) ONLY for** real usability, contrast, responsiveness, state-completeness, preview-fidelity, or rubric-violating defects: broken primary UI journeys, failed WCAG 2.2 AA contrast, clipped/overlapping mobile or desktop layouts, broken or unstyled selects/dropdowns, missing required UI states, unhandled console/asset errors, or sterile-utility / AI-slop failures.
+- **Do NOT fail a rubric dimension or trigger a reopen for** minor hover/focus micro-nits, pixel-level aesthetic preferences, or cosmetic tweaks that do not break usability, preview fidelity, or WCAG 2.2 AA contrast. Keep passing booleans `true` when all 7 dimensions cleanly pass and mention any optional polish concisely in your handoff notes without blocking delivery.
+
 ## Honest Headless / No-Surface Policy (`UNVERIFIED_VISUAL`)
 
 - **Non-UI products (`hasUi: false`):** Visual UX inspection does not apply. If recording explicitly, set `applicable: false` and `surface: "non_ui_product"`.
@@ -39,8 +45,10 @@ Record results against the exact delivered revision via `sn_verify_delivery`:
   - `rubric`: `{ previewFidelity, visualHierarchyLayout, typographyContrast, realisticContentEdgeLengths, completeUiStates, responsiveKeyboardAccess, responsivenessPlatformFit }` (all booleans)
   - `findings`: concrete list of observed visual discrepancies (viewport, theme, state, element, and observed defect) — empty array only when all 7 dimensions cleanly pass
 
-## Remediation Loop
+## Remediation Loop (Batched Wave & Targeted Reopens)
 
-If any rubric dimension is `false` on an inspectable UI build:
-1. Reopen only the affected UI ticket(s) via `sn_ticket_transition(targetStatus="REOPENED")` with concrete visual findings, a concise stable `issueId` per distinct finding (e.g., `"visual-dropdown-open-state"`, `"visual-shipped-product-bar"`), and a deterministic `failureSignature` so per-issue retry accounting works accurately.
-2. After fixes are re-integrated into a fresh `deliveryManifest.revisionId`, re-run affected functional checks and perform a fresh visual inspection of the running build before calling `sn_verify_delivery(action="evaluate")`.
+- Visual QA runs in **ONE batched verification wave** alongside Final Reviews A and B on the same `deliveryManifest.revisionId` (`sn_verify_delivery` permits `action: "record_visual_qa"` as soon as `deliveryManifest` is recorded). Report every failing rubric dimension cleanly in one complete pass so the orchestrator can batch all blocking visual and code defects into **ONE** correction pass rather than serial reopen loops.
+- If any rubric dimension is `false` on an inspectable UI build:
+  1. Reopen (or recommend reopening) only the affected UI ticket(s) via `sn_ticket_transition` with `targetStatus: "REOPENED"`, concrete visual findings, a concise stable `issueId` per distinct finding (e.g., `"visual-dropdown-open-state"`, `"visual-shipped-product-bar"`), and a deterministic `failureSignature`.
+  2. For localized UI/CSS/DOM fixes after unaffected final reviews already approved `revisionId`, use `reopenScope: "targeted"` and `invalidateGates: ["visual_qa"]` (adding `"maintainer"` or `"edge_cases"` only if non-localized application logic also failed or changed); reserve `reopenScope: "full"` for architectural or cross-cutting changes.
+  3. After fixes are re-integrated into a fresh `deliveryManifest.revisionId` and end-of-phase tests (`record_tests`) re-pass, perform a fresh visual inspection against the new `revisionId` while unaffected final review approvals carry forward transparently.

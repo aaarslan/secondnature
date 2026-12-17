@@ -59,7 +59,7 @@ const AGENT_ROLE_PROFILES: Record<SubagentRoleId, AgentRoleProfile> = {
     subagent: true,
     commandExecutionPolicy: 'off',
     inheritMcp: true,
-    tools: ['read_file', 'send_message', 'call_mcp_tool', 'list_resources', 'read_resource']
+    tools: ['read_file', 'send_message']
   },
   'planner-b': {
     roleId: 'planner-b',
@@ -68,7 +68,7 @@ const AGENT_ROLE_PROFILES: Record<SubagentRoleId, AgentRoleProfile> = {
     subagent: true,
     commandExecutionPolicy: 'off',
     inheritMcp: true,
-    tools: ['read_file', 'send_message', 'call_mcp_tool', 'list_resources', 'read_resource']
+    tools: ['read_file', 'send_message']
   },
   'plan-critic': {
     roleId: 'plan-critic',
@@ -77,7 +77,7 @@ const AGENT_ROLE_PROFILES: Record<SubagentRoleId, AgentRoleProfile> = {
     subagent: true,
     commandExecutionPolicy: 'sandbox',
     inheritMcp: true,
-    tools: ['read_file', 'run_command', 'manage_task', 'send_message', 'call_mcp_tool', 'list_resources', 'read_resource']
+    tools: ['read_file', 'run_command', 'manage_task', 'send_message']
   },
   researcher: {
     roleId: 'researcher',
@@ -86,16 +86,7 @@ const AGENT_ROLE_PROFILES: Record<SubagentRoleId, AgentRoleProfile> = {
     subagent: true,
     commandExecutionPolicy: 'sandbox',
     inheritMcp: true,
-    tools: [
-      'read_file',
-      'run_command',
-      'manage_task',
-      'search_web',
-      'send_message',
-      'call_mcp_tool',
-      'list_resources',
-      'read_resource'
-    ]
+    tools: ['read_file', 'run_command', 'manage_task', 'search_web', 'send_message']
   },
   'final-review-maintainer': {
     roleId: 'final-review-maintainer',
@@ -104,7 +95,7 @@ const AGENT_ROLE_PROFILES: Record<SubagentRoleId, AgentRoleProfile> = {
     subagent: true,
     commandExecutionPolicy: 'sandbox',
     inheritMcp: true,
-    tools: ['read_file', 'run_command', 'manage_task', 'send_message', 'call_mcp_tool', 'list_resources', 'read_resource']
+    tools: ['read_file', 'run_command', 'manage_task', 'send_message']
   },
   'final-review-edge-cases': {
     roleId: 'final-review-edge-cases',
@@ -113,16 +104,16 @@ const AGENT_ROLE_PROFILES: Record<SubagentRoleId, AgentRoleProfile> = {
     subagent: true,
     commandExecutionPolicy: 'sandbox',
     inheritMcp: true,
-    tools: ['read_file', 'run_command', 'manage_task', 'send_message', 'call_mcp_tool', 'list_resources', 'read_resource']
+    tools: ['read_file', 'run_command', 'manage_task', 'send_message']
   },
   'ticket-planner': {
     roleId: 'ticket-planner',
-    model: 'inherit',
+    model: 'flash',
     mainAgent: false,
     subagent: true,
     commandExecutionPolicy: 'sandbox',
     inheritMcp: true,
-    tools: ['read_file', 'run_command', 'manage_task', 'send_message', 'call_mcp_tool', 'list_resources', 'read_resource']
+    tools: ['read_file', 'run_command', 'manage_task', 'send_message']
   },
   'preview-designer': {
     roleId: 'preview-designer',
@@ -131,19 +122,7 @@ const AGENT_ROLE_PROFILES: Record<SubagentRoleId, AgentRoleProfile> = {
     subagent: true,
     commandExecutionPolicy: 'sandbox',
     inheritMcp: true,
-    tools: [
-      'read_file',
-      'write_file',
-      'edit_file',
-      'run_command',
-      'manage_task',
-      'invoke_subagent',
-      'manage_subagents',
-      'send_message',
-      'call_mcp_tool',
-      'list_resources',
-      'read_resource'
-    ]
+    tools: ['read_file', 'write_file', 'edit_file', 'run_command', 'manage_task', 'send_message']
   },
   'discipline-lead': {
     roleId: 'discipline-lead',
@@ -152,15 +131,7 @@ const AGENT_ROLE_PROFILES: Record<SubagentRoleId, AgentRoleProfile> = {
     subagent: true,
     commandExecutionPolicy: 'off',
     inheritMcp: true,
-    tools: [
-      'read_file',
-      'invoke_subagent',
-      'manage_subagents',
-      'send_message',
-      'call_mcp_tool',
-      'list_resources',
-      'read_resource'
-    ]
+    tools: ['read_file', 'invoke_subagent', 'manage_subagents', 'send_message']
   },
   specialist: {
     roleId: 'specialist',
@@ -169,45 +140,25 @@ const AGENT_ROLE_PROFILES: Record<SubagentRoleId, AgentRoleProfile> = {
     subagent: true,
     commandExecutionPolicy: 'sandbox',
     inheritMcp: true,
-    tools: [
-      'read_file',
-      'write_file',
-      'edit_file',
-      'run_command',
-      'manage_task',
-      'send_message',
-      'call_mcp_tool',
-      'list_resources',
-      'read_resource'
-    ]
+    tools: ['read_file', 'write_file', 'edit_file', 'run_command', 'manage_task', 'send_message']
   },
   'ticket-qa': {
     roleId: 'ticket-qa',
-    model: 'inherit',
+    model: 'flash',
     mainAgent: false,
     subagent: true,
     commandExecutionPolicy: 'sandbox',
     inheritMcp: true,
-    tools: ['read_file', 'run_command', 'manage_task', 'send_message', 'call_mcp_tool', 'list_resources', 'read_resource']
+    tools: ['read_file', 'run_command', 'manage_task', 'send_message']
   },
   integrator: {
     roleId: 'integrator',
-    model: 'inherit',
+    model: 'flash',
     mainAgent: false,
     subagent: true,
     commandExecutionPolicy: 'sandbox',
     inheritMcp: true,
-    tools: [
-      'read_file',
-      'write_file',
-      'edit_file',
-      'run_command',
-      'manage_task',
-      'send_message',
-      'call_mcp_tool',
-      'list_resources',
-      'read_resource'
-    ]
+    tools: ['read_file', 'write_file', 'edit_file', 'run_command', 'manage_task', 'send_message']
   },
   'e2e-tester': {
     roleId: 'e2e-tester',
@@ -216,17 +167,7 @@ const AGENT_ROLE_PROFILES: Record<SubagentRoleId, AgentRoleProfile> = {
     subagent: true,
     commandExecutionPolicy: 'sandbox',
     inheritMcp: true,
-    tools: [
-      'read_file',
-      'write_file',
-      'edit_file',
-      'run_command',
-      'manage_task',
-      'send_message',
-      'call_mcp_tool',
-      'list_resources',
-      'read_resource'
-    ]
+    tools: ['read_file', 'write_file', 'edit_file', 'run_command', 'manage_task', 'send_message']
   },
   'visual-ux-inspector': {
     roleId: 'visual-ux-inspector',
@@ -235,17 +176,7 @@ const AGENT_ROLE_PROFILES: Record<SubagentRoleId, AgentRoleProfile> = {
     subagent: true,
     commandExecutionPolicy: 'sandbox',
     inheritMcp: true,
-    tools: [
-      'read_file',
-      'run_command',
-      'manage_task',
-      'invoke_subagent',
-      'manage_subagents',
-      'send_message',
-      'call_mcp_tool',
-      'list_resources',
-      'read_resource'
-    ]
+    tools: ['read_file', 'run_command', 'manage_task', 'send_message']
   }
 };
 
@@ -253,34 +184,34 @@ const SKILL_ANTIGRAVITY_NOTES: Record<string, string> = {
   secondnature: [
     '## Antigravity Host Notes',
     '',
-    '- **Bundled subagents (`invoke_subagent`):** Delegate each role to its bundled `secondnature-<role>` agent (`secondnature-researcher`, `secondnature-planner-a`, `secondnature-planner-b`, `secondnature-plan-critic`, `secondnature-ticket-planner`, `secondnature-preview-designer`, `secondnature-discipline-lead`, `secondnature-specialist`, `secondnature-ticket-qa`, `secondnature-integrator`, `secondnature-e2e-tester`, `secondnature-final-review-maintainer`, `secondnature-final-review-edge-cases`, `secondnature-visual-ux-inspector`) in fresh, isolated contexts. Every subagent includes `send_message` for parent-reply delivery and `call_mcp_tool` / `list_resources` / `read_resource` for `secondnature_secondnature`.',
-    '- **Blind planner enforcement:** `secondnature-planner-a` and `secondnature-planner-b` run shell-free (`commandExecutionPolicy: "off"`) with allowlist `read_file`, `send_message`, `call_mcp_tool`, `list_resources`, `read_resource` (excluding file-write, edit, shell, and subagent tools). They submit plans strictly via `sn_plan_submit`, use `send_message` only to return sealed metadata JSON to the parent caller ID, and never inspect sibling transcripts or `$PLUGIN_DATA/.../tasks.json` sealed plans.',
-    '- **Read-only inspection roles & MCP references:** Discovery, review, and QA roles (`secondnature-researcher`, `secondnature-plan-critic`, `secondnature-ticket-planner`, `secondnature-final-review-maintainer`, `secondnature-final-review-edge-cases`, `secondnature-ticket-qa`) exclude `write_file`/`edit_file` and use `commandExecutionPolicy: "sandbox"` strictly for read-only inspection (`ls`, `rg`, `git diff`, non-mutating checks). Subagents load shared rubrics/templates via MCP resources (`secondnature://references/visual-ux-rubric`, `secondnature://references/preview-shell`, `secondnature://references/secondnature-config`) using `read_resource(ServerName="secondnature_secondnature", ...)`.',
-    '- **Native interaction & visual surfaces:** Use `ask_question` for consequential product or UX choices, Generative UI or Antigravity\'s built-in `browser` subagent (`invoke_subagent`, `TypeName: "browser"`, `Model: "flash"`) for isolated interactive previews and live running-app Visual QA, and reviewable artifacts for approval proposals and verified delivery summaries.',
-    '- **Bundled MCP engine:** Ground every workflow state transition, approval lock, lease, review, and hygiene gate in the bundled `secondnature-core` MCP tools (`sn_*`), exposed in Antigravity under the runtime-namespaced server `secondnature_secondnature` via `call_mcp_tool` when lazy-loaded.'
+    '- **Bundled subagents (`invoke_subagent`) & model tiers:** Delegate each role to its bundled `secondnature-<role>` agent (`secondnature-researcher`, `secondnature-planner-a`, `secondnature-planner-b`, `secondnature-plan-critic`, `secondnature-ticket-planner`, `secondnature-preview-designer`, `secondnature-discipline-lead`, `secondnature-specialist`, `secondnature-ticket-qa`, `secondnature-integrator`, `secondnature-e2e-tester`, `secondnature-final-review-maintainer`, `secondnature-final-review-edge-cases`, `secondnature-visual-ux-inspector`) in fresh, isolated contexts. Mechanical roles (`secondnature-ticket-planner`, `secondnature-integrator`, `secondnature-ticket-qa`) use `model: flash`; architectural, coding, preview, and final review roles use `model: inherit`. Every subagent declares `send_message` for parent-reply delivery and `inheritMcp: true` (Antigravity injects `call_mcp_tool`, `list_resources`, and `read_resource` dynamically at runtime for `secondnature_secondnature` — never list those dynamic tool names in static `tools:` frontmatter).',
+    '- **Blind planner enforcement:** `secondnature-planner-a` and `secondnature-planner-b` run shell-free (`commandExecutionPolicy: "off"`) with static allowlist `read_file`, `send_message` and `inheritMcp: true` (excluding file-write, edit, shell, and subagent tools). They submit plans strictly via `sn_plan_submit`, use `send_message` only to return sealed metadata JSON to the parent caller ID, and never inspect sibling transcripts or `$PLUGIN_DATA/.../tasks.json` sealed plans.',
+    '- **Read-only inspection roles & MCP references:** Discovery, review, QA, and visual inspection roles (`secondnature-researcher`, `secondnature-plan-critic`, `secondnature-ticket-planner`, `secondnature-final-review-maintainer`, `secondnature-final-review-edge-cases`, `secondnature-ticket-qa`, `secondnature-visual-ux-inspector`) exclude `write_file`/`edit_file` and use `commandExecutionPolicy: "sandbox"` strictly for read-only inspection (`ls`, `rg`, `git diff`, non-mutating checks). Subagents load shared rubrics/templates via dynamically inherited `read_resource(ServerName="secondnature_secondnature", ...)` (`secondnature://references/visual-ux-rubric`, `secondnature://references/preview-shell`, `secondnature://references/secondnature-config`).',
+    '- **Orchestrator-driven `browser` capture & batched verification wave:** Live Antigravity blocks invoking the built-in `browser` subagent from inside nested subagents. Therefore, for both interactive preview checks and running-app Visual QA, the **main orchestrator** starts the local preview or app server (`run_command(IsDaemon: true)`), invokes `browser` directly (`invoke_subagent(TypeName="browser", Model="flash")`) to capture desktop (`>=1280px`), mobile (`~390px`), Light & Dark, and closed+open dropdown screenshots plus runtime DOM/console telemetry (`BROWSER_HOST_FACTS`), stops the daemon (`manage_task(Action="kill")`), and passes the host-verified screenshot paths + `BROWSER_HOST_FACTS` to `secondnature-visual-ux-inspector` for independent rubric evaluation. Run Final Review A, Final Review B, and Visual QA in **ONE batched verification wave** on the same `deliveryManifest.revisionId`, and use `reopenScope: "targeted"` with `invalidateGates` for localized fixes. Use `ask_question` for consequential product or UX choices, Generative UI when helpful, and reviewable artifacts for approval proposals and verified delivery summaries.',
+    '- **Bundled MCP engine:** Ground every workflow state transition, approval lock, lease, review, and hygiene gate in the bundled `secondnature-core` MCP tools (`sn_*`), exposed in Antigravity under the runtime-namespaced server `secondnature_secondnature` via dynamically inherited `call_mcp_tool` when lazy-loaded.'
   ].join('\n'),
   'secondnature-research': [
     '## Antigravity Host Notes',
     '',
-    '- Delegate discovery to the bundled `secondnature-researcher` agent via `invoke_subagent` (no-write allowlist with `read_file`, `run_command`, `manage_task`, `search_web`, `send_message`, `call_mcp_tool`, `list_resources`, `read_resource`, `commandExecutionPolicy: "sandbox"`, and `secondnature_secondnature` MCP access strictly for read-only inspection).',
+    '- Delegate discovery to the bundled `secondnature-researcher` agent via `invoke_subagent` (no-write static allowlist `read_file`, `run_command`, `manage_task`, `search_web`, `send_message`, `commandExecutionPolicy: "sandbox"`, and `inheritMcp: true` for read-only inspection and dynamically inherited `secondnature_secondnature` MCP access).',
     '- Use native `ask_question` only for consequential user preference trade-offs that primary-source research cannot resolve.'
   ].join('\n'),
   'secondnature-design': [
     '## Antigravity Host Notes',
     '',
-    '- Delegate blind competing architectures to `secondnature-planner-a` and `secondnature-planner-b` in parallel via `invoke_subagent`, critique to `secondnature-plan-critic`, and isolated interactive previews to `secondnature-preview-designer` (invoking `sn_*` tools and `secondnature://references/*` resources on `secondnature_secondnature`).',
-    '- Surface interactive previews via Generative UI or Antigravity\'s built-in `browser` subagent (`invoke_subagent`, `TypeName: "browser"`, `Model: "flash"`), and collect consequential UX trade-offs with `ask_question`.'
+    '- Delegate blind competing architectures to `secondnature-planner-a` and `secondnature-planner-b` in parallel via `invoke_subagent`, critique to `secondnature-plan-critic`, and compact isolated interactive previews (`~300–600` lines inside `#preview-stage`) to `secondnature-preview-designer` (using dynamically inherited `sn_*` tools and `secondnature://references/*` resources on `secondnature_secondnature` via `inheritMcp: true`).',
+    '- Because Antigravity blocks nested `browser` subagent calls, the **main orchestrator** (never `secondnature-preview-designer`) serves `recordPaths.previewsDir` locally (`run_command(IsDaemon: true)`), invokes `browser` directly (`invoke_subagent(TypeName="browser", Model="flash")`) to inspect desktop (`>=1280px`), mobile (`~390px`), Light & Dark, and closed+open dropdown states (or surfaces via Generative UI), stops the daemon (`manage_task(Action="kill")`), and collects consequential UX trade-offs with `ask_question`.'
   ].join('\n'),
   'secondnature-review': [
     '## Antigravity Host Notes',
     '',
-    '- Launch `secondnature-final-review-maintainer` and `secondnature-final-review-edge-cases` in parallel via `invoke_subagent` (both exclude `write_file`/`edit_file` and run with `commandExecutionPolicy: "sandbox"` strictly for read-only diff/code/check inspection alongside `secondnature_secondnature` MCP access).',
-    '- For UI deliverables, delegate live running-app inspection to `secondnature-visual-ux-inspector`, which serves the built deliverable and invokes Antigravity\'s built-in `browser` subagent.'
+    '- Run Final Review A (`secondnature-final-review-maintainer`), Final Review B (`secondnature-final-review-edge-cases`), and (for UI deliverables) Visual QA (`secondnature-visual-ux-inspector`) in **ONE batched verification wave** on the exact same `deliveryManifest.revisionId`. Both code reviewers exclude `write_file`/`edit_file` and run with `commandExecutionPolicy: "sandbox"` + `inheritMcp: true` strictly for read-only diff/code/check inspection.',
+    '- Because Antigravity blocks invoking the built-in `browser` subagent from inside nested subagents, for UI deliverables the **main orchestrator** starts the local app server (`run_command(IsDaemon: true)`), invokes `browser` directly (`invoke_subagent(TypeName="browser", Model="flash")`) to capture desktop (`>=1280px`), mobile (`~390px`), Light & Dark, and closed+open dropdown screenshots plus `BROWSER_HOST_FACTS`, stops the daemon (`manage_task(Action="kill")`), and passes the host-verified screenshot paths + `BROWSER_HOST_FACTS` to `secondnature-visual-ux-inspector` for independent rubric evaluation.'
   ].join('\n'),
   'secondnature-optimize': [
     '## Antigravity Host Notes',
     '',
-    '- Delegate read-only profiling to `secondnature-researcher`, single-hypothesis edits to `secondnature-specialist`, and independent verification to `secondnature-ticket-qa` (plus `secondnature-final-review-maintainer` / `secondnature-final-review-edge-cases` for substantive refactors) via `invoke_subagent`, recording contract state through `secondnature_secondnature` MCP (`call_mcp_tool`).'
+    '- Delegate read-only profiling to `secondnature-researcher`, single-hypothesis edits to `secondnature-specialist`, and independent verification to `secondnature-ticket-qa` (`model: flash`, plus `secondnature-final-review-maintainer` / `secondnature-final-review-edge-cases` for substantive refactors) via `invoke_subagent`, recording contract state through dynamically inherited `secondnature_secondnature` MCP tools (`inheritMcp: true`).'
   ].join('\n')
 };
 
@@ -366,7 +297,7 @@ function renderAntigravityAgentMarkdown(role: MethodologyRoleEntry, roleMarkdown
       '',
       '## Antigravity Host Isolation Enforcement',
       '',
-      '- This subagent runs shell-free (`commandExecutionPolicy: "off"`) with allowlist `read_file`, `send_message`, `call_mcp_tool`, `list_resources`, `read_resource`, and `inheritMcp: true` to invoke `sn_plan_submit` and `sn_project_status` on the runtime-namespaced `secondnature_secondnature` MCP server.',
+      '- This subagent runs shell-free (`commandExecutionPolicy: "off"`) with static allowlist `read_file`, `send_message` and `inheritMcp: true` (Antigravity injects MCP access dynamically at runtime to invoke `sn_plan_submit` and `sn_project_status` on `secondnature_secondnature`).',
       '- File-writing, editing, shell execution, and subagent management tools (`write_file`, `edit_file`, `run_command`, `manage_task`, `invoke_subagent`, `manage_subagents`) are explicitly excluded.',
       `- Use \`send_message\` ONLY to reply to your parent caller ID with \`{ "slot": "${slot}", "briefHash": "<exact-briefHash>", "sealed": true }\`; NEVER message any sibling or peer agent, and NEVER read sibling transcripts or \`tasks.json\` sealed plans.`
     );
@@ -383,20 +314,22 @@ function renderAntigravityAgentMarkdown(role: MethodologyRoleEntry, roleMarkdown
       '',
       '## Antigravity Preview Execution',
       '',
-      '- Load `secondnature://references/preview-shell` and `secondnature://references/visual-ux-rubric` via `read_resource(ServerName="secondnature_secondnature", ...)` (or absolute paths provided by the orchestrator).',
-      '- Call `sn_project_status` via `call_mcp_tool` on `secondnature_secondnature` to obtain exact `recordPaths.previewsDir`, and write the isolated zero-comment interactive HTML preview exclusively inside `recordPaths.previewsDir` (never inside the production repository).',
-      '- Optionally self-verify by serving `recordPaths.previewsDir` locally via `run_command(IsDaemon: true)`, inspecting with `invoke_subagent(TypeName="browser", Model="flash")`, and stopping the temporary local server via `manage_task(Action="kill")` before finishing.',
-      '- Reply to your parent caller ID via `send_message` with the exact preview file path and how to open or serve it.'
+      '- Load `secondnature://references/preview-shell` and `secondnature://references/visual-ux-rubric` via dynamically inherited `read_resource(ServerName="secondnature_secondnature", ...)` (or absolute paths provided by the orchestrator).',
+      '- Call `sn_project_status` via dynamically inherited `call_mcp_tool` on `secondnature_secondnature` to obtain exact `recordPaths.previewsDir`, and write the compact (`~300–600` lines inside `#preview-stage`), isolated, zero-comment interactive HTML preview exclusively inside `recordPaths.previewsDir` (never inside the production repository).',
+      '- Do NOT attempt to launch Antigravity\'s built-in `browser` subagent from this nested subagent (live Antigravity blocks nested `browser` subagents; `invoke_subagent` and `manage_subagents` are intentionally excluded). Use `run_command` only for lightweight local static syntax checks if needed; the **main orchestrator** starts the local preview server (`run_command(IsDaemon: true)`), invokes `invoke_subagent(TypeName="browser", Model="flash")` directly to verify desktop (`>=1280px`), mobile (`~390px`), Light & Dark, and closed+open dropdown states, and stops the daemon (`manage_task(Action="kill")`).',
+      '- Reply to your parent caller ID via `send_message` with the exact preview file path, covered journeys/states, and how the orchestrator should serve and verify it.'
     );
   } else if (role.id === 'visual-ux-inspector') {
     sections.push(
       '',
-      '## Antigravity Live Browser QA',
+      '## Antigravity Live Browser QA (Orchestrator-Driven Capture)',
       '',
-      '- Load `secondnature://references/visual-ux-rubric` via `read_resource(ServerName="secondnature_secondnature", ...)` (and `secondnature://references/preview-shell` if needed).',
-      '- Call `sn_project_status` via `call_mcp_tool` on `secondnature_secondnature` to obtain exact `recordPaths`, `deliveryManifest.revisionId`, and `deliveryManifestChangedFiles`.',
-      '- Start the actual running deliverable via `run_command(IsDaemon: true)`, invoke Antigravity\'s built-in `browser` subagent (`invoke_subagent`, `TypeName: "browser"`, `Model: "flash"`) to inspect desktop (`>=1280px`), tablet, mobile (`~390px`), Light and Dark themes, and both closed and open dropdown/select/popover states.',
-      '- Stop the running deliverable daemon via `manage_task(Action="kill")` before finishing, record results with `sn_verify_delivery(action="record_visual_qa")`, and report concise findings to your parent caller ID via `send_message`.'
+      '- Load `secondnature://references/visual-ux-rubric` via dynamically inherited `read_resource(ServerName="secondnature_secondnature", ...)` (and `secondnature://references/preview-shell` if needed).',
+      '- Call `sn_project_status` via dynamically inherited `call_mcp_tool` on `secondnature_secondnature` to obtain exact `recordPaths`, `deliveryManifest.revisionId`, and `deliveryManifestChangedFiles`.',
+      '- **Orchestrator-driven `browser` capture:** Live Antigravity blocks invoking the built-in `browser` subagent from inside a nested subagent (`invoke_subagent` and `manage_subagents` are intentionally excluded from this role). The **main orchestrator** starts the running deliverable (`run_command(IsDaemon: true)`), invokes `invoke_subagent(TypeName="browser", Model="flash")` directly to capture desktop (`>=1280px`), mobile (`~390px`), Light & Dark, and closed+open dropdown/select/popover screenshots plus console/DOM checks, stops the daemon (`manage_task(Action="kill")`), and passes the host-verified screenshot paths + `BROWSER_HOST_FACTS` to you.',
+      '- Inspect every provided host-verified screenshot image via `read_file` alongside `BROWSER_HOST_FACTS` (using read-only `run_command` only if static asset/CSS inspection is needed — never editing files) to independently evaluate all 7 rubric dimensions, the Shipped Product Test, and the 7-Point AI Slop Audit in **ONE batched verification wave** alongside Final Reviews A and B on `deliveryManifest.revisionId`.',
+      '- If live running-app screenshots and `BROWSER_HOST_FACTS` were not supplied by the orchestrator (no graphical surface available), never fabricate passing booleans — record `applicable: true`, `surface: "UNVERIFIED_VISUAL"`, and mark uninspected dimensions `false`.',
+      '- Record results via `sn_verify_delivery(action="record_visual_qa")` on `deliveryManifest.revisionId` (recommending `reopenScope: "targeted"` with `invalidateGates: ["visual_qa"]` for localized UI/CSS/DOM defects when unaffected final reviews pass) and report concise findings to your parent caller ID via `send_message`.'
     );
   }
 
@@ -419,11 +352,11 @@ function renderPluginRulesMarkdown(): string {
     '',
     '> Apply Sections 2 and 3 **ONLY when a Secondnature skill is active or when resuming an initialized Secondnature project**. Never impose Secondnature workflow gates, `sn_project_init`, or zero-comment defaults on ordinary non-Secondnature conversations.',
     '',
-    '- Ground workflow state in the bundled `secondnature-core` MCP server (`sn_*` tools and `secondnature://references/*` resources, exposed in Antigravity under the runtime-namespaced server `secondnature_secondnature` via `call_mcp_tool` / `read_resource` when lazy-loaded) rather than ad-hoc workspace markdown.',
+    '- Ground workflow state in the bundled `secondnature-core` MCP server (`sn_*` tools and `secondnature://references/*` resources, exposed in Antigravity under the runtime-namespaced server `secondnature_secondnature` via dynamically inherited `call_mcp_tool` / `read_resource` when lazy-loaded) rather than ad-hoc workspace markdown.',
     '- Capture the verbatim user request via `sn_project_init` and freeze requirements before planning.',
     '- Run blind Planner A and Planner B in parallel using bundled `secondnature-planner-a` and `secondnature-planner-b` subagents (`invoke_subagent`); planners write architectural content exclusively via `sn_plan_submit` and reply via `send_message` only to the parent caller ID with sealed metadata JSON.',
     '- Stop after `sn_proposal_create` and wait for explicit user approval of the exact `proposalHash` before calling `sn_proposal_approve` or claiming any implementation ticket.',
-    '- Enforce `author != reviewer` on Ticket QA, bounded per-issue retries, project-wide reopen caps, and authoritative `sn_verify_delivery` evaluation before declaring work `VERIFIED`.',
+    '- Enforce `author != reviewer` on Ticket QA, bounded per-issue retries, project-wide reopen caps (default `3`), batched verification waves (Final Review A + B + Visual QA on one `revisionId`) with targeted reopens (`reopenScope: "targeted"`, `invalidateGates`) for localized fixes, and authoritative `sn_verify_delivery` evaluation before declaring work `VERIFIED`.',
     '',
     '## 3. Craft & Native Antigravity Surfaces',
     '',
@@ -431,7 +364,7 @@ function renderPluginRulesMarkdown(): string {
     '',
     '- Default code craft: leave **zero comments** in generated source, test, and preview files (preserve only mandatory legal headers, shebangs, or compiler directives unless `SECONDNATURE.md` overrides `commentPolicy`), defer high-value E2E/integration/regression tests to the end of the initial implementation phase, and delete confirmed obsolete code directly.',
     '- UI builds must pass the 7-dimension Visual UX/UI Rubric, Shipped Product Test, and AI Slop Audit.',
-    '- Use `ask_question` for consequential product/UX trade-offs, and use Generative UI or Antigravity\'s built-in `browser` subagent for isolated previews and live running-app Visual QA.',
+    '- Use `ask_question` for consequential product/UX trade-offs; for isolated previews and live running-app Visual QA, the top-level orchestrator starts the local server (`run_command(IsDaemon: true)`), invokes Antigravity\'s built-in `browser` subagent directly (never from nested subagents), stops the daemon (`manage_task(Action="kill")`), and passes host-verified screenshots + `BROWSER_HOST_FACTS` to `secondnature-visual-ux-inspector`.',
     '',
     '## 4. Antigravity Safety & Lifecycle',
     '',
@@ -450,7 +383,7 @@ function renderPluginReadme(version: string): string {
     '## Included Components',
     '',
     '- **5 Skills:** `secondnature`, `secondnature-research`, `secondnature-design`, `secondnature-review`, and `secondnature-optimize`.',
-    '- **14 Bundled Subagents:** Shell-free blind planners (`secondnature-planner-a`, `secondnature-planner-b`) and `secondnature-discipline-lead`, no-write read-only shell roles (`secondnature-researcher`, `secondnature-plan-critic`, `secondnature-ticket-planner`, `secondnature-final-review-maintainer`, `secondnature-final-review-edge-cases`, `secondnature-ticket-qa`), live visual QA (`secondnature-visual-ux-inspector`), and sandboxed builders (`secondnature-preview-designer`, `secondnature-specialist`, `secondnature-integrator`, `secondnature-e2e-tester`).',
+    '- **14 Bundled Subagents:** Shell-free blind planners (`secondnature-planner-a`, `secondnature-planner-b`) and `secondnature-discipline-lead`, no-write read-only shell roles (`secondnature-researcher`, `secondnature-plan-critic`, `secondnature-ticket-planner`, `secondnature-final-review-maintainer`, `secondnature-final-review-edge-cases`, `secondnature-ticket-qa`, `secondnature-visual-ux-inspector`), and sandboxed builders (`secondnature-preview-designer`, `secondnature-specialist`, `secondnature-integrator`, `secondnature-e2e-tester`). All 14 set `inheritMcp: true` without listing dynamic MCP tool names in static `tools:` frontmatter; mechanical roles (`ticket-planner`, `integrator`, `ticket-qa`) use `model: flash` while architectural, coding, preview, and final review roles use `model: inherit`. Built-in `browser` capture is invoked directly by the top-level orchestrator.',
     '- **MCP Server (`secondnature` -> runtime `secondnature_secondnature`):** Local Node.js >= 22 stdio `secondnature-core` server providing 12 deterministic `sn_*` workflow, approval, lease, review, and hygiene tools plus 3 MCP reference resources (`secondnature://references/{visual-ux-rubric,preview-shell,secondnature-config}`) with private 4-record state outside git.',
     '- **Scoped Always-On Rules (`rules/AGENTS.md`):** Skill routing, active-session-only deterministic gates & craft defaults, and Antigravity lifecycle safety.',
     '',

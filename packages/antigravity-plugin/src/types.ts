@@ -82,15 +82,33 @@ export const VERIFIED_ANTIGRAVITY_TOOLS = [
   'invoke_subagent',
   'manage_subagents',
   'send_message',
-  'ask_question',
-  'call_mcp_tool',
-  'list_resources',
-  'read_resource'
+  'ask_question'
 ] as const;
 
 export type AntigravityBuiltinTool = (typeof VERIFIED_ANTIGRAVITY_TOOLS)[number];
 
 export const VERIFIED_ANTIGRAVITY_TOOL_SET = new Set<string>(VERIFIED_ANTIGRAVITY_TOOLS);
+
+export const MCP_DYNAMIC_TOOLS_FORBIDDEN_IN_FRONTMATTER = [
+  'call_mcp_tool',
+  'list_resources',
+  'read_resource'
+] as const;
+
+export const MCP_DYNAMIC_TOOLS_FORBIDDEN_SET = new Set<string>(
+  MCP_DYNAMIC_TOOLS_FORBIDDEN_IN_FRONTMATTER
+);
+
+export const FLASH_MODEL_ROLES: readonly SubagentRoleId[] = [
+  'ticket-planner',
+  'integrator',
+  'ticket-qa'
+];
+
+export const NO_NESTED_SUBAGENT_ROLES: readonly SubagentRoleId[] = [
+  'preview-designer',
+  'visual-ux-inspector'
+];
 
 export const PLANNER_FORBIDDEN_TOOLS: readonly AntigravityBuiltinTool[] = [
   'write_file',

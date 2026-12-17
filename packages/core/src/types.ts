@@ -287,6 +287,16 @@ export interface VisualQaEvidence {
   recordedAt: string;
 }
 
+export type ReopenScope = 'full' | 'targeted';
+
+export type VerificationGate = 'maintainer' | 'edge_cases' | 'visual_qa';
+
+export interface TargetedReopenState {
+  priorRevisionId?: string;
+  invalidatedGates: VerificationGate[];
+  reopenedTicketIds: string[];
+}
+
 export interface CommentViolation {
   file: string;
   line: number;
@@ -334,6 +344,7 @@ export interface ProjectState {
     edge_cases?: FinalReviewEvidence;
   };
   visualQa?: VisualQaEvidence;
+  targetedReopen?: TargetedReopenState;
   lastHygieneReport?: HygieneReport;
   totalWorkersClaimed: number;
   totalProjectReopens: number;
@@ -356,7 +367,7 @@ export const DEFAULT_STRUCTURAL_LIMITS: StructuralLimits = {
   maxConcurrentWorkers: 3,
   maxDelegationDepth: 2,
   maxCorrectionAttempts: 2,
-  maxProjectReopens: 6,
+  maxProjectReopens: 3,
   maxDiskGrowthMb: 512,
   maxPreviewMb: 25,
   leaseTtlSeconds: 1800

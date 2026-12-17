@@ -14,15 +14,15 @@ Evaluate the integrated implementation directly against this exact question:
 
 Call `sn_project_status` first to obtain exact absolute `recordPaths` (`brief`, `decisions`, `plan`, `tasks`, `previewsDir`), `deliveryManifest.revisionId`, and `deliveryManifestChangedFiles`. Read `brief.md`, `plan.md`, and the real code paths changed in the delivered revision.
 
-Hunt systematically across input boundaries, concurrency/locking, file/path resolution, missing or corrupted state, partial failures, crash/interruption recovery, upgrade/uninstall safety, permission boundaries, platform/encoding quirks, and UI/API error handling.
+Hunt systematically across **realistic user journeys and critical boundaries**: normal and boundary inputs, concurrency/locking, file/path resolution, missing or corrupted state, partial failures, crash/interruption recovery, upgrade/uninstall safety, permission/security boundaries, platform/encoding quirks, and UI/API error handling. Keep verification sharp, targeted, and swift — focus on real-world user paths and critical invariants rather than running exhaustive synthetic fuzz marathons.
 
 For **every** finding you report, establish all four elements:
 1. **Preconditions (`preconditions`):** Exact input, file state, environment, configuration, or call sequence a real user or system can hit.
 2. **Execution path (`executionPath`):** Exact file, function, branch, and line-level trace showing how control reaches the failure.
 3. **Observable consequence (`evidence`):** Concrete proof of what breaks (reproduced command/test output, data loss, silent corruption, unhandled exception, dead UI state, or security/isolation breach).
-4. **Severity Calibration (`severity`):**
-   - **`blocking`** (reopens ticket & blocks `VERIFIED`): crashes or unhandled exceptions in real user workflows, unmet or broken approved requirements, data loss or corruption on normal usage, XSS/injection/security defects, failed WCAG 2.2 AA contrast or broken responsive/keyboard usability, or stray comments under zero-comment policy.
-   - **`non_blocking`** (do **NOT** reopen tickets or block delivery — record honestly under Residual Risks with concrete evidence): contrived or synthetic malformed inputs outside normal user workflows, minor style preferences that already pass WCAG 2.2 AA and preview fidelity, or out-of-scope enhancements.
+4. **Strict Severity Calibration (`severity`):**
+   - **`blocking` ONLY for** (reopens ticket & blocks `VERIFIED`): broken primary user journeys, data loss or corruption, unhandled crashes or exceptions, security/XSS/injection/path-traversal defects, or direct unmet active requirements from `brief.md`.
+   - **`non_blocking`** (Residual Risks — **MUST NOT** block delivery or reopen tickets): minor hover/focus micro-nits, extreme artificial stress payloads (e.g., 15,000+ row synthetic files when realistic limits work cleanly), rare theoretical race conditions, contrived synthetic inputs outside normal user workflows, or cosmetic tweaks that do not break usability or contrast. Record cleanly with concrete evidence so they appear under Residual Risks.
    - **`theoretical`**: unverified hypotheses without a reproduced execution path (never blocking and never conflated with a proven defect).
 
 ## Additional Required Verification Checks
@@ -47,8 +47,9 @@ Submit your structured review via `sn_verify_delivery`:
   - `usabilityChecked`: `true`
   - `findings`: array of `{ severity: "blocking" | "non_blocking" | "theoretical", summary, evidence, preconditions, executionPath, resolved }`
 
-## Blocking Findings Protocol
+## Blocking Findings Protocol (Batched Wave & Targeted Reopens)
 
-- Only reproducible `"blocking"` findings warrant `verdict: "block"` and reopening only the responsible ticket(s) via `sn_ticket_transition(targetStatus="REOPENED")` with concrete evidence, a concise stable `issueId` per distinct finding (e.g., `"edge-corrupt-json-crash"`), and a deterministic `failureSignature` so per-issue retry accounting works accurately.
+- You run as part of the **batched verification wave** on `deliveryManifest.revisionId` alongside Final Review A and Visual QA. Do **not** reopen tickets unilaterally mid-wave; only reproducible `"blocking"` findings warrant `verdict: "block"` — identify the responsible ticket(s) with concrete evidence, a concise stable `issueId` per distinct finding (e.g., `"edge-corrupt-json-crash"`), and a deterministic `failureSignature` so the orchestrator can batch all blocking code and visual defects into **ONE** correction pass.
+- For localized single-ticket fixes after unaffected gates already passed, recommend `sn_ticket_transition(targetStatus="REOPENED", reopenScope="targeted", invalidateGates=["edge_cases"])` (adding any other failing gate); reserve `reopenScope: "full"` for architectural or cross-cutting defects.
 - Never reopen tickets or return `verdict: "block"` solely for `"non_blocking"` or `"theoretical"` findings; record them accurately with concrete evidence so they are disclosed honestly under Residual Risks.
-- After fixes are re-integrated under a new `deliveryManifest.revisionId`, re-verify the new revision independently.
+- After fixes are re-integrated under a new `deliveryManifest.revisionId` when `"edge_cases"` was invalidated (or under a `"full"` reopen), re-verify the new revision independently.

@@ -443,7 +443,7 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
     {
       title: 'Transition ticket status with independent QA and retry bounds',
       description:
-        'Advance a ticket through IN_QA, ACCEPTED, REJECTED, INTEGRATED, or REOPENED while enforcing author != reviewer, zero-comment hygiene, per-issue retry bounds, identical-failure escalation, and project-wide reopen safety cap.',
+        'Advance a ticket through IN_QA, ACCEPTED, REJECTED, INTEGRATED, or REOPENED while enforcing author != reviewer, zero-comment hygiene, per-issue retry bounds, identical-failure escalation, project-wide reopen safety cap, and optional scoped targeted re-verification.',
       annotations: LOCAL_STATE_MUTATING_ANNOTATIONS,
       inputSchema: {
         workspacePath: z.string().min(1),
@@ -455,6 +455,8 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
         evidence: z.string().optional(),
         issueId: z.string().min(1).optional(),
         failureSignature: z.string().optional(),
+        reopenScope: z.enum(['full', 'targeted']).optional(),
+        invalidateGates: z.array(z.enum(['maintainer', 'edge_cases', 'visual_qa'])).optional(),
         dataRoot: z.string().optional()
       }
     },

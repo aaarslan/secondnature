@@ -19,10 +19,11 @@ Both independent reviewers MUST evaluate the target revision directly against th
 
 ## Severity Calibration
 
-Both independent reviewers apply the same severity calibration so reviews stay sharp without blocking on contrived trivia:
-- **`blocking`** (reopens ticket & blocks `VERIFIED`): crashes or unhandled exceptions in real user workflows, unmet or broken approved requirements, data loss or corruption on normal usage, XSS/injection/security defects, failed WCAG 2.2 AA contrast or broken responsive/keyboard usability, stray code comments under zero-comment policy, or sterile utility UI failing the approved visual craft bar.
-- **`non_blocking`** (do **NOT** reopen tickets or block delivery — record honestly under Residual Risks with concrete evidence): contrived or synthetic malformed inputs outside normal user workflows, minor style preferences that already pass WCAG 2.2 AA and preview fidelity, or out-of-scope enhancements.
+Both independent reviewers apply strict severity calibration so reviews stay sharp, swift, and free of reopening churn:
+- **`blocking` ONLY for** (reopens ticket & blocks `VERIFIED`): broken primary user journeys, data loss or corruption, unhandled crashes or exceptions, security/XSS/injection/path-traversal defects, direct unmet active requirements from `brief.md`, stray code comments under zero-comment policy, or failed WCAG 2.2 AA contrast / broken responsive or keyboard usability.
+- **`non_blocking`** (Residual Risks — **MUST NOT** reopen tickets or block delivery; record honestly with concrete evidence): minor hover/focus micro-nits, extreme artificial stress payloads (e.g., 15,000+ row synthetic files when realistic limits work cleanly), rare theoretical race conditions, contrived synthetic inputs outside normal user workflows, or cosmetic tweaks that do not break usability or contrast.
 - **`theoretical`**: unverified hypotheses without a reproduced execution path (never blocking).
+- Keep edge-case verification focused on realistic user journeys and critical boundaries rather than exhaustive synthetic fuzz marathons.
 
 ## Workflow
 
@@ -37,8 +38,8 @@ Both independent reviewers apply the same severity calibration so reviews stay s
    - Both reviewers explicitly verify **product fidelity** (alignment with original requirements and zero drift), **engineering economy** (minimal dependencies, zero stray comments under [SECONDNATURE.md](../secondnature/references/templates/SECONDNATURE.md) `commentPolicy`, zero low-value test bloat, clean removal of dead code), and **real-world usability**.
 3. **Static Hygiene, Clean Repo & Drift Check:**
    - Verify changed source files against the active `commentPolicy` (default `none`), check for duplicate `.git` clones or workspace storage bloat, verify unrelated uncommitted work was not disturbed, and confirm no stray ad-hoc `checks/` folders or temporary verification scripts clutter the delivered repo root (runnable verification checks belong cleanly under `test/` or outside the repo).
-4. **Running-App Visual UX Check (UI Targets Only):**
-   - If the target has a UI and a graphical surface is available, run [visual-ux-inspector.md](../secondnature/references/roles/visual-ux-inspector.md) against all 7 dimensions and the 7-Point AI Slop Audit in [visual-ux-rubric.md](../secondnature/references/rubrics/visual-ux-rubric.md) (`sn_verify_delivery`, `action: "record_visual_qa"`).
+4. **Running-App Visual UX Check (UI Targets Only — Same Batched Wave):**
+   - If the target has a UI and a graphical surface is available, run [visual-ux-inspector.md](../secondnature/references/roles/visual-ux-inspector.md) in the same batched verification wave on the same `revisionId` against all 7 dimensions and the 7-Point AI Slop Audit in [visual-ux-rubric.md](../secondnature/references/rubrics/visual-ux-rubric.md) (`sn_verify_delivery`, `action: "record_visual_qa"`).
    - If no graphical surface is available, disclose `UNVERIFIED_VISUAL` honestly.
 5. **Present Consolidated Independent Report:**
    - Deliver a clear verdict (`approve` or `block`, blocking only on unresolved `blocking` findings) organized by:

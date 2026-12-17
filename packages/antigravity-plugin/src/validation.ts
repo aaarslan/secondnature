@@ -13,9 +13,13 @@ import {
   DoctorCheck,
   EXPECTED_SKILL_NAMES,
   EXPECTED_SUBAGENT_ROLE_IDS,
+  FLASH_MODEL_ROLES,
   MAX_RULES_BYTES,
+  MCP_DYNAMIC_TOOLS_FORBIDDEN_IN_FRONTMATTER,
+  MCP_DYNAMIC_TOOLS_FORBIDDEN_SET,
   MCP_SERVER_NAME,
   MIN_NODE_MAJOR,
+  NO_NESTED_SUBAGENT_ROLES,
   NO_WRITE_ROLES,
   PLANNER_FORBIDDEN_TOOLS,
   PLUGIN_LOGO,
@@ -58,6 +62,9 @@ const KNOWN_AGENT_FRONTMATTER_KEYS = new Set([
 const NO_WRITE_ROLE_SET = new Set<string>(NO_WRITE_ROLES);
 const SHELL_FREE_ROLE_SET = new Set<string>(SHELL_FREE_ROLES);
 const READ_ONLY_SHELL_ROLE_SET = new Set<string>(READ_ONLY_SHELL_ROLES);
+const FLASH_MODEL_ROLE_SET = new Set<string>(FLASH_MODEL_ROLES);
+const NO_NESTED_SUBAGENT_ROLE_SET = new Set<string>(NO_NESTED_SUBAGENT_ROLES);
+const EXPECTED_SUBAGENT_ROLE_SET = new Set<string>(EXPECTED_SUBAGENT_ROLE_IDS);
 const CODEX_ISM_PATTERNS: Array<{ label: string; pattern: RegExp }> = [
   { label: 'codex', pattern: /\bcodex\b/i },
   { label: '.codex/agents', pattern: /\.codex\/agents/i },
@@ -863,8 +870,6 @@ export function validateAntigravityBundle(
       }
       if (fm.inheritMcp !== true) {
         agentErrors.push(`${filename}: inheritMcp must be true`);
-      } else if (!fm.tools.includes('call_mcp_tool')) {
-        agentErrors.push(`${filename}: agent with inheritMcp=true must include call_mcp_tool in tools allowlist`);
       }
       if (!fm.tools.includes('send_message')) {
         agentErrors.push(`${filename}: every subagent must include send_message in tools allowlist`);
@@ -875,7 +880,15 @@ export function validateAntigravityBundle(
       if (fm.tools.length === 0) {
         agentErrors.push(`${filename}: tools allowlist must be non-empty`);
       } else {
-        const unverified = fm.tools.filter((tool) => !VERIFIED_ANTIGRAVITY_TOOL_SET.has(tool));
+        const forbiddenDynamicMcp = fm.tools.filter((tool) => MCP_DYNAMIC_TOOLS_FORBIDDEN_SET.has(tool));
+        if (forbiddenDynamicMcp.length > 0) {
+          agentErrors.push(
+            `${filename}: dynamic MCP tools (${forbiddenDynamicMcp.join(', ')}) are injected by inheritMcp: true and must NOT appear in static tools frontmatter`
+          );
+        }
+        const unverified = fm.tools.filter(
+          (tool) => !VERIFIED_ANTIGRAVITY_TOOL_SET.has(tool) && !MCP_DYNAMIC_TOOLS_FORBIDDEN_SET.has(tool)
+        );
         if (unverified.length > 0) {
           agentErrors.push(`${filename}: unverified Antigravity tool names (${unverified.join(', ')})`);
         }
@@ -886,6 +899,24 @@ export function validateAntigravityBundle(
 
       const roleId = stem.slice(`${PLUGIN_NAME}-`.length);
       parsedAgentsByRole.set(roleId, fm);
+
+      if (FLASH_MODEL_ROLE_SET.has(roleId)) {
+        if (fm.model !== 'flash') {
+          agentErrors.push(`${filename}: mechanical role "${roleId}" must set model to "flash"`);
+        }
+      } else if (EXPECTED_SUBAGENT_ROLE_SET.has(roleId) && fm.model !== 'inherit') {
+        agentErrors.push(`${filename}: role "${roleId}" must set model to "inherit"`);
+      }
+      if (NO_NESTED_SUBAGENT_ROLE_SET.has(roleId)) {
+        const nestedSubagentTools = fm.tools.filter(
+          (tool) => tool === 'invoke_subagent' || tool === 'manage_subagents'
+        );
+        if (nestedSubagentTools.length > 0) {
+          agentErrors.push(
+            `${filename}: ${roleId} must exclude nested subagent tools (${nestedSubagentTools.join(', ')}); top-level orchestrator launches built-in browser`
+          );
+        }
+      }
 
       if (NO_WRITE_ROLE_SET.has(roleId)) {
         const writeTools = fm.tools.filter((tool) => tool === 'write_file' || tool === 'edit_file');
@@ -951,14 +982,31 @@ export function validateAntigravityBundle(
         `${agentName}: forbidden tools present in allowlist (${forbiddenPresent.join(', ')})`
       );
     }
+    const dynamicMcpPresent = fm.tools.filter((tool) =>
+      (MCP_DYNAMIC_TOOLS_FORBIDDEN_IN_FRONTMATTER as readonly string[]).includes(tool)
+    );
+    if (dynamicMcpPresent.length > 0) {
+      isolationErrors.push(
+        `${agentName}: dynamic MCP tools (${dynamicMcpPresent.join(', ')}) must NOT appear in static tools allowlist`
+      );
+    }
+    const extraTools = fm.tools.filter(
+      (tool) =>
+        tool !== 'read_file' &&
+        tool !== 'send_message' &&
+        !(PLANNER_FORBIDDEN_TOOLS as readonly string[]).includes(tool) &&
+        !(MCP_DYNAMIC_TOOLS_FORBIDDEN_IN_FRONTMATTER as readonly string[]).includes(tool)
+    );
+    if (extraTools.length > 0) {
+      isolationErrors.push(
+        `${agentName}: unexpected extra tools in blind planner allowlist (${extraTools.join(', ')})`
+      );
+    }
     if (!fm.tools.includes('read_file')) {
       isolationErrors.push(`${agentName}: missing read_file in read-only allowlist`);
     }
     if (!fm.tools.includes('send_message')) {
       isolationErrors.push(`${agentName}: missing send_message for parent-only metadata reply`);
-    }
-    if (!fm.tools.includes('call_mcp_tool')) {
-      isolationErrors.push(`${agentName}: missing call_mcp_tool for lazy-loaded sn_plan_submit access`);
     }
     if (fm.commandExecutionPolicy !== 'off') {
       isolationErrors.push(`${agentName}: commandExecutionPolicy must be "off"`);
@@ -979,7 +1027,7 @@ export function validateAntigravityBundle(
     recordCheck(
       'planner-isolation',
       true,
-      'Blind Planner A & B allow read_file + send_message (parent-only) + call_mcp_tool, exclude write/edit/command/subagent tools, set commandExecutionPolicy="off", and enforce metadata-only sealed handoff'
+      'Blind Planner A & B allow strictly [read_file, send_message] with inheritMcp=true (zero static dynamic MCP or forbidden tools), set commandExecutionPolicy="off", and enforce metadata-only sealed handoff'
     );
   } else {
     recordCheck('planner-isolation', false, isolationErrors.join('; '));

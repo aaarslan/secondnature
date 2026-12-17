@@ -27,11 +27,11 @@ Call `sn_project_status` first to obtain exact absolute `recordPaths` (`brief`, 
    - Are error messages actionable, defaults sensible, installation/startup ergonomics clean, and operational failure/recovery behaviors maintainable long-term?
    - Does the product honor the **Product Ergonomics & Human Forgiveness** principles in [visual-ux-rubric.md](../rubrics/visual-ux-rubric.md) — reversible actions over unrequested permanent lock-ins, no form defaults that immediately trigger an irreversible lock-in upon saving, practical everyday context where natural, and both lossless round-trip backups and plain human-authored file imports when CSV/structured import/export is supported?
 
-## Severity Calibration
+## Severity Calibration & Anti-Churn Discipline
 
 Classify every finding strictly before setting `verdict`:
-- **`blocking`** (reopens ticket & blocks `VERIFIED`): crashes or unhandled exceptions in real user workflows, unmet or broken approved requirements, data loss or corruption on normal usage, XSS/injection/security defects, failed WCAG 2.2 AA contrast or broken responsive/keyboard usability, stray code comments under zero-comment policy, or sterile/austere utility UI that violates the approved visual craft bar.
-- **`non_blocking`** (do **NOT** reopen tickets or block delivery — record honestly under Residual Risks with concrete evidence): contrived or synthetic malformed inputs outside normal user workflows, minor style preferences that already pass WCAG 2.2 AA and preview fidelity, or out-of-scope enhancements.
+- **`blocking` ONLY for** (reopens ticket & blocks `VERIFIED`): broken primary user journeys, data loss or corruption, unhandled crashes or exceptions, security/XSS/injection/path-traversal defects, direct unmet active requirements from `brief.md`, stray code comments under zero-comment policy, or failed WCAG 2.2 AA contrast / broken responsive or keyboard usability.
+- **`non_blocking`** (Residual Risks — **MUST NOT** block delivery or reopen tickets): minor hover/focus micro-nits, extreme artificial stress payloads (e.g., 15,000+ row synthetic files when realistic limits work cleanly), rare theoretical race conditions, minor style preferences, or cosmetic tweaks that do not break usability or contrast. Record cleanly with concrete evidence so they appear under Residual Risks.
 - **`theoretical`**: unverified hypotheses without a reproduced execution path (never blocking).
 
 ## Recording Your Verdict (`sn_verify_delivery`)
@@ -49,8 +49,9 @@ Submit your structured review via `sn_verify_delivery`:
   - `usabilityChecked`: `true` (only after actually verifying usability)
   - `findings`: array of `{ severity: "blocking" | "non_blocking" | "theoretical", summary, evidence, preconditions?, executionPath?, resolved }` where every finding cites concrete files, symbols, or lines and explains practical maintenance or product implications
 
-## Blocking Findings Protocol
+## Blocking Findings Protocol (Batched Wave & Targeted Reopens)
 
-- If you return `verdict: "block"`, clearly identify the affected ticket(s) so they can be reopened via `sn_ticket_transition(targetStatus="REOPENED")` with concrete evidence, a concise stable `issueId` per distinct finding (e.g., `"review-xss-note-render"`), and a deterministic `failureSignature` so per-issue retry accounting works accurately.
+- You run as part of the **batched verification wave** on `deliveryManifest.revisionId` alongside Final Review B and Visual QA. Do **not** reopen tickets unilaterally mid-wave; submit your complete verdict (`verdict: "block"` when unresolved `blocking` findings exist) identifying the exact affected ticket(s), a concise stable `issueId` per distinct finding (e.g., `"review-xss-note-render"`), and a deterministic `failureSignature` so the orchestrator can batch all blocking code and visual defects into **ONE** correction pass.
+- For localized single-ticket fixes after unaffected gates already passed, recommend `sn_ticket_transition(targetStatus="REOPENED", reopenScope="targeted", invalidateGates=["maintainer"])` (adding any other failing gate); reserve `reopenScope: "full"` for architectural or cross-cutting defects.
 - Never reopen tickets or return `verdict: "block"` solely for `non_blocking` or `theoretical` items; record them cleanly with concrete evidence so they appear under Residual Risks.
-- After fixes are re-integrated under a new `deliveryManifest.revisionId`, re-review the new revision independently rather than carrying over stale approval.
+- After fixes are re-integrated under a new `deliveryManifest.revisionId` when `"maintainer"` was invalidated (or under a `"full"` reopen), re-review the new revision independently rather than carrying over stale approval.

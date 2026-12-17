@@ -26,7 +26,8 @@ import {
   ticketClaim,
   ticketTransition,
   ticketUpsert,
-  updateBrief
+  updateBrief,
+  verifyDelivery
 } from '../src/index.js';
 
 function makeTempDirs(): { workspace: string; dataRoot: string; cleanup: () => void } {
@@ -113,7 +114,12 @@ describe('secondnature-core integration & behavioral verification', () => {
       ]);
       const transitionTool = listed.tools.find((t) => t.name === 'sn_ticket_transition');
       const transitionProps = (transitionTool?.inputSchema as { properties?: Record<string, unknown> })?.properties;
-      assert.ok(transitionProps && 'issueId' in transitionProps);
+      assert.ok(
+        transitionProps &&
+          'issueId' in transitionProps &&
+          'reopenScope' in transitionProps &&
+          'invalidateGates' in transitionProps
+      );
       const initTool = listed.tools.find((t) => t.name === 'sn_project_init');
       const initProps = (initTool?.inputSchema as { properties?: Record<string, unknown> })?.properties;
       assert.ok(initProps && 'startNewRun' in initProps);
@@ -990,7 +996,7 @@ describe('secondnature-core integration & behavioral verification', () => {
       assert.equal(rej1.attemptCount, 1);
       assert.equal(rej1.totalProjectReopens, 0);
       assert.equal(rej1.totalQaRejections, 1);
-      assert.equal(rej1.maxProjectReopens, 6);
+      assert.equal(rej1.maxProjectReopens, 3);
       assert.equal(rej1.escalated, false);
       assert.equal(rej1.stopReason, null);
 
@@ -1340,7 +1346,7 @@ describe('secondnature-core integration & behavioral verification', () => {
       assert.equal(reopenCrash.perIssueAttempts, 1);
       assert.equal(reopenCrash.attemptCount, 1);
       assert.equal(reopenCrash.totalProjectReopens, 1);
-      assert.equal(reopenCrash.maxProjectReopens, 6);
+      assert.equal(reopenCrash.maxProjectReopens, 3);
       assert.equal(reopenCrash.escalated, false);
 
       runUiPass('dev_ui_1', 'qa_ui_1', 'int_ui_1');
@@ -1363,25 +1369,6 @@ describe('secondnature-core integration & behavioral verification', () => {
       assert.equal(reopenContrast.escalated, false);
 
       runUiPass('dev_ui_2', 'qa_ui_2', 'int_ui_2');
-      const reopenNewline = ticketTransition({
-        workspacePath: projectB.workspace,
-        ticketId: 'T-UI',
-        workerId: 'review_1',
-        targetStatus: 'REOPENED',
-        summary: 'Embedded newline in title breaks card layout',
-        evidence: 'Imported title with LF pushed action row off card',
-        issueId: 'issue-newline',
-        failureSignature: 'title_newline_layout',
-        dataRoot: projectB.dataRoot
-      });
-      assert.equal(reopenNewline.status, 'REOPENED');
-      assert.equal(reopenNewline.issueKey, 'issue-newline');
-      assert.equal(reopenNewline.perIssueAttempts, 1);
-      assert.equal(reopenNewline.attemptCount, 3);
-      assert.equal(reopenNewline.totalProjectReopens, 3);
-      assert.equal(reopenNewline.escalated, false);
-
-      runUiPass('dev_ui_3', 'qa_ui_3', 'int_ui_3');
       const reopenContrastSecond = ticketTransition({
         workspacePath: projectB.workspace,
         ticketId: 'T-UI',
@@ -1396,8 +1383,8 @@ describe('secondnature-core integration & behavioral verification', () => {
       assert.equal(reopenContrastSecond.status, 'REOPENED');
       assert.equal(reopenContrastSecond.issueKey, 'issue-contrast');
       assert.equal(reopenContrastSecond.perIssueAttempts, 2);
-      assert.equal(reopenContrastSecond.attemptCount, 4);
-      assert.equal(reopenContrastSecond.totalProjectReopens, 4);
+      assert.equal(reopenContrastSecond.attemptCount, 3);
+      assert.equal(reopenContrastSecond.totalProjectReopens, 3);
       assert.equal(reopenContrastSecond.escalated, false);
 
       const midStatus = projectStatus({
@@ -1407,49 +1394,15 @@ describe('secondnature-core integration & behavioral verification', () => {
         config: { structuralLimits: { maxProjectReopens: number } };
         tickets: { totalProjectReopens: number; maxProjectReopens: number };
       };
-      assert.equal(midStatus.config.structuralLimits.maxProjectReopens, 6);
-      assert.equal(midStatus.tickets.totalProjectReopens, 4);
-      assert.equal(midStatus.tickets.maxProjectReopens, 6);
+      assert.equal(midStatus.config.structuralLimits.maxProjectReopens, 3);
+      assert.equal(midStatus.tickets.totalProjectReopens, 3);
+      assert.equal(midStatus.tickets.maxProjectReopens, 3);
 
-      runUiPass('dev_ui_4', 'qa_ui_4', 'int_ui_4');
-      const reopen5 = ticketTransition({
+      runUiPass('dev_ui_3', 'qa_ui_3', 'int_ui_3');
+      const reopen4 = ticketTransition({
         workspacePath: projectB.workspace,
         ticketId: 'T-UI',
-        workerId: 'review_2',
-        targetStatus: 'REOPENED',
-        summary: 'Modal focus ring not restored on close',
-        evidence: 'Closing dialog dropped focus to body',
-        issueId: 'issue-focus',
-        failureSignature: 'dialog_focus_restore',
-        dataRoot: projectB.dataRoot
-      });
-      assert.equal(reopen5.status, 'REOPENED');
-      assert.equal(reopen5.perIssueAttempts, 1);
-      assert.equal(reopen5.totalProjectReopens, 5);
-      assert.equal(reopen5.escalated, false);
-
-      runUiPass('dev_ui_5', 'qa_ui_5', 'int_ui_5');
-      const reopen6 = ticketTransition({
-        workspacePath: projectB.workspace,
-        ticketId: 'T-UI',
-        workerId: 'review_3',
-        targetStatus: 'REOPENED',
-        summary: 'Mobile toolbar overflows at 375px',
-        evidence: 'Horizontal scrollbar appeared at 375px viewport',
-        issueId: 'issue-overflow',
-        failureSignature: 'mobile_toolbar_overflow',
-        dataRoot: projectB.dataRoot
-      });
-      assert.equal(reopen6.status, 'REOPENED');
-      assert.equal(reopen6.perIssueAttempts, 1);
-      assert.equal(reopen6.totalProjectReopens, 6);
-      assert.equal(reopen6.escalated, false);
-
-      runUiPass('dev_ui_6', 'qa_ui_6', 'int_ui_6');
-      const reopen7 = ticketTransition({
-        workspacePath: projectB.workspace,
-        ticketId: 'T-UI',
-        workerId: 'review_4',
+        workerId: 'review_1',
         targetStatus: 'REOPENED',
         summary: 'Empty filter banner overlaps sticky header',
         evidence: 'Sticky header overlapped empty filter state by 8px',
@@ -1457,22 +1410,22 @@ describe('secondnature-core integration & behavioral verification', () => {
         failureSignature: 'empty_banner_sticky_overlap',
         dataRoot: projectB.dataRoot
       });
-      assert.equal(reopen7.status, 'ESCALATED');
-      assert.equal(reopen7.issueKey, 'issue-sticky-overlap');
-      assert.equal(reopen7.perIssueAttempts, 1);
-      assert.equal(reopen7.attemptCount, 7);
-      assert.equal(reopen7.totalProjectReopens, 7);
-      assert.equal(reopen7.maxProjectReopens, 6);
-      assert.equal(reopen7.escalated, true);
-      assert.equal(reopen7.stopReason, 'max_project_reopens_reached');
-      assert.equal(reopen7.reason, 'max_project_reopens_reached');
+      assert.equal(reopen4.status, 'ESCALATED');
+      assert.equal(reopen4.issueKey, 'issue-sticky-overlap');
+      assert.equal(reopen4.perIssueAttempts, 1);
+      assert.equal(reopen4.attemptCount, 4);
+      assert.equal(reopen4.totalProjectReopens, 4);
+      assert.equal(reopen4.maxProjectReopens, 3);
+      assert.equal(reopen4.escalated, true);
+      assert.equal(reopen4.stopReason, 'max_project_reopens_reached');
+      assert.equal(reopen4.reason, 'max_project_reopens_reached');
 
       assertErrorCode(
         () =>
           ticketClaim({
             workspacePath: projectB.workspace,
             ticketId: 'T-UI',
-            workerId: 'dev_ui_7',
+            workerId: 'dev_ui_4',
             role: 'specialist',
             dataRoot: projectB.dataRoot
           }),
@@ -1541,7 +1494,7 @@ describe('secondnature-core integration & behavioral verification', () => {
         tickets: { totalProjectReopens: number; maxProjectReopens: number };
       };
       assert.equal(legacyStatus.tickets.totalProjectReopens, 0);
-      assert.equal(legacyStatus.tickets.maxProjectReopens, 6);
+      assert.equal(legacyStatus.tickets.maxProjectReopens, 3);
 
       const legacyReopen = ticketTransition({
         workspacePath: legacyProject.workspace,
@@ -1557,7 +1510,7 @@ describe('secondnature-core integration & behavioral verification', () => {
       assert.equal(legacyReopen.status, 'REOPENED');
       assert.equal(legacyReopen.perIssueAttempts, 1);
       assert.equal(legacyReopen.totalProjectReopens, 1);
-      assert.equal(legacyReopen.maxProjectReopens, 6);
+      assert.equal(legacyReopen.maxProjectReopens, 3);
     } finally {
       legacyProject.cleanup();
     }
@@ -2636,5 +2589,866 @@ describe('secondnature-core integration & behavioral verification', () => {
     );
     assert.equal(doNotRequire.requireIndependentPlans, false);
     assert.equal(doNotRequire.requireVisualPreview, false);
+  });
+
+  it('keeps FINAL_REVIEW on blocking review verdicts and supports batched verification waves', () => {
+    const { workspace, dataRoot, cleanup } = makeTempDirs();
+    try {
+      const previewFile = path.join(dataRoot, 'preview-wave.html');
+      fs.writeFileSync(previewFile, '<!doctype html><html><body><h1>Wave Preview</h1></body></html>');
+
+      projectInit({
+        workspacePath: workspace,
+        originalRequest: 'Build a clean timer web app',
+        hasUi: true,
+        initialRequirements: [{ id: 'REQ-01', text: 'Render and control countdown timer' }],
+        dataRoot
+      });
+      planSubmit({
+        workspacePath: workspace,
+        slot: 'A',
+        workerId: 'pa',
+        title: 'A',
+        summary: 'A',
+        architecture: 'A',
+        tradeOffs: [],
+        risks: [],
+        dependencies: [],
+        dataRoot
+      });
+      planSubmit({
+        workspacePath: workspace,
+        slot: 'B',
+        workerId: 'pb',
+        title: 'B',
+        summary: 'B',
+        architecture: 'B',
+        tradeOffs: [],
+        risks: [],
+        dependencies: [],
+        dataRoot
+      });
+      planFinalize({
+        workspacePath: workspace,
+        action: 'record_review',
+        reviewerWorkerId: 'critic',
+        decision: 'select_A',
+        selectedTitle: 'A',
+        selectedArchitecture: 'A',
+        rationale: 'Simple',
+        criteriaAssessment: { intent: 'ok' },
+        dataRoot
+      });
+      ticketUpsert({
+        workspacePath: workspace,
+        tickets: [
+          {
+            id: 'T-1',
+            title: 'Timer UI',
+            description: 'Timer interface and state',
+            discipline: 'ui',
+            requirementIds: ['REQ-01'],
+            ownedPaths: ['src/timer.ts'],
+            acceptanceCriteria: ['Counts down cleanly']
+          }
+        ],
+        dataRoot
+      });
+      const prop = proposalCreate({
+        workspacePath: workspace,
+        scopeSummary: 'Timer UI',
+        exclusions: [],
+        risks: [],
+        preview: {
+          kind: 'interactive_ui',
+          location: previewFile,
+          summary: 'Interactive timer prototype',
+          journeys: ['Start timer'],
+          simulationsLabeled: true,
+          isolatedFromProduction: true
+        },
+        dataRoot
+      });
+      proposalApprove({
+        workspacePath: workspace,
+        proposalHash: prop.proposalHash as string,
+        approved: true,
+        dataRoot
+      });
+
+      const c1 = ticketClaim({
+        workspacePath: workspace,
+        ticketId: 'T-1',
+        workerId: 'dev_1',
+        role: 'specialist',
+        dataRoot
+      });
+      fs.mkdirSync(path.join(workspace, 'src'), { recursive: true });
+      fs.writeFileSync(path.join(workspace, 'src', 'timer.ts'), 'export const initialSeconds = 60;\n');
+      ticketTransition({
+        workspacePath: workspace,
+        ticketId: 'T-1',
+        leaseId: (c1.lease as { leaseId: string }).leaseId,
+        workerId: 'dev_1',
+        targetStatus: 'IN_QA',
+        dataRoot
+      });
+      const q1 = ticketClaim({
+        workspacePath: workspace,
+        ticketId: 'T-1',
+        workerId: 'qa_1',
+        role: 'qa',
+        dataRoot
+      });
+      ticketTransition({
+        workspacePath: workspace,
+        ticketId: 'T-1',
+        leaseId: (q1.lease as { leaseId: string }).leaseId,
+        workerId: 'qa_1',
+        targetStatus: 'ACCEPTED',
+        dataRoot
+      });
+      const i1 = ticketClaim({
+        workspacePath: workspace,
+        ticketId: 'T-1',
+        workerId: 'int_1',
+        role: 'integrator',
+        dataRoot
+      });
+      ticketTransition({
+        workspacePath: workspace,
+        ticketId: 'T-1',
+        leaseId: (i1.lease as { leaseId: string }).leaseId,
+        workerId: 'int_1',
+        targetStatus: 'INTEGRATED',
+        dataRoot
+      });
+
+      const rev1 = 'rev-wave-001';
+      const manifestRes = verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_manifest',
+        manifest: {
+          revisionId: rev1,
+          changedFiles: ['src/timer.ts'],
+          artifactPaths: ['dist/timer.js'],
+          environment: 'local'
+        },
+        dataRoot
+      });
+      assert.equal(manifestRes.phase, 'TESTING');
+
+      const earlyVisual = verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_visual_qa',
+        visualQa: {
+          reviewerWorkerId: 'visual_early',
+          revisionId: rev1,
+          surface: 'Desktop browser',
+          applicable: true,
+          rubric: {
+            previewFidelity: true,
+            visualHierarchyLayout: true,
+            typographyContrast: false,
+            realisticContentEdgeLengths: true,
+            completeUiStates: true,
+            responsiveKeyboardAccess: true,
+            responsivenessPlatformFit: true
+          },
+          findings: ['Muted button contrast below 4.5:1']
+        },
+        dataRoot
+      });
+      assert.equal(earlyVisual.passed, false);
+      assert.equal(earlyVisual.phase, 'TESTING');
+
+      const testsRes = verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_tests',
+        tests: {
+          testerWorkerId: 'tester_1',
+          revisionId: rev1,
+          summary: 'Timer suite passed',
+          suites: [
+            {
+              name: 'Timer E2E',
+              kind: 'e2e',
+              requirementIds: ['REQ-01'],
+              passed: true,
+              details: 'Start, pause, reset verified'
+            }
+          ]
+        },
+        dataRoot
+      });
+      assert.equal(testsRes.phase, 'FINAL_REVIEW');
+
+      const maintainerApprove = verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_review',
+        review: {
+          reviewType: 'maintainer',
+          reviewerWorkerId: 'rev_maintainer',
+          revisionId: rev1,
+          verdict: 'approve',
+          productFidelityChecked: true,
+          engineeringEconomyChecked: true,
+          usabilityChecked: true,
+          findings: []
+        },
+        dataRoot
+      });
+      assert.equal(maintainerApprove.phase, 'FINAL_REVIEW');
+
+      const edgeBlock = verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_review',
+        review: {
+          reviewType: 'edge_cases',
+          reviewerWorkerId: 'rev_edge',
+          revisionId: rev1,
+          verdict: 'block',
+          productFidelityChecked: true,
+          engineeringEconomyChecked: true,
+          usabilityChecked: true,
+          findings: [
+            {
+              severity: 'blocking',
+              summary: 'Negative duration input crashes interval loop',
+              evidence: 'Passed -5 seconds and threw RangeError',
+              resolved: false
+            }
+          ]
+        },
+        dataRoot
+      });
+      assert.equal(edgeBlock.bothReviewsRecorded, true);
+      assert.equal(edgeBlock.phase, 'FINAL_REVIEW');
+
+      const maintainerReApproveWhileEdgeBlocked = verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_review',
+        review: {
+          reviewType: 'maintainer',
+          reviewerWorkerId: 'rev_maintainer',
+          revisionId: rev1,
+          verdict: 'approve',
+          productFidelityChecked: true,
+          engineeringEconomyChecked: true,
+          usabilityChecked: true,
+          findings: []
+        },
+        dataRoot
+      });
+      assert.equal(maintainerReApproveWhileEdgeBlocked.bothReviewsRecorded, true);
+      assert.equal(maintainerReApproveWhileEdgeBlocked.phase, 'FINAL_REVIEW');
+
+      const batchedVisualPass = verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_visual_qa',
+        visualQa: {
+          reviewerWorkerId: 'visual_wave',
+          revisionId: rev1,
+          surface: 'Desktop browser',
+          applicable: true,
+          rubric: {
+            previewFidelity: true,
+            visualHierarchyLayout: true,
+            typographyContrast: true,
+            realisticContentEdgeLengths: true,
+            completeUiStates: true,
+            responsiveKeyboardAccess: true,
+            responsivenessPlatformFit: true
+          },
+          findings: []
+        },
+        dataRoot
+      });
+      assert.equal(batchedVisualPass.passed, true);
+      assert.equal(batchedVisualPass.phase, 'FINAL_REVIEW');
+
+      const edgeApprove = verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_review',
+        review: {
+          reviewType: 'edge_cases',
+          reviewerWorkerId: 'rev_edge',
+          revisionId: rev1,
+          verdict: 'approve',
+          productFidelityChecked: true,
+          engineeringEconomyChecked: true,
+          usabilityChecked: true,
+          findings: []
+        },
+        dataRoot
+      });
+      assert.equal(edgeApprove.bothReviewsRecorded, true);
+      assert.equal(edgeApprove.phase, 'FINAL_REVIEW');
+
+      const evalRes = verifyDelivery({
+        workspacePath: workspace,
+        action: 'evaluate',
+        dataRoot
+      });
+      assert.equal(evalRes.verdict, 'VERIFIED');
+      assert.equal(evalRes.phase, 'VERIFIED');
+      assert.deepEqual(evalRes.unmetConditions, []);
+      assert.equal(evalRes.targetedReopen, null);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('supports scoped targeted re-verification while enforcing mandatory manifest, tests, and invalidated gate re-runs', () => {
+    const { workspace, dataRoot, cleanup } = makeTempDirs();
+    try {
+      const previewFile = path.join(dataRoot, 'preview-targeted.html');
+      fs.writeFileSync(previewFile, '<!doctype html><html><body><h1>Targeted Preview</h1></body></html>');
+
+      projectInit({
+        workspacePath: workspace,
+        originalRequest: 'Build a markdown note organizer with polished UI',
+        hasUi: true,
+        initialRequirements: [
+          { id: 'REQ-01', text: 'Store notes locally' },
+          { id: 'REQ-02', text: 'Provide accessible note editor UI' }
+        ],
+        dataRoot
+      });
+      planSubmit({
+        workspacePath: workspace,
+        slot: 'A',
+        workerId: 'pa',
+        title: 'A',
+        summary: 'A',
+        architecture: 'A',
+        tradeOffs: [],
+        risks: [],
+        dependencies: [],
+        dataRoot
+      });
+      planSubmit({
+        workspacePath: workspace,
+        slot: 'B',
+        workerId: 'pb',
+        title: 'B',
+        summary: 'B',
+        architecture: 'B',
+        tradeOffs: [],
+        risks: [],
+        dependencies: [],
+        dataRoot
+      });
+      planFinalize({
+        workspacePath: workspace,
+        action: 'record_review',
+        reviewerWorkerId: 'critic',
+        decision: 'select_A',
+        selectedTitle: 'A',
+        selectedArchitecture: 'A',
+        rationale: 'Clean',
+        criteriaAssessment: { intent: 'ok' },
+        dataRoot
+      });
+      ticketUpsert({
+        workspacePath: workspace,
+        tickets: [
+          {
+            id: 'T-1',
+            title: 'Note store',
+            description: 'Persistence',
+            discipline: 'data',
+            requirementIds: ['REQ-01'],
+            ownedPaths: ['src/store.ts'],
+            acceptanceCriteria: ['Saves notes']
+          },
+          {
+            id: 'T-2',
+            title: 'Note editor UI',
+            description: 'UI layer',
+            discipline: 'ui',
+            requirementIds: ['REQ-02'],
+            dependencies: ['T-1'],
+            ownedPaths: ['src/editor.ts'],
+            acceptanceCriteria: ['Accessible editor']
+          }
+        ],
+        dataRoot
+      });
+      const prop = proposalCreate({
+        workspacePath: workspace,
+        scopeSummary: 'Notes app',
+        exclusions: [],
+        risks: [],
+        preview: {
+          kind: 'interactive_ui',
+          location: previewFile,
+          summary: 'Note editor preview',
+          journeys: ['Create note', 'Edit note'],
+          simulationsLabeled: true,
+          isolatedFromProduction: true
+        },
+        dataRoot
+      });
+      proposalApprove({
+        workspacePath: workspace,
+        proposalHash: prop.proposalHash as string,
+        approved: true,
+        dataRoot
+      });
+
+      const completeTicket = (ticketId: string, suffix: string, filePath: string, code: string): void => {
+        const sc = ticketClaim({
+          workspacePath: workspace,
+          ticketId,
+          workerId: `dev_${ticketId}_${suffix}`,
+          role: 'specialist',
+          dataRoot
+        });
+        fs.mkdirSync(path.dirname(path.join(workspace, filePath)), { recursive: true });
+        fs.writeFileSync(path.join(workspace, filePath), code);
+        ticketTransition({
+          workspacePath: workspace,
+          ticketId,
+          leaseId: (sc.lease as { leaseId: string }).leaseId,
+          workerId: `dev_${ticketId}_${suffix}`,
+          targetStatus: 'IN_QA',
+          dataRoot
+        });
+        const qc = ticketClaim({
+          workspacePath: workspace,
+          ticketId,
+          workerId: `qa_${ticketId}_${suffix}`,
+          role: 'qa',
+          dataRoot
+        });
+        ticketTransition({
+          workspacePath: workspace,
+          ticketId,
+          leaseId: (qc.lease as { leaseId: string }).leaseId,
+          workerId: `qa_${ticketId}_${suffix}`,
+          targetStatus: 'ACCEPTED',
+          dataRoot
+        });
+        const ic = ticketClaim({
+          workspacePath: workspace,
+          ticketId,
+          workerId: `int_${ticketId}_${suffix}`,
+          role: 'integrator',
+          dataRoot
+        });
+        ticketTransition({
+          workspacePath: workspace,
+          ticketId,
+          leaseId: (ic.lease as { leaseId: string }).leaseId,
+          workerId: `int_${ticketId}_${suffix}`,
+          targetStatus: 'INTEGRATED',
+          dataRoot
+        });
+      };
+
+      completeTicket('T-1', '1', 'src/store.ts', 'export const storeVersion = 1;\n');
+      completeTicket('T-2', '1', 'src/editor.ts', 'export const editorTheme = "light";\n');
+
+      const rev1 = 'rev-targeted-001';
+      verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_manifest',
+        manifest: {
+          revisionId: rev1,
+          changedFiles: ['src/store.ts', 'src/editor.ts'],
+          artifactPaths: ['dist/notes.js'],
+          environment: 'local'
+        },
+        dataRoot
+      });
+      verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_tests',
+        tests: {
+          testerWorkerId: 'tester_1',
+          revisionId: rev1,
+          summary: 'All note suites passed',
+          suites: [
+            {
+              name: 'Notes E2E',
+              kind: 'e2e',
+              requirementIds: ['REQ-01', 'REQ-02'],
+              passed: true,
+              details: 'Persistence and editor verified'
+            }
+          ]
+        },
+        dataRoot
+      });
+      verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_review',
+        review: {
+          reviewType: 'maintainer',
+          reviewerWorkerId: 'rev_maintainer_1',
+          revisionId: rev1,
+          verdict: 'approve',
+          productFidelityChecked: true,
+          engineeringEconomyChecked: true,
+          usabilityChecked: true,
+          findings: []
+        },
+        dataRoot
+      });
+      verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_review',
+        review: {
+          reviewType: 'edge_cases',
+          reviewerWorkerId: 'rev_edge_1',
+          revisionId: rev1,
+          verdict: 'approve',
+          productFidelityChecked: true,
+          engineeringEconomyChecked: true,
+          usabilityChecked: true,
+          findings: []
+        },
+        dataRoot
+      });
+      const failedVisual = verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_visual_qa',
+        visualQa: {
+          reviewerWorkerId: 'visual_1',
+          revisionId: rev1,
+          surface: 'Desktop browser',
+          applicable: true,
+          rubric: {
+            previewFidelity: true,
+            visualHierarchyLayout: true,
+            typographyContrast: false,
+            realisticContentEdgeLengths: true,
+            completeUiStates: true,
+            responsiveKeyboardAccess: true,
+            responsivenessPlatformFit: true
+          },
+          findings: ['Editor toolbar label contrast measured 3.1:1']
+        },
+        dataRoot
+      });
+      assert.equal(failedVisual.passed, false);
+
+      const targetedReopen = ticketTransition({
+        workspacePath: workspace,
+        ticketId: 'T-2',
+        workerId: 'visual_1',
+        targetStatus: 'REOPENED',
+        summary: 'Increase toolbar label contrast above 4.5:1',
+        evidence: 'Measured 3.1:1 contrast on light background',
+        issueId: 'visual-contrast',
+        failureSignature: 'toolbar_contrast_low',
+        reopenScope: 'targeted',
+        invalidateGates: ['visual_qa'],
+        dataRoot
+      });
+      assert.equal(targetedReopen.status, 'REOPENED');
+      assert.equal(targetedReopen.reopenScope, 'targeted');
+      assert.deepEqual(targetedReopen.targetedReopen, {
+        priorRevisionId: rev1,
+        invalidatedGates: ['visual_qa'],
+        reopenedTicketIds: ['T-2']
+      });
+
+      const midStatus = projectStatus({
+        workspacePath: workspace,
+        dataRoot
+      }).status as {
+        verification: {
+          deliveryRevision: string | null;
+          testsRecorded: boolean;
+          maintainerReviewRecorded: boolean;
+          edgeCasesReviewRecorded: boolean;
+          visualQaPassed: boolean;
+          targetedReopen: {
+            priorRevisionId: string | null;
+            invalidatedGates: string[];
+            reopenedTicketIds: string[];
+          } | null;
+        };
+      };
+      assert.equal(midStatus.verification.deliveryRevision, null);
+      assert.equal(midStatus.verification.testsRecorded, false);
+      assert.equal(midStatus.verification.maintainerReviewRecorded, true);
+      assert.equal(midStatus.verification.edgeCasesReviewRecorded, true);
+      assert.equal(midStatus.verification.visualQaPassed, false);
+      assert.deepEqual(midStatus.verification.targetedReopen, {
+        priorRevisionId: rev1,
+        invalidatedGates: ['visual_qa'],
+        reopenedTicketIds: ['T-2']
+      });
+
+      completeTicket('T-2', '2', 'src/editor.ts', 'export const editorTheme = "high-contrast";\n');
+
+      const rev2 = 'rev-targeted-002';
+      verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_manifest',
+        manifest: {
+          revisionId: rev2,
+          changedFiles: ['src/editor.ts'],
+          artifactPaths: ['dist/notes.js'],
+          environment: 'local'
+        },
+        dataRoot
+      });
+
+      const missingTestsEval = verifyDelivery({
+        workspacePath: workspace,
+        action: 'evaluate',
+        dataRoot
+      });
+      assert.equal(missingTestsEval.verdict, 'OPEN');
+      assert.ok(
+        (missingTestsEval.unmetConditions as string[]).some((c) => c.includes('End-of-phase high-value tests'))
+      );
+
+      const testsRev2 = verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_tests',
+        tests: {
+          testerWorkerId: 'tester_2',
+          revisionId: rev2,
+          summary: 'Re-verified all note suites on rev-targeted-002',
+          suites: [
+            {
+              name: 'Notes E2E',
+              kind: 'e2e',
+              requirementIds: ['REQ-01', 'REQ-02'],
+              passed: true,
+              details: 'Persistence and high-contrast editor verified'
+            }
+          ]
+        },
+        dataRoot
+      });
+      assert.equal(testsRev2.phase, 'VISUAL_QA');
+
+      const missingVisualEval = verifyDelivery({
+        workspacePath: workspace,
+        action: 'evaluate',
+        dataRoot
+      });
+      assert.equal(missingVisualEval.verdict, 'OPEN');
+      assert.equal(missingVisualEval.phase, 'UNVERIFIED');
+      assert.ok(
+        (missingVisualEval.unmetConditions as string[]).some((c) => c.includes('UNVERIFIED_VISUAL'))
+      );
+      assert.equal((missingVisualEval.unmetConditions as string[]).length, 1);
+      assert.deepEqual(missingVisualEval.targetedReopen, {
+        priorRevisionId: rev1,
+        invalidatedGates: ['visual_qa'],
+        reopenedTicketIds: ['T-2']
+      });
+
+      const passedVisualRev2 = verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_visual_qa',
+        visualQa: {
+          reviewerWorkerId: 'visual_2',
+          revisionId: rev2,
+          surface: 'Desktop browser',
+          applicable: true,
+          rubric: {
+            previewFidelity: true,
+            visualHierarchyLayout: true,
+            typographyContrast: true,
+            realisticContentEdgeLengths: true,
+            completeUiStates: true,
+            responsiveKeyboardAccess: true,
+            responsivenessPlatformFit: true
+          },
+          findings: []
+        },
+        dataRoot
+      });
+      assert.equal(passedVisualRev2.passed, true);
+
+      const verifiedEval = verifyDelivery({
+        workspacePath: workspace,
+        action: 'evaluate',
+        dataRoot
+      });
+      assert.equal(verifiedEval.verdict, 'VERIFIED');
+      assert.equal(verifiedEval.phase, 'VERIFIED');
+      assert.deepEqual(verifiedEval.unmetConditions, []);
+      assert.deepEqual(verifiedEval.targetedReopen, {
+        priorRevisionId: rev1,
+        invalidatedGates: ['visual_qa'],
+        reopenedTicketIds: ['T-2']
+      });
+
+      const amendRes = updateBrief({
+        workspacePath: workspace,
+        mode: 'amend',
+        requirements: [{ id: 'REQ-02', text: 'Add collaborative editing' }],
+        amendment: {
+          summary: 'Require collaborative editing',
+          verbatimText: 'Add collaborative editing to the editor.',
+          affectedRequirementIds: ['REQ-02']
+        },
+        dataRoot
+      });
+      assert.equal(amendRes.phase, 'CHANGE_REVIEW');
+      const postAmendStatus = projectStatus({
+        workspacePath: workspace,
+        dataRoot
+      }).status as {
+        verification: { targetedReopen: unknown };
+      };
+      assert.equal(postAmendStatus.verification.targetedReopen, null);
+
+      const prop2 = proposalCreate({
+        workspacePath: workspace,
+        scopeSummary: 'Notes app with collaboration',
+        exclusions: [],
+        risks: [],
+        preview: {
+          kind: 'interactive_ui',
+          location: previewFile,
+          summary: 'Updated note editor preview',
+          journeys: ['Create note', 'Edit note'],
+          simulationsLabeled: true,
+          isolatedFromProduction: true
+        },
+        dataRoot
+      });
+      proposalApprove({
+        workspacePath: workspace,
+        proposalHash: prop2.proposalHash as string,
+        approved: true,
+        dataRoot
+      });
+      completeTicket('T-2', '3', 'src/editor.ts', 'export const editorTheme = "collab";\n');
+
+      const rev3 = 'rev-targeted-003';
+      verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_manifest',
+        manifest: {
+          revisionId: rev3,
+          changedFiles: ['src/editor.ts'],
+          artifactPaths: ['dist/notes.js'],
+          environment: 'local'
+        },
+        dataRoot
+      });
+      verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_tests',
+        tests: {
+          testerWorkerId: 'tester_3',
+          revisionId: rev3,
+          summary: 'Collab tests passed',
+          suites: [
+            {
+              name: 'Notes E2E',
+              kind: 'e2e',
+              requirementIds: ['REQ-01', 'REQ-02'],
+              passed: true,
+              details: 'Collab verified'
+            }
+          ]
+        },
+        dataRoot
+      });
+      verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_review',
+        review: {
+          reviewType: 'maintainer',
+          reviewerWorkerId: 'rev_maintainer_3',
+          revisionId: rev3,
+          verdict: 'approve',
+          productFidelityChecked: true,
+          engineeringEconomyChecked: true,
+          usabilityChecked: true,
+          findings: []
+        },
+        dataRoot
+      });
+      verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_review',
+        review: {
+          reviewType: 'edge_cases',
+          reviewerWorkerId: 'rev_edge_3',
+          revisionId: rev3,
+          verdict: 'block',
+          productFidelityChecked: true,
+          engineeringEconomyChecked: true,
+          usabilityChecked: true,
+          findings: [
+            {
+              severity: 'blocking',
+              summary: 'Merge conflict overwrites local edits',
+              evidence: 'Concurrent save dropped second edit',
+              resolved: false
+            }
+          ]
+        },
+        dataRoot
+      });
+
+      const autoInvalidated = ticketTransition({
+        workspacePath: workspace,
+        ticketId: 'T-2',
+        workerId: 'rev_edge_3',
+        targetStatus: 'REOPENED',
+        summary: 'Preserve local edits on merge conflict',
+        evidence: 'Concurrent save dropped second edit',
+        issueId: 'merge-conflict',
+        failureSignature: 'collab_merge_overwrite',
+        reopenScope: 'targeted',
+        dataRoot
+      });
+      assert.deepEqual(autoInvalidated.targetedReopen, {
+        priorRevisionId: rev3,
+        invalidatedGates: ['edge_cases', 'visual_qa'],
+        reopenedTicketIds: ['T-2']
+      });
+
+      const chainedUnion = ticketTransition({
+        workspacePath: workspace,
+        ticketId: 'T-1',
+        workerId: 'rev_edge_3',
+        targetStatus: 'REOPENED',
+        summary: 'Add version vector to note store',
+        evidence: 'Store lacked revision counter for conflict detection',
+        issueId: 'store-version-vector',
+        failureSignature: 'missing_store_rev_counter',
+        reopenScope: 'targeted',
+        invalidateGates: ['maintainer'],
+        dataRoot
+      });
+      assert.deepEqual(chainedUnion.targetedReopen, {
+        priorRevisionId: rev3,
+        invalidatedGates: ['maintainer', 'edge_cases', 'visual_qa'],
+        reopenedTicketIds: ['T-2', 'T-1']
+      });
+
+      completeTicket('T-1', '4', 'src/store.ts', 'export const storeVersion = 2;\n');
+      const fullReset = ticketTransition({
+        workspacePath: workspace,
+        ticketId: 'T-1',
+        workerId: 'rev_maintainer_3',
+        targetStatus: 'REOPENED',
+        summary: 'Full architectural reset check',
+        evidence: 'Switching back to full reopen clears targetedReopen',
+        issueId: 'full-reset-check',
+        failureSignature: 'full_reset_sig',
+        reopenScope: 'full',
+        dataRoot
+      });
+      assert.equal(fullReset.reopenScope, 'full');
+      assert.equal(fullReset.targetedReopen, null);
+    } finally {
+      cleanup();
+    }
   });
 });

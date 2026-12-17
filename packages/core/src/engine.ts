@@ -34,13 +34,16 @@ import {
   PreviewArtifact,
   ProjectState,
   ProposalRecord,
+  ReopenScope,
   RequirementRecord,
   ResearchSource,
   SealedPlan,
   SecondnatureError,
   StructuralLimits,
+  TargetedReopenState,
   TicketRecord,
   TicketStatus,
+  VerificationGate,
   VisualQaEvidence,
   VisualRubric
 } from './types.js';
@@ -198,6 +201,8 @@ export interface TicketTransitionInput {
   evidence?: string;
   issueId?: string;
   failureSignature?: string;
+  reopenScope?: ReopenScope;
+  invalidateGates?: VerificationGate[];
   dataRoot?: string;
 }
 
@@ -629,7 +634,8 @@ function buildCompactStatus(state: ProjectState, paths: ProjectPaths): Record<st
       testsPassed: state.endOfPhaseTests?.passed ?? false,
       maintainerReviewRecorded: Boolean(state.finalReviews.maintainer),
       edgeCasesReviewRecorded: Boolean(state.finalReviews.edge_cases),
-      visualQaPassed: state.visualQa?.passed ?? false
+      visualQaPassed: state.visualQa?.passed ?? false,
+      targetedReopen: formatTargetedReopen(state.targetedReopen)
     }
   };
 }
@@ -1079,6 +1085,7 @@ export function updateBrief(input: UpdateBriefInput): Record<string, unknown> {
       state.endOfPhaseTests = undefined;
       state.finalReviews = {};
       state.visualQa = undefined;
+      state.targetedReopen = undefined;
       state.phase = 'CHANGE_REVIEW';
 
       state.amendments.push({
@@ -1887,6 +1894,86 @@ function buildFailureResponse(
   };
 }
 
+function formatTargetedReopen(
+  targeted: TargetedReopenState | undefined
+): {
+  priorRevisionId: string | null;
+  invalidatedGates: VerificationGate[];
+  reopenedTicketIds: string[];
+} | null {
+  if (!targeted) {
+    return null;
+  }
+  return {
+    priorRevisionId: targeted.priorRevisionId ?? null,
+    invalidatedGates: [...targeted.invalidatedGates],
+    reopenedTicketIds: [...targeted.reopenedTicketIds]
+  };
+}
+
+function isFinalReviewPassing(
+  review: FinalReviewEvidence | undefined,
+  revisionId: string | undefined
+): boolean {
+  if (!review || !revisionId || review.revisionId !== revisionId) {
+    return false;
+  }
+  if (review.verdict !== 'approve') {
+    return false;
+  }
+  if (review.findings.some((f) => f.severity === 'blocking' && !f.resolved)) {
+    return false;
+  }
+  return (
+    review.productFidelityChecked &&
+    review.engineeringEconomyChecked &&
+    review.usabilityChecked
+  );
+}
+
+function isVisualQaPassing(
+  visualQa: VisualQaEvidence | undefined,
+  revisionId: string | undefined
+): boolean {
+  return Boolean(visualQa && revisionId && visualQa.revisionId === revisionId && visualQa.passed);
+}
+
+function isReviewAcceptedForRevision(
+  state: ProjectState,
+  gate: 'maintainer' | 'edge_cases',
+  currentRevisionId: string
+): boolean {
+  const review = state.finalReviews[gate];
+  if (!review) {
+    return false;
+  }
+  if (review.revisionId === currentRevisionId) {
+    return true;
+  }
+  const targeted = state.targetedReopen;
+  return Boolean(
+    targeted?.priorRevisionId &&
+      !targeted.invalidatedGates.includes(gate) &&
+      review.revisionId === targeted.priorRevisionId
+  );
+}
+
+function isVisualQaAcceptedForRevision(state: ProjectState, currentRevisionId: string): boolean {
+  const visual = state.visualQa;
+  if (!visual) {
+    return false;
+  }
+  if (visual.revisionId === currentRevisionId) {
+    return true;
+  }
+  const targeted = state.targetedReopen;
+  return Boolean(
+    targeted?.priorRevisionId &&
+      !targeted.invalidatedGates.includes('visual_qa') &&
+      visual.revisionId === targeted.priorRevisionId
+  );
+}
+
 function collectAuthorWorkerIds(state: ProjectState): Set<string> {
   const authors = new Set<string>();
   for (const ticket of state.tickets) {
@@ -1959,15 +2046,60 @@ export function ticketTransition(input: TicketTransitionInput): Record<string, u
         input.issueId,
         input.failureSignature
       );
-      state.deliveryManifest = undefined;
-      state.endOfPhaseTests = undefined;
-      state.finalReviews = {};
-      state.visualQa = undefined;
+      const reopenScope: ReopenScope = input.reopenScope ?? 'full';
+      if (reopenScope === 'targeted') {
+        const priorRevisionId =
+          state.deliveryManifest?.revisionId ?? state.targetedReopen?.priorRevisionId;
+        const invalidatedSet = new Set<VerificationGate>(input.invalidateGates ?? []);
+        if (state.targetedReopen) {
+          for (const gate of state.targetedReopen.invalidatedGates) {
+            invalidatedSet.add(gate);
+          }
+        }
+        if (!isFinalReviewPassing(state.finalReviews.maintainer, priorRevisionId)) {
+          invalidatedSet.add('maintainer');
+        }
+        if (!isFinalReviewPassing(state.finalReviews.edge_cases, priorRevisionId)) {
+          invalidatedSet.add('edge_cases');
+        }
+        if (state.hasUi && !isVisualQaPassing(state.visualQa, priorRevisionId)) {
+          invalidatedSet.add('visual_qa');
+        }
+        const orderedGates: VerificationGate[] = ['maintainer', 'edge_cases', 'visual_qa'];
+        const invalidatedGates = orderedGates.filter((gate) => invalidatedSet.has(gate));
+        const reopenedTicketSet = new Set<string>(state.targetedReopen?.reopenedTicketIds ?? []);
+        reopenedTicketSet.add(ticket.id);
+
+        state.deliveryManifest = undefined;
+        state.endOfPhaseTests = undefined;
+        if (invalidatedSet.has('maintainer')) {
+          delete state.finalReviews.maintainer;
+        }
+        if (invalidatedSet.has('edge_cases')) {
+          delete state.finalReviews.edge_cases;
+        }
+        if (invalidatedSet.has('visual_qa')) {
+          state.visualQa = undefined;
+        }
+        state.targetedReopen = {
+          priorRevisionId,
+          invalidatedGates,
+          reopenedTicketIds: [...reopenedTicketSet]
+        };
+      } else {
+        state.deliveryManifest = undefined;
+        state.endOfPhaseTests = undefined;
+        state.finalReviews = {};
+        state.visualQa = undefined;
+        state.targetedReopen = undefined;
+      }
       state.phase = 'IMPLEMENTING';
       ticket.updatedAt = now;
       saveProjectState(paths, state);
       return {
         ...buildFailureResponse(state, ticket, failure),
+        reopenScope,
+        targetedReopen: formatTargetedReopen(state.targetedReopen),
         releasedSiblingLeases
       };
     }
@@ -2173,7 +2305,20 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
       };
       state.endOfPhaseTests = evidence;
       if (passed) {
-        state.phase = 'FINAL_REVIEW';
+        const currentRev = state.deliveryManifest.revisionId;
+        const maintainerApproved =
+          isReviewAcceptedForRevision(state, 'maintainer', currentRev) &&
+          state.finalReviews.maintainer?.verdict === 'approve';
+        const edgeCasesApproved =
+          isReviewAcceptedForRevision(state, 'edge_cases', currentRev) &&
+          state.finalReviews.edge_cases?.verdict === 'approve';
+        const visualQaAlreadyPassed =
+          isVisualQaAcceptedForRevision(state, currentRev) && Boolean(state.visualQa?.passed);
+        if (maintainerApproved && edgeCasesApproved && state.hasUi && !visualQaAlreadyPassed) {
+          state.phase = 'VISUAL_QA';
+        } else {
+          state.phase = 'FINAL_REVIEW';
+        }
       }
       saveProjectState(paths, state);
       return {
@@ -2203,9 +2348,14 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
         );
       }
 
+      const currentRev = state.deliveryManifest.revisionId;
       const otherType = input.review.reviewType === 'maintainer' ? 'edge_cases' : 'maintainer';
       const otherReview = state.finalReviews[otherType];
-      if (otherReview && otherReview.reviewerWorkerId === input.review.reviewerWorkerId) {
+      if (
+        otherReview &&
+        isReviewAcceptedForRevision(state, otherType, currentRev) &&
+        otherReview.reviewerWorkerId === input.review.reviewerWorkerId
+      ) {
         throw new SecondnatureError(
           'REVIEWS_NOT_DISTINCT',
           'Maintainer review and edge-case discovery review must be performed by two distinct independent reviewers.'
@@ -2218,7 +2368,27 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
       };
       state.finalReviews[input.review.reviewType] = evidence;
 
-      if (state.finalReviews.maintainer && state.finalReviews.edge_cases && state.hasUi) {
+      const maintainerReview = isReviewAcceptedForRevision(state, 'maintainer', currentRev)
+        ? state.finalReviews.maintainer
+        : undefined;
+      const edgeCasesReview = isReviewAcceptedForRevision(state, 'edge_cases', currentRev)
+        ? state.finalReviews.edge_cases
+        : undefined;
+      const bothReviewsRecorded = Boolean(maintainerReview && edgeCasesReview);
+      const anyReviewBlocked =
+        maintainerReview?.verdict === 'block' || edgeCasesReview?.verdict === 'block';
+      const visualQaAlreadyPassed =
+        isVisualQaAcceptedForRevision(state, currentRev) && Boolean(state.visualQa?.passed);
+
+      if (anyReviewBlocked) {
+        state.phase = 'FINAL_REVIEW';
+      } else if (
+        bothReviewsRecorded &&
+        maintainerReview?.verdict === 'approve' &&
+        edgeCasesReview?.verdict === 'approve' &&
+        state.hasUi &&
+        !visualQaAlreadyPassed
+      ) {
         state.phase = 'VISUAL_QA';
       }
       saveProjectState(paths, state);
@@ -2226,7 +2396,7 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
         recorded: 'review',
         reviewType: evidence.reviewType,
         verdict: evidence.verdict,
-        bothReviewsRecorded: Boolean(state.finalReviews.maintainer && state.finalReviews.edge_cases),
+        bothReviewsRecorded,
         phase: state.phase
       };
     }
@@ -2267,7 +2437,8 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
       return {
         recorded: 'visual_qa',
         revisionId: evidence.revisionId,
-        passed
+        passed,
+        phase: state.phase
       };
     }
 
@@ -2334,8 +2505,13 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
 
       for (const reviewKey of ['maintainer', 'edge_cases'] as const) {
         const review = state.finalReviews[reviewKey];
-        if (!review || review.revisionId !== manifest.revisionId) {
-          unmetConditions.push(`Independent final review (${reviewKey}) missing for delivered revision.`);
+        const accepted = isReviewAcceptedForRevision(state, reviewKey, manifest.revisionId);
+        if (!review || !accepted) {
+          unmetConditions.push(
+            state.targetedReopen?.invalidatedGates.includes(reviewKey)
+              ? `Independent final review (${reviewKey}) was invalidated by targeted reopen and is missing for delivered revision.`
+              : `Independent final review (${reviewKey}) missing for delivered revision.`
+          );
         } else {
           if (review.verdict !== 'approve') {
             unmetConditions.push(`Independent final review (${reviewKey}) returned block verdict.`);
@@ -2356,8 +2532,13 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
 
       if (state.hasUi) {
         const visual = state.visualQa;
-        if (!visual || visual.revisionId !== manifest.revisionId) {
-          unmetConditions.push('Running-app Visual UX/UI inspection missing for delivered revision (UNVERIFIED_VISUAL).');
+        const visualAccepted = isVisualQaAcceptedForRevision(state, manifest.revisionId);
+        if (!visual || !visualAccepted) {
+          unmetConditions.push(
+            state.targetedReopen?.invalidatedGates.includes('visual_qa')
+              ? 'Running-app Visual UX/UI inspection was invalidated by targeted reopen and is missing for delivered revision (UNVERIFIED_VISUAL).'
+              : 'Running-app Visual UX/UI inspection missing for delivered revision (UNVERIFIED_VISUAL).'
+          );
         } else if (!visual.passed) {
           const failedDims = Object.entries(visual.rubric)
             .filter(([, ok]) => !ok)
@@ -2406,7 +2587,8 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
         phase: state.phase,
         unmetConditions: [],
         hygieneReport,
-        deliveryManifest: state.deliveryManifest
+        deliveryManifest: state.deliveryManifest,
+        targetedReopen: formatTargetedReopen(state.targetedReopen)
       };
     }
 
@@ -2417,7 +2599,8 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
       phase: state.phase,
       unmetConditions,
       hygieneReport,
-      deliveryManifest: state.deliveryManifest ?? null
+      deliveryManifest: state.deliveryManifest ?? null,
+      targetedReopen: formatTargetedReopen(state.targetedReopen)
     };
   });
 }

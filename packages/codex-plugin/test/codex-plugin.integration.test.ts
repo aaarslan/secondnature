@@ -909,14 +909,14 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
     assert.equal(defaultParsed.structuralLimits.maxConcurrentWorkers, 3);
     assert.equal(defaultParsed.structuralLimits.maxDelegationDepth, 2);
     assert.equal(defaultParsed.structuralLimits.maxCorrectionAttempts, 2);
-    assert.equal(defaultParsed.structuralLimits.maxProjectReopens, 6);
+    assert.equal(defaultParsed.structuralLimits.maxProjectReopens, 3);
 
     const editedSpec = specTemplateRaw
       .replace('Comments in generated code: none', 'Comments in generated code: allowed')
       .replace('Testing timing: end of initial implementation phase', 'Testing timing: continuous')
       .replace('Independent plans: always require', 'Independent plans: skip')
       .replace('Interactive visual preview: always require', 'Interactive visual preview: skip')
-      .replace('Max project reopens: 6', 'Max project reopens: 9');
+      .replace('Max project reopens: 3', 'Max project reopens: 9');
     const editedParsed = parseSecondnatureMarkdown(editedSpec);
     assert.equal(editedParsed.commentPolicy, 'allowed');
     assert.equal(editedParsed.testingTiming, 'continuous');
