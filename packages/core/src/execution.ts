@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { measureWorkspaceFootprint, pathsOverlap, runHygieneScan, sha256Hex } from './hygiene.js';
-import { assertNoSensitiveDataInPayload } from './privacy.js';
+import { assertNoSensitiveDataInToolInput } from './privacy.js';
 import { getProjectPaths, saveProjectState, withProjectLock } from './storage.js';
 import { TicketClaimInput, TicketTransitionInput } from './engine-inputs.js';
 import {
@@ -38,6 +38,7 @@ import {
 export function ticketClaim(input: TicketClaimInput): Record<string, unknown> {
   const workspacePath = assertWorkspaceDir(input.workspacePath);
   const paths = getProjectPaths(workspacePath, input.dataRoot);
+  assertNoSensitiveDataInToolInput(input, 'ticket claim');
 
   return withProjectLock(paths, () => {
     const state = requireState(paths);
@@ -103,7 +104,7 @@ export function ticketClaim(input: TicketClaimInput): Record<string, unknown> {
       if (leaseInfo?.expired) {
         throw new SecondnatureError(
           'EXPIRED_LEASE_NEEDS_RECONCILIATION',
-          'Ticket has an expired lease from an interrupted run. Reconcile via sn_project_status before claiming.',
+          'Ticket has an expired lease from an interrupted run. Reconcile via sn_project_control(reconcileExpiredLeases=true) before claiming.',
           { leaseId: ticket.activeLease.leaseId, ticketId: ticket.id }
         );
       }
@@ -124,7 +125,7 @@ export function ticketClaim(input: TicketClaimInput): Record<string, unknown> {
       if (parent.expired) {
         throw new SecondnatureError(
           'EXPIRED_LEASE_NEEDS_RECONCILIATION',
-          'Parent lease has expired. Reconcile via sn_project_status before delegating child work.',
+          'Parent lease has expired. Reconcile via sn_project_control(reconcileExpiredLeases=true) before delegating child work.',
           { parentLeaseId: input.parentLeaseId, ticketId: parent.ticketId }
         );
       }
@@ -387,7 +388,7 @@ function recordTicketFailure(
       state,
       'STOPPED_LIMIT',
       now,
-      `Ticket ${ticket.id} escalated (${escalationReason}); human approval via sn_project_status(unblockTicketId, humanApprovalNote) required.`
+      `Ticket ${ticket.id} escalated (${escalationReason}); human approval via sn_project_control(unblockTicketId, humanApprovalNote) required.`
     );
   }
 
@@ -425,13 +426,8 @@ function buildFailureResponse(
 export function ticketTransition(input: TicketTransitionInput): Record<string, unknown> {
   const workspacePath = assertWorkspaceDir(input.workspacePath);
   const paths = getProjectPaths(workspacePath, input.dataRoot);
-  assertNoSensitiveDataInPayload(
-    {
-      summary: input.summary,
-      evidence: input.evidence
-    },
-    'ticket transition evidence'
-  );
+  assertNoSensitiveDataInToolInput(input, 'ticket claim');
+  assertNoSensitiveDataInToolInput(input, 'ticket transition evidence');
 
   return withProjectLock(paths, () => {
     const state = requireState(paths);
@@ -705,7 +701,7 @@ export function ticketTransition(input: TicketTransitionInput): Record<string, u
     if (Number.isFinite(leaseExpiresMs) && leaseExpiresMs <= Date.now()) {
       throw new SecondnatureError(
         'EXPIRED_LEASE_NEEDS_RECONCILIATION',
-        'Active lease has expired; reconcile via sn_project_status and reclaim before submitting.',
+        'Active lease has expired; reconcile via sn_project_control(reconcileExpiredLeases=true) and reclaim before submitting.',
         { leaseId: ticket.activeLease.leaseId, ticketId: ticket.id }
       );
     }

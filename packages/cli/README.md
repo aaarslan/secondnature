@@ -9,20 +9,38 @@ One-command local installer, doctor, upgrade, and uninstall CLI for **Secondnatu
 
 ## Usage
 
+Install and run doctor:
+
 ```bash
 npx @secondnature/cli install
-npx @secondnature/cli doctor
-npx @secondnature/cli upgrade
-npx @secondnature/cli uninstall
+```
+
+Then activate in your host using the printed command (`codex plugin add secondnature@<marketplace>` for Codex CLI, refresh the Codex desktop picker, or toggle `Secondnature` in Google Antigravity Customizations).
+
+Run individual management commands separately:
+
+```bash
 npx @secondnature/cli detect
+```
+
+```bash
+npx @secondnature/cli doctor
+```
+
+```bash
+npx @secondnature/cli upgrade
+```
+
+```bash
+npx @secondnature/cli uninstall
 ```
 
 ### Common Options
 
 - `--host <auto|codex|antigravity|all>` — Choose target host(s) (default: `auto`)
 - `--scope <personal|project>` — Personal/global install vs. single project/workspace install (default: `personal`)
-- `--target-dir <dir>` — Project root when using `--scope project`
-- `--marketplace-name <name>` — Custom Codex marketplace catalog name (default: `secondnature`)
+- `--target-dir <dir>` — Project root (requires `--scope project`; ambiguous `--target-dir` without `--scope project` is rejected)
+- `--marketplace-name <name>` — Explicit Codex marketplace catalog name (optional; reuses an existing compatible marketplace automatically when omitted)
 - `--no-agents` — Skip optional Codex `.codex/agents/secondnature-*.toml` role templates
 - `--json` — Machine-readable JSON output
 

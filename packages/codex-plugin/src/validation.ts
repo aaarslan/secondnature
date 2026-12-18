@@ -1062,7 +1062,7 @@ export function runMcpServerStartupCheck(
       params: {
         protocolVersion: '2024-11-05',
         capabilities: {},
-        clientInfo: { name: 'secondnature-codex-doctor', version: '0.1.4' }
+        clientInfo: { name: 'secondnature-codex-doctor', version: '0.1.5' }
       }
     }),
     JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),

@@ -59,10 +59,12 @@ export interface DeliveryReceipt {
   assignmentType: ProjectState['assignmentType'];
   workflowMode: 'full' | 'focused';
   hasUi: boolean;
-  verdict: 'VERIFIED' | 'OPEN';
+  verdict: 'VERIFIED' | 'OPEN' | 'REVIEW_PASSED' | 'REVIEW_OPEN';
+  readyToEvaluate: boolean;
+  currentlyVerified: boolean;
   phase: ProjectPhase;
   holdState: ProjectHoldState | null;
-  receiptPath: string;
+  receiptPath: string | null;
   summary: {
     requirementsTotal: number;
     requirementsCoveredByTickets: number;
@@ -169,8 +171,10 @@ export interface DeliveryReceipt {
 export interface BuildDeliveryReceiptInput {
   scope: 'build' | 'standalone';
   state: ProjectState;
-  receiptPath: string;
-  verdict: 'VERIFIED' | 'OPEN';
+  receiptPath: string | null;
+  verdict: 'VERIFIED' | 'OPEN' | 'REVIEW_PASSED' | 'REVIEW_OPEN';
+  readyToEvaluate: boolean;
+  currentlyVerified: boolean;
   effectivePhase: ProjectPhase;
   activeHold: ProjectHoldState | null;
   manifest: DeliveryManifest | undefined;
@@ -192,6 +196,7 @@ export interface BuildDeliveryReceiptInput {
   visualAccepted: boolean;
   visualCarriedOver: boolean;
   visualEvidenceFilesValid: boolean;
+  visualRubricPassed: boolean;
   visualSurfaceUnverified: boolean;
   tests: EndOfPhaseTestEvidence | undefined;
   maintainerReview: FinalReviewEvidence | undefined;
@@ -206,6 +211,8 @@ export function buildDeliveryReceipt(input: BuildDeliveryReceiptInput): Delivery
     state,
     receiptPath,
     verdict,
+    readyToEvaluate,
+    currentlyVerified,
     effectivePhase,
     activeHold,
     manifest,
@@ -227,6 +234,7 @@ export function buildDeliveryReceipt(input: BuildDeliveryReceiptInput): Delivery
     visualAccepted,
     visualCarriedOver,
     visualEvidenceFilesValid,
+    visualRubricPassed,
     visualSurfaceUnverified,
     tests,
     maintainerReview,
@@ -242,11 +250,45 @@ export function buildDeliveryReceipt(input: BuildDeliveryReceiptInput): Delivery
     (t) => t.status === 'INTEGRATED' || t.status === 'VERIFIED'
   );
 
+  const testsValid = Boolean(testsCurrent && testsEvidenceFilesValid);
+  const testsPassing = Boolean(testsValid && tests?.passed);
+
+  const maintainerValid = Boolean(
+    maintainerAccepted &&
+      maintainerEvidenceFilesValid &&
+      maintainerReview &&
+      maintainerReview.verdict === 'approve' &&
+      !maintainerReview.findings.some((f) => f.severity === 'blocking' && !f.resolved) &&
+      maintainerReview.productFidelityChecked &&
+      maintainerReview.engineeringEconomyChecked &&
+      maintainerReview.usabilityChecked
+  );
+
+  const edgeCasesValid = Boolean(
+    edgeCasesAccepted &&
+      edgeCasesEvidenceFilesValid &&
+      edgeCasesReview &&
+      edgeCasesReview.verdict === 'approve' &&
+      !edgeCasesReview.findings.some((f) => f.severity === 'blocking' && !f.resolved) &&
+      edgeCasesReview.productFidelityChecked &&
+      edgeCasesReview.engineeringEconomyChecked &&
+      edgeCasesReview.usabilityChecked
+  );
+
+  const visualValid = Boolean(
+    visualAccepted &&
+      visualEvidenceFilesValid &&
+      visualQa &&
+      visualQa.passed &&
+      visualRubricPassed &&
+      !visualSurfaceUnverified
+  );
+
   const requirementRows: ReceiptRequirementRow[] = activeReqs.map((req) => {
     const ticketIds = nonWithdrawnTickets
       .filter((t) => t.requirementIds.includes(req.id))
       .map((t) => t.id);
-    const suites = testsCurrent && tests ? tests.suites : [];
+    const suites = testsValid && tests ? tests.suites : [];
     const passingTestSuites = suites
       .filter((s) => s.passed && s.requirementIds.includes(req.id))
       .map((s) => s.name);
@@ -369,7 +411,7 @@ export function buildDeliveryReceipt(input: BuildDeliveryReceiptInput): Delivery
       ? 'missing'
       : visualSurfaceUnverified
         ? 'unverified_visual'
-        : visualAccepted && visualQa.passed
+        : visualValid
           ? 'passed'
           : 'failed';
 
@@ -488,51 +530,47 @@ export function buildDeliveryReceipt(input: BuildDeliveryReceiptInput): Delivery
     checks.push({
       id: 'end_of_phase_tests',
       label: 'End-of-phase high-value tests',
-      status: testsCurrent && tests?.passed ? 'pass' : tests ? 'fail' : 'open',
+      status: testsPassing ? 'pass' : tests ? 'fail' : 'open',
       evidenceLevel: testsEvidenceLevel,
       summary:
-        testsCurrent && tests
+        testsPassing && tests
           ? `${tests.suites.filter((s) => s.passed).length}/${tests.suites.length} suite(s) passed (tester: ${tests.testerWorkerId})`
-          : tests
-            ? 'Recorded test evidence is stale for the current manifest.'
-            : 'End-of-phase high-value tests not yet recorded.'
+          : tests && testsCurrent && !testsEvidenceFilesValid
+            ? 'Referenced test evidence file(s) changed or are missing; re-run tests.'
+            : tests
+              ? 'Recorded test evidence is failing or stale for the current manifest.'
+              : 'End-of-phase high-value tests not yet recorded.'
     });
   }
 
   checks.push({
     id: 'maintainer_review',
     label: 'Independent Maintainer review',
-    status:
-      maintainerAccepted && maintainerReview?.verdict === 'approve'
-        ? 'pass'
-        : maintainerReview
-          ? 'fail'
-          : 'open',
+    status: maintainerValid ? 'pass' : maintainerReview ? 'fail' : 'open',
     evidenceLevel: maintainerEvidenceLevel,
     summary:
-      maintainerAccepted && maintainerReview
+      maintainerValid && maintainerReview
         ? `${maintainerReview.verdict} by ${maintainerReview.reviewerWorkerId}${maintainerCarriedOver ? ' (carried over across pure visual diff)' : ''}`
-        : maintainerReview
-          ? 'Maintainer review is stale or invalidated for current manifest.'
-          : 'Maintainer review not yet recorded.'
+        : maintainerReview && maintainerAccepted && !maintainerEvidenceFilesValid
+          ? 'Referenced maintainer review evidence file(s) changed or are missing; review is stale.'
+          : maintainerReview
+            ? 'Maintainer review is blocked, incomplete, or stale for current manifest.'
+            : 'Maintainer review not yet recorded.'
   });
 
   checks.push({
     id: 'edge_cases_review',
     label: 'Independent Edge-Case discovery review',
-    status:
-      edgeCasesAccepted && edgeCasesReview?.verdict === 'approve'
-        ? 'pass'
-        : edgeCasesReview
-          ? 'fail'
-          : 'open',
+    status: edgeCasesValid ? 'pass' : edgeCasesReview ? 'fail' : 'open',
     evidenceLevel: edgeCasesEvidenceLevel,
     summary:
-      edgeCasesAccepted && edgeCasesReview
+      edgeCasesValid && edgeCasesReview
         ? `${edgeCasesReview.verdict} by ${edgeCasesReview.reviewerWorkerId}${edgeCasesCarriedOver ? ' (carried over across pure visual diff)' : ''}`
-        : edgeCasesReview
-          ? 'Edge-case review is stale or invalidated for current manifest.'
-          : 'Edge-case review not yet recorded.'
+        : edgeCasesReview && edgeCasesAccepted && !edgeCasesEvidenceFilesValid
+          ? 'Referenced edge-case review evidence file(s) changed or are missing; review is stale.'
+          : edgeCasesReview
+            ? 'Edge-case review is blocked, incomplete, or stale for current manifest.'
+            : 'Edge-case review not yet recorded.'
   });
 
   checks.push({
@@ -540,7 +578,7 @@ export function buildDeliveryReceipt(input: BuildDeliveryReceiptInput): Delivery
     label: 'Running-app Visual UX/UI inspection',
     status: !visualApplicable
       ? 'not_applicable'
-      : visualAccepted && visualQa?.passed
+      : visualValid
         ? 'pass'
         : visualQa
           ? 'fail'
@@ -550,16 +588,16 @@ export function buildDeliveryReceipt(input: BuildDeliveryReceiptInput): Delivery
       ? 'Not applicable (hasUi=false).'
       : visualSurfaceUnverified
         ? `Explicitly unverified (${visualQa?.surface ?? 'UNVERIFIED_VISUAL'}).`
-        : visualAccepted && visualQa
-          ? `${visualQa.passed ? 'passed' : 'failed'} on ${visualQa.surface} by ${visualQa.reviewerWorkerId}`
-          : visualQa
-            ? 'Visual QA evidence is stale for current manifest.'
-            : 'Visual UX/UI inspection not yet recorded.'
+        : visualValid && visualQa
+          ? `passed on ${visualQa.surface} by ${visualQa.reviewerWorkerId}`
+          : visualQa && visualAccepted && !visualEvidenceFilesValid
+            ? 'Referenced visual QA evidence file(s) changed or are missing; visual QA is stale.'
+            : visualQa
+              ? `failed or stale on ${visualQa.surface} by ${visualQa.reviewerWorkerId}`
+              : 'Visual UX/UI inspection not yet recorded.'
   });
 
-  const reviewsApproved =
-    (maintainerAccepted && maintainerReview?.verdict === 'approve' ? 1 : 0) +
-    (edgeCasesAccepted && edgeCasesReview?.verdict === 'approve' ? 1 : 0);
+  const reviewsApproved = (maintainerValid ? 1 : 0) + (edgeCasesValid ? 1 : 0);
 
   return {
     schemaVersion: 1,
@@ -572,6 +610,8 @@ export function buildDeliveryReceipt(input: BuildDeliveryReceiptInput): Delivery
     workflowMode: state.workflowMode ?? 'full',
     hasUi: state.hasUi,
     verdict,
+    readyToEvaluate,
+    currentlyVerified,
     phase: effectivePhase,
     holdState: activeHold,
     receiptPath,
@@ -583,8 +623,8 @@ export function buildDeliveryReceipt(input: BuildDeliveryReceiptInput): Delivery
       ticketsIntegratedOrVerified: integratedOrVerifiedTickets.length,
       changedFilesCount: manifest?.changedFiles.length ?? 0,
       artifactsCount: artifactPaths.length,
-      testSuitesTotal: testsCurrent && tests ? tests.suites.length : 0,
-      testSuitesPassed: testsCurrent && tests ? tests.suites.filter((s) => s.passed).length : 0,
+      testSuitesTotal: testsValid && tests ? tests.suites.length : 0,
+      testSuitesPassed: testsValid && tests ? tests.suites.filter((s) => s.passed).length : 0,
       reviewsApproved,
       reviewsRequired: 2,
       visualQaStatus,
@@ -689,6 +729,7 @@ export function renderDeliveryReceiptMarkdown(receipt: DeliveryReceipt): string 
     '# Secondnature Delivery Receipt',
     '',
     `- Verdict: \`${receipt.verdict}\``,
+    `- Currently Verified: \`${receipt.currentlyVerified ? 'yes' : 'no'}\` · Ready to Evaluate: \`${receipt.readyToEvaluate ? 'yes' : 'no'}\``,
     `- Phase: \`${receipt.phase}\``,
     `- Scope: \`${receipt.scope}\``,
     `- Assignment: \`${receipt.assignmentType}\` (Workflow: \`${receipt.workflowMode}\`, UI: \`${receipt.hasUi ? 'yes' : 'no'}\`)`,
@@ -722,6 +763,27 @@ export function renderDeliveryReceiptMarkdown(receipt: DeliveryReceipt): string 
     `- Changed Files (${receipt.integrity.changedFiles.length}): ${receipt.integrity.changedFiles.length > 0 ? receipt.integrity.changedFiles.map((f) => `\`${f}\``).join(', ') : '_none_'}`
   );
 
+  const evidenceHashEntries: Array<{ gate: string; filePath: string; digest: string }> = [];
+  for (const [gate, hashes] of [
+    ['tests', receipt.tests?.evidenceFileHashes],
+    ['maintainer_review', receipt.reviews.maintainer?.evidenceFileHashes],
+    ['edge_cases_review', receipt.reviews.edge_cases?.evidenceFileHashes],
+    ['visual_qa', receipt.visualQa?.evidenceFileHashes]
+  ] as const) {
+    if (!hashes) {
+      continue;
+    }
+    for (const [filePath, digest] of Object.entries(hashes).sort(([a], [b]) => a.localeCompare(b))) {
+      evidenceHashEntries.push({ gate, filePath, digest });
+    }
+  }
+  if (evidenceHashEntries.length > 0) {
+    lines.push('', '## Attached Evidence File Digests', '');
+    for (const item of evidenceHashEntries) {
+      lines.push(`- \`${item.gate}\` · \`${item.filePath}\` -> \`${item.digest}\``);
+    }
+  }
+
   if (receipt.requirements.length > 0) {
     lines.push(
       '',
@@ -747,8 +809,10 @@ export function renderDeliveryReceiptMarkdown(receipt: DeliveryReceipt): string 
   }
 
   lines.push('', '## Open Blockers & Unverified Behavior', '');
-  if (receipt.unmetConditions.length === 0) {
-    lines.push('_None. All required delivery gates satisfied._');
+  if (receipt.unmetConditions.length === 0 && receipt.currentlyVerified) {
+    lines.push('_None. All required delivery gates satisfied and certified for this snapshot._');
+  } else if (receipt.unmetConditions.length === 0) {
+    lines.push('- Prerequisites are ready, but authoritative `sn_verify_delivery(action="evaluate")` has not yet certified this snapshot.');
   } else {
     for (const cond of receipt.unmetConditions) {
       lines.push(`- ${cond}`);

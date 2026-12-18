@@ -1804,28 +1804,88 @@ export function assessDeliveryEligibility(
   };
 }
 
-export function buildCompactStatus(state: ProjectState, paths: ProjectPaths): Record<string, unknown> {
-  const leases = activeLeases(state);
-  const expired = leases.filter((l) => l.expired);
-  const latestProposal = getLatestProposal(state);
-  const effectiveConfig = computeLiveEffectiveConfig(state.workspacePath, state);
+export interface EvaluatedBuildSnapshot {
+  activeHold: ProjectHoldState | null;
+  assessment: ReturnType<typeof assessDeliveryEligibility>;
+  hygieneReport: HygieneReport;
+  unmetConditions: string[];
+  readyToEvaluate: boolean;
+  currentlyVerified: boolean;
+  effectivePhase: ProjectPhase;
+  proposalRequired: boolean;
+  proposalApproved: boolean;
+  activeProposalHash: string | undefined;
+  activePreviewHash: string | undefined;
+  latestProposal: ProposalRecord | undefined;
+  testsCurrent: boolean;
+  testsEvidenceFilesValid: boolean;
+  maintainerAccepted: boolean;
+  maintainerCarriedOver: boolean;
+  maintainerEvidenceFilesValid: boolean;
+  edgeCasesAccepted: boolean;
+  edgeCasesCarriedOver: boolean;
+  edgeCasesEvidenceFilesValid: boolean;
+  visualAccepted: boolean;
+  visualCarriedOver: boolean;
+  visualEvidenceFilesValid: boolean;
+  visualRubricPassed: boolean;
+  visualSurfaceUnverified: boolean;
+}
+
+export interface EvaluatedStandaloneSnapshot {
+  activeHold: ProjectHoldState | null;
+  manifest: DeliveryManifest | undefined;
+  currentWorkspace: Record<string, unknown> | null;
+  workspaceMatchesManifest: boolean | null;
+  hygieneReport: HygieneReport;
+  unmetConditions: string[];
+  readyToEvaluate: boolean;
+  currentlyVerified: boolean;
+  maintainerAccepted: boolean;
+  maintainerEvidenceFilesValid: boolean;
+  edgeCasesAccepted: boolean;
+  edgeCasesEvidenceFilesValid: boolean;
+  visualAccepted: boolean;
+  visualEvidenceFilesValid: boolean;
+  visualRubricPassed: boolean;
+  visualSurfaceUnverified: boolean;
+}
+
+export function evaluateBuildSnapshot(
+  workspacePath: string,
+  state: ProjectState,
+  effectiveConfig: ProjectConfig,
+  hygieneFiles?: string[]
+): EvaluatedBuildSnapshot {
   const effectivePolicyHash = computeConfigPolicyHash(effectiveConfig);
-  const activeHold = getActiveHold(state);
-  const assessment = assessDeliveryEligibility(state.workspacePath, state, effectiveConfig);
-  const liveHygiene = computeCurrentHygieneReport(
-    state.workspacePath,
+  const activeHold = getActiveHold(state) ?? null;
+  const assessment = assessDeliveryEligibility(workspacePath, state, effectiveConfig);
+  const manifest = state.deliveryManifest;
+  const hygieneReport = computeCurrentHygieneReport(
+    workspacePath,
     state,
     effectiveConfig,
-    state.deliveryManifest
+    manifest,
+    hygieneFiles
   );
-  const hygieneUnmet = collectHygieneUnmetConditions(liveHygiene, effectiveConfig);
-  const allUnmetConditions = [...assessment.unmetConditions, ...hygieneUnmet];
-  const readyToEvaluate = !activeHold && allUnmetConditions.length === 0;
+  const hygieneUnmet = collectHygieneUnmetConditions(hygieneReport, effectiveConfig);
+  const unmetConditions = [...assessment.unmetConditions, ...hygieneUnmet];
+  const readyToEvaluate = !activeHold && unmetConditions.length === 0;
 
-  const manifest = state.deliveryManifest;
-  const lastVerified = state.lastVerifiedDelivery;
+  const latestProposal = getLatestProposal(state);
+  const proposalDrift =
+    latestProposal && !latestProposal.invalidatedReason
+      ? collectProposalDriftIssues(workspacePath, state, latestProposal, true, effectiveConfig)
+      : [];
+  const proposalApproved = Boolean(
+    latestProposal && latestProposal.approvedAt && !latestProposal.invalidatedReason && proposalDrift.length === 0
+  );
   const proposalRequired = state.assignmentType === 'full_build' || state.proposals.length > 0;
-  const verifiedMatchesCurrent = Boolean(
+  const activeProposalHash = proposalApproved ? latestProposal?.proposalHash : undefined;
+  const activePreviewHash = proposalApproved ? latestProposal?.previewHash : undefined;
+
+  const lastVerified = state.lastVerifiedDelivery;
+  const currentlyVerified = Boolean(
     readyToEvaluate &&
       lastVerified &&
       manifest &&
@@ -1839,13 +1899,291 @@ export function buildCompactStatus(state: ProjectState, paths: ProjectPaths): Re
           lastVerified.previewHash === manifest.previewHash)) &&
       lastVerified.configPolicyHash === effectivePolicyHash
   );
-  const currentlyVerified = verifiedMatchesCurrent;
 
   const effectivePhase: ProjectPhase = activeHold
     ? activeHold.reason
     : (state.phase === 'VERIFIED' || state.phase === 'DELIVERED') && !currentlyVerified
       ? 'UNVERIFIED'
       : state.phase;
+
+  const tests = state.endOfPhaseTests;
+  const testsCurrent = Boolean(
+    manifest?.manifestToken &&
+      tests &&
+      tests.manifestToken === manifest.manifestToken &&
+      tests.revisionId === manifest.revisionId &&
+      manifest.workspaceDigest &&
+      tests.workspaceDigest === manifest.workspaceDigest &&
+      (!proposalRequired || (tests.proposalHash && tests.proposalHash === activeProposalHash))
+  );
+  const testsEvidenceFilesValid = findDriftedEvidenceFiles(workspacePath, tests?.evidenceFileHashes).length === 0;
+
+  const maint = state.finalReviews.maintainer;
+  const edge = state.finalReviews.edge_cases;
+  const vis = state.visualQa;
+
+  const maintainerAccepted = Boolean(
+    manifest?.manifestToken &&
+      isReviewAcceptedForRevision(
+        state,
+        'maintainer',
+        manifest.revisionId,
+        manifest.workspaceDigest,
+        proposalRequired ? activeProposalHash : undefined,
+        manifest.manifestToken
+      )
+  );
+  const maintainerCarriedOver = Boolean(
+    maintainerAccepted && maint && manifest?.manifestToken && maint.manifestToken !== manifest.manifestToken
+  );
+  const maintainerEvidenceFilesValid = findDriftedEvidenceFiles(workspacePath, maint?.evidenceFileHashes).length === 0;
+
+  const edgeCasesAccepted = Boolean(
+    manifest?.manifestToken &&
+      isReviewAcceptedForRevision(
+        state,
+        'edge_cases',
+        manifest.revisionId,
+        manifest.workspaceDigest,
+        proposalRequired ? activeProposalHash : undefined,
+        manifest.manifestToken
+      )
+  );
+  const edgeCasesCarriedOver = Boolean(
+    edgeCasesAccepted && edge && manifest?.manifestToken && edge.manifestToken !== manifest.manifestToken
+  );
+  const edgeCasesEvidenceFilesValid = findDriftedEvidenceFiles(workspacePath, edge?.evidenceFileHashes).length === 0;
+
+  const visualAccepted = Boolean(
+    manifest?.manifestToken &&
+      isVisualQaAcceptedForRevision(
+        state,
+        manifest.revisionId,
+        manifest.workspaceDigest,
+        proposalRequired ? activeProposalHash : undefined,
+        proposalRequired ? activePreviewHash : undefined,
+        manifest.manifestToken
+      )
+  );
+  const visualCarriedOver = Boolean(
+    visualAccepted && vis && manifest?.manifestToken && vis.manifestToken !== manifest.manifestToken
+  );
+  const visualEvidenceFilesValid = findDriftedEvidenceFiles(workspacePath, vis?.evidenceFileHashes).length === 0;
+  const visualRubricPassed = Boolean(vis && getFailedVisualRubricDimensions(vis.rubric).length === 0);
+  const visualSurfaceUnverified = Boolean(vis && isUnverifiedVisualSurface(vis.surface));
+
+  return {
+    activeHold,
+    assessment,
+    hygieneReport,
+    unmetConditions,
+    readyToEvaluate,
+    currentlyVerified,
+    effectivePhase,
+    proposalRequired,
+    proposalApproved,
+    activeProposalHash,
+    activePreviewHash,
+    latestProposal,
+    testsCurrent,
+    testsEvidenceFilesValid,
+    maintainerAccepted,
+    maintainerCarriedOver,
+    maintainerEvidenceFilesValid,
+    edgeCasesAccepted,
+    edgeCasesCarriedOver,
+    edgeCasesEvidenceFilesValid,
+    visualAccepted,
+    visualCarriedOver,
+    visualEvidenceFilesValid,
+    visualRubricPassed,
+    visualSurfaceUnverified
+  };
+}
+
+export function evaluateStandaloneSnapshot(
+  workspacePath: string,
+  state: ProjectState,
+  effectiveConfig: ProjectConfig,
+  hygieneFiles?: string[]
+): EvaluatedStandaloneSnapshot {
+  const effectivePolicyHash = computeConfigPolicyHash(effectiveConfig);
+  const standaloneOnlyProject =
+    state.assignmentType === 'review' && state.proposals.length === 0 && state.tickets.length === 0;
+  const activeHold = standaloneOnlyProject ? (getActiveHold(state) ?? null) : null;
+  const standalone = state.standaloneReview;
+  const manifest = standalone?.deliveryManifest;
+  const unmetConditions: string[] = [];
+  let currentWorkspace: Record<string, unknown> | null = null;
+  let workspaceMatchesManifest: boolean | null = null;
+
+  if (activeHold) {
+    unmetConditions.push(
+      `Standalone review project is currently held (${activeHold.reason}); resume via sn_project_control(resume=true) before verifying.`
+    );
+  }
+
+  const maint = standalone?.finalReviews.maintainer;
+  const edge = standalone?.finalReviews.edge_cases;
+  const vis = standalone?.visualQa;
+  const maintEvidenceFilesValid = findDriftedEvidenceFiles(workspacePath, maint?.evidenceFileHashes).length === 0;
+  const edgeEvidenceFilesValid = findDriftedEvidenceFiles(workspacePath, edge?.evidenceFileHashes).length === 0;
+  const visEvidenceFilesValid = findDriftedEvidenceFiles(workspacePath, vis?.evidenceFileHashes).length === 0;
+
+  if (!manifest || !manifest.manifestToken) {
+    unmetConditions.push('Standalone review manifest has not been recorded.');
+  } else {
+    try {
+      const liveSnapshot = captureDeliverySnapshot(workspacePath, manifest.changedFiles, manifest.artifactPaths);
+      workspaceMatchesManifest =
+        liveSnapshot.artifactIssues.length === 0 && liveSnapshot.digest === manifest.workspaceDigest;
+      currentWorkspace = {
+        matchesManifest: workspaceMatchesManifest,
+        recordedDigest: manifest.workspaceDigest ?? null,
+        currentDigest: liveSnapshot.digest,
+        recordedGitHead: manifest.gitHead ?? null,
+        currentGitHead: liveSnapshot.gitHead ?? null,
+        dirty: liveSnapshot.dirty,
+        dirtyPaths: liveSnapshot.dirtyPaths,
+        artifactIssues: liveSnapshot.artifactIssues
+      };
+      if (!workspaceMatchesManifest) {
+        unmetConditions.push('Workspace changed since standalone review manifest was recorded.');
+      }
+    } catch (error) {
+      workspaceMatchesManifest = false;
+      unmetConditions.push(
+        `Unable to verify standalone review snapshot: ${error instanceof Error ? error.message : String(error)}`
+      );
+    }
+
+    for (const reviewKey of ['maintainer', 'edge_cases'] as const) {
+      const rev = standalone?.finalReviews[reviewKey];
+      if (!rev || rev.manifestToken !== manifest.manifestToken) {
+        unmetConditions.push(`Standalone review (${reviewKey}) missing for current standalone manifest.`);
+      } else {
+        if (!canonicalWorkerId(rev.reviewerWorkerId)) {
+          unmetConditions.push(`Standalone review (${reviewKey}) has a blank or invalid reviewerWorkerId.`);
+        }
+        if (rev.verdict !== 'approve') {
+          unmetConditions.push(`Standalone review (${reviewKey}) returned block verdict.`);
+        }
+        if (rev.findings.some((f) => f.severity === 'blocking' && !f.resolved)) {
+          unmetConditions.push(`Standalone review (${reviewKey}) has unresolved blocking findings.`);
+        }
+        if (!rev.productFidelityChecked || !rev.engineeringEconomyChecked || !rev.usabilityChecked) {
+          unmetConditions.push(`Standalone review (${reviewKey}) did not complete fidelity/economy/usability checks.`);
+        }
+        const driftedRevEvidence = findDriftedEvidenceFiles(workspacePath, rev.evidenceFileHashes);
+        if (driftedRevEvidence.length > 0) {
+          unmetConditions.push(
+            `Referenced standalone ${reviewKey} review evidence file(s) changed or are missing: ${driftedRevEvidence.join(', ')}.`
+          );
+        }
+      }
+    }
+
+    if (
+      maint &&
+      edge &&
+      maint.manifestToken === manifest.manifestToken &&
+      edge.manifestToken === manifest.manifestToken &&
+      canonicalWorkerId(maint.reviewerWorkerId) === canonicalWorkerId(edge.reviewerWorkerId)
+    ) {
+      unmetConditions.push('Standalone maintainer and edge-case reviews must use distinct reviewers.');
+    }
+
+    if (state.hasUi && (!vis || vis.manifestToken !== manifest.manifestToken)) {
+      unmetConditions.push('Standalone visual QA missing for UI review (hasUi=true).');
+    } else if (state.hasUi && vis && vis.manifestToken === manifest.manifestToken && !vis.applicable) {
+      unmetConditions.push('Standalone visual QA was marked inapplicable on a UI project (hasUi=true).');
+    }
+
+    if (vis && vis.manifestToken === manifest.manifestToken && vis.applicable) {
+      const visKey = canonicalWorkerId(vis.reviewerWorkerId);
+      if (!visKey) {
+        unmetConditions.push('Standalone visual QA has a blank or invalid reviewerWorkerId.');
+      }
+      if (!vis.passed || isUnverifiedVisualSurface(vis.surface) || getFailedVisualRubricDimensions(vis.rubric).length > 0) {
+        unmetConditions.push('Standalone visual QA did not pass.');
+      }
+      const driftedStandaloneVisual = findDriftedEvidenceFiles(workspacePath, vis.evidenceFileHashes);
+      if (driftedStandaloneVisual.length > 0) {
+        unmetConditions.push(
+          `Referenced standalone visual QA evidence file(s) changed or are missing: ${driftedStandaloneVisual.join(', ')}.`
+        );
+      }
+      if (maint && maint.manifestToken === manifest.manifestToken && canonicalWorkerId(maint.reviewerWorkerId) === visKey) {
+        unmetConditions.push('Standalone visual QA reviewer must be distinct from maintainer reviewer.');
+      }
+      if (edge && edge.manifestToken === manifest.manifestToken && canonicalWorkerId(edge.reviewerWorkerId) === visKey) {
+        unmetConditions.push('Standalone visual QA reviewer must be distinct from edge-case reviewer.');
+      }
+    }
+  }
+
+  const hygieneReport = computeCurrentHygieneReport(
+    workspacePath,
+    state,
+    effectiveConfig,
+    manifest,
+    hygieneFiles
+  );
+  unmetConditions.push(...collectHygieneUnmetConditions(hygieneReport, effectiveConfig));
+
+  const readyToEvaluate = !activeHold && unmetConditions.length === 0;
+  const lastVerified = standalone?.lastVerifiedEvaluation;
+  const currentlyVerified = Boolean(
+    readyToEvaluate &&
+      lastVerified &&
+      manifest &&
+      manifest.manifestToken &&
+      lastVerified.manifestToken === manifest.manifestToken &&
+      lastVerified.revisionId === manifest.revisionId &&
+      lastVerified.workspaceDigest === manifest.workspaceDigest &&
+      lastVerified.artifactDigest === manifest.artifactDigest &&
+      lastVerified.configPolicyHash === effectivePolicyHash
+  );
+
+  return {
+    activeHold,
+    manifest,
+    currentWorkspace,
+    workspaceMatchesManifest,
+    hygieneReport,
+    unmetConditions,
+    readyToEvaluate,
+    currentlyVerified,
+    maintainerAccepted: Boolean(manifest?.manifestToken && maint && maint.manifestToken === manifest.manifestToken),
+    maintainerEvidenceFilesValid: maintEvidenceFilesValid,
+    edgeCasesAccepted: Boolean(manifest?.manifestToken && edge && edge.manifestToken === manifest.manifestToken),
+    edgeCasesEvidenceFilesValid: edgeEvidenceFilesValid,
+    visualAccepted: Boolean(manifest?.manifestToken && vis && vis.manifestToken === manifest.manifestToken),
+    visualEvidenceFilesValid: visEvidenceFilesValid,
+    visualRubricPassed: Boolean(vis && getFailedVisualRubricDimensions(vis.rubric).length === 0),
+    visualSurfaceUnverified: Boolean(vis && isUnverifiedVisualSurface(vis.surface))
+  };
+}
+
+export function buildCompactStatus(state: ProjectState, paths: ProjectPaths): Record<string, unknown> {
+  const leases = activeLeases(state);
+  const expired = leases.filter((l) => l.expired);
+  const effectiveConfig = computeLiveEffectiveConfig(state.workspacePath, state);
+  const evaluated = evaluateBuildSnapshot(state.workspacePath, state, effectiveConfig);
+  const {
+    activeHold,
+    assessment,
+    hygieneReport: liveHygiene,
+    unmetConditions: allUnmetConditions,
+    readyToEvaluate,
+    currentlyVerified,
+    effectivePhase,
+    latestProposal
+  } = evaluated;
+  const manifest = state.deliveryManifest;
+  const standaloneEval = state.standaloneReview
+    ? evaluateStandaloneSnapshot(state.workspacePath, state, effectiveConfig)
+    : null;
 
   const counts: Record<string, number> = {};
   for (const t of state.tickets) {
@@ -1859,25 +2197,7 @@ export function buildCompactStatus(state: ProjectState, paths: ProjectPaths): Re
       ? collectProposalDriftIssues(state.workspacePath, state, latestProposal, true, effectiveConfig)
       : [];
 
-  const activeApprovedProposalHash =
-    latestProposal && latestProposal.approvedAt && !latestProposal.invalidatedReason
-      ? latestProposal.proposalHash
-      : undefined;
-  const activeApprovedPreviewHash =
-    latestProposal && latestProposal.approvedAt && !latestProposal.invalidatedReason
-      ? latestProposal.previewHash
-      : undefined;
-  const currentTestsRecorded = Boolean(
-    manifest &&
-      manifest.manifestToken &&
-      state.endOfPhaseTests &&
-      state.endOfPhaseTests.manifestToken === manifest.manifestToken &&
-      state.endOfPhaseTests.revisionId === manifest.revisionId &&
-      manifest.workspaceDigest &&
-      state.endOfPhaseTests.workspaceDigest === manifest.workspaceDigest &&
-      (!proposalRequired ||
-        (state.endOfPhaseTests.proposalHash && state.endOfPhaseTests.proposalHash === activeApprovedProposalHash))
-  );
+  const currentTestsRecorded = evaluated.testsCurrent && evaluated.testsEvidenceFilesValid;
   const currentTestsPassed = currentTestsRecorded && Boolean(state.endOfPhaseTests?.passed);
   const pendingCarryover =
     !manifest &&
@@ -1887,53 +2207,25 @@ export function buildCompactStatus(state: ProjectState, paths: ProjectPaths): Re
       ? state.targetedReopen
       : undefined;
   const currentMaintainerRecorded = manifest
-    ? Boolean(
-        manifest.manifestToken &&
-          isReviewAcceptedForRevision(
-            state,
-            'maintainer',
-            manifest.revisionId,
-            manifest.workspaceDigest,
-            proposalRequired ? activeApprovedProposalHash : undefined,
-            manifest.manifestToken
-          )
-      )
+    ? evaluated.maintainerAccepted && evaluated.maintainerEvidenceFilesValid
     : Boolean(
         pendingCarryover &&
           !pendingCarryover.invalidatedGates.includes('maintainer') &&
           state.finalReviews.maintainer?.manifestToken === pendingCarryover.priorManifestToken
       );
   const currentEdgeCasesRecorded = manifest
-    ? Boolean(
-        manifest.manifestToken &&
-          isReviewAcceptedForRevision(
-            state,
-            'edge_cases',
-            manifest.revisionId,
-            manifest.workspaceDigest,
-            proposalRequired ? activeApprovedProposalHash : undefined,
-            manifest.manifestToken
-          )
-      )
+    ? evaluated.edgeCasesAccepted && evaluated.edgeCasesEvidenceFilesValid
     : Boolean(
         pendingCarryover &&
           !pendingCarryover.invalidatedGates.includes('edge_cases') &&
           state.finalReviews.edge_cases?.manifestToken === pendingCarryover.priorManifestToken
       );
   const currentVisualQaPassed = manifest
-    ? Boolean(
-        manifest.manifestToken &&
-          state.visualQa &&
-          isVisualQaAcceptedForRevision(
-            state,
-            manifest.revisionId,
-            manifest.workspaceDigest,
-            proposalRequired ? activeApprovedProposalHash : undefined,
-            proposalRequired ? activeApprovedPreviewHash : undefined,
-            manifest.manifestToken
-          ) &&
-          state.visualQa.passed
-      )
+    ? evaluated.visualAccepted &&
+      evaluated.visualEvidenceFilesValid &&
+      evaluated.visualRubricPassed &&
+      !evaluated.visualSurfaceUnverified &&
+      Boolean(state.visualQa?.passed)
     : Boolean(
         pendingCarryover &&
           !pendingCarryover.invalidatedGates.includes('visual_qa') &&
@@ -2061,9 +2353,22 @@ export function buildCompactStatus(state: ProjectState, paths: ProjectPaths): Re
     standaloneReview: state.standaloneReview
       ? {
           deliveryManifest: formatDeliveryManifestSummary(state.standaloneReview.deliveryManifest),
-          maintainerReviewRecorded: Boolean(state.standaloneReview.finalReviews.maintainer),
-          edgeCasesReviewRecorded: Boolean(state.standaloneReview.finalReviews.edge_cases),
-          visualQaPassed: state.standaloneReview.visualQa?.passed ?? false,
+          readyToEvaluate: standaloneEval?.readyToEvaluate ?? false,
+          currentlyVerified: standaloneEval?.currentlyVerified ?? false,
+          unmetConditions: standaloneEval?.unmetConditions ?? [],
+          maintainerReviewRecorded: Boolean(
+            standaloneEval?.maintainerAccepted && standaloneEval?.maintainerEvidenceFilesValid
+          ),
+          edgeCasesReviewRecorded: Boolean(
+            standaloneEval?.edgeCasesAccepted && standaloneEval?.edgeCasesEvidenceFilesValid
+          ),
+          visualQaPassed: Boolean(
+            standaloneEval?.visualAccepted &&
+              standaloneEval?.visualEvidenceFilesValid &&
+              standaloneEval?.visualRubricPassed &&
+              !standaloneEval?.visualSurfaceUnverified &&
+              state.standaloneReview.visualQa?.passed
+          ),
           updatedAt: state.standaloneReview.updatedAt
         }
       : null

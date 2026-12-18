@@ -1,13 +1,19 @@
 import fs from 'node:fs';
 import { evaluateTargetedCarryover, toSnapshotDiffBase } from './carryover.js';
 import { captureDeliverySnapshot, normalizeRepoPath } from './hygiene.js';
-import { assertNoSensitiveDataInPayload } from './privacy.js';
+import { assertNoSensitiveDataInToolInput } from './privacy.js';
 import { buildDeliveryReceipt, DeliveryReceipt, renderDeliveryReceiptMarkdown } from './receipt.js';
-import { getProjectPaths, ProjectPaths, saveProjectState, saveReceiptMarkdown, withProjectLock } from './storage.js';
+import {
+  getProjectPaths,
+  ProjectPaths,
+  saveProjectState,
+  saveReceiptMarkdown,
+  saveStandaloneReceiptMarkdown,
+  withProjectLock
+} from './storage.js';
 import { DeliveryReceiptInput, VerifyDeliveryInput } from './engine-inputs.js';
 import {
   activeLeases,
-  assessDeliveryEligibility,
   assertNoAmbiguousRequirementIds,
   assertNotHeld,
   assertProposalInputsFresh,
@@ -16,16 +22,13 @@ import {
   canonicalWorkerId,
   captureEvidenceFileHashes,
   collectCodeContributorWorkerIds,
-  collectHygieneUnmetConditions,
-  collectProposalDriftIssues,
   collectTicketQaWorkerIds,
   computeConfigPolicyHash,
-  computeCurrentHygieneReport,
   computeLiveEffectiveConfig,
   demoteVerifiedTickets,
-  findDriftedEvidenceFiles,
+  evaluateBuildSnapshot,
+  evaluateStandaloneSnapshot,
   formatTargetedReopen,
-  getActiveHold,
   getFailedVisualRubricDimensions,
   getLatestProposal,
   isReviewAcceptedForRevision,
@@ -178,6 +181,7 @@ function handleStandaloneVerifyDelivery(
       recordedAt: now
     };
     standalone.deliveryManifest = manifest;
+    standalone.lastVerifiedEvaluation = undefined;
     standalone.updatedAt = now;
     state.standaloneReview = standalone;
     saveProjectState(paths, state);
@@ -250,6 +254,7 @@ function handleStandaloneVerifyDelivery(
       recordedAt: now
     };
     standalone.finalReviews[input.review.reviewType] = evidence;
+    standalone.lastVerifiedEvaluation = undefined;
     standalone.updatedAt = now;
     state.standaloneReview = standalone;
     saveProjectState(paths, state);
@@ -318,6 +323,7 @@ function handleStandaloneVerifyDelivery(
       passed,
       recordedAt: now
     };
+    standalone.lastVerifiedEvaluation = undefined;
     standalone.updatedAt = now;
     state.standaloneReview = standalone;
     saveProjectState(paths, state);
@@ -332,109 +338,50 @@ function handleStandaloneVerifyDelivery(
     };
   }
 
-  const unmetConditions: string[] = [];
-  const manifest = standalone.deliveryManifest;
-  let currentWorkspace: Record<string, unknown> | null = null;
-  if (!manifest || !manifest.manifestToken) {
-    unmetConditions.push('Standalone review manifest has not been recorded.');
+  state.standaloneReview = standalone;
+  const evaluated = evaluateStandaloneSnapshot(workspacePath, state, effectiveConfig, input.hygieneFiles);
+  const manifest = evaluated.manifest;
+  standalone.lastHygieneReport = evaluated.hygieneReport;
+  if (evaluated.readyToEvaluate && manifest) {
+    standalone.lastVerifiedEvaluation = {
+      runId: state.runId,
+      manifestToken: manifest.manifestToken,
+      revisionId: manifest.revisionId,
+      workspaceDigest: manifest.workspaceDigest,
+      artifactDigest: manifest.artifactDigest,
+      gitHead: manifest.gitHead,
+      configPolicyHash: computeConfigPolicyHash(effectiveConfig),
+      verifiedAt: now
+    };
   } else {
-    try {
-      const liveSnapshot = captureDeliverySnapshot(workspacePath, manifest.changedFiles, manifest.artifactPaths);
-      const matches = liveSnapshot.artifactIssues.length === 0 && liveSnapshot.digest === manifest.workspaceDigest;
-      currentWorkspace = {
-        matchesManifest: matches,
-        recordedDigest: manifest.workspaceDigest ?? null,
-        currentDigest: liveSnapshot.digest,
-        recordedGitHead: manifest.gitHead ?? null,
-        currentGitHead: liveSnapshot.gitHead ?? null,
-        dirty: liveSnapshot.dirty,
-        dirtyPaths: liveSnapshot.dirtyPaths,
-        artifactIssues: liveSnapshot.artifactIssues
-      };
-      if (!matches) {
-        unmetConditions.push('Workspace changed since standalone review manifest was recorded.');
-      }
-    } catch (error) {
-      unmetConditions.push(`Unable to verify standalone review snapshot: ${error instanceof Error ? error.message : String(error)}`);
-    }
-
-    for (const reviewKey of ['maintainer', 'edge_cases'] as const) {
-      const rev = standalone.finalReviews[reviewKey];
-      if (!rev || rev.manifestToken !== manifest.manifestToken) {
-        unmetConditions.push(`Standalone review (${reviewKey}) missing for current standalone manifest.`);
-      } else {
-        if (!canonicalWorkerId(rev.reviewerWorkerId)) {
-          unmetConditions.push(`Standalone review (${reviewKey}) has a blank or invalid reviewerWorkerId.`);
-        }
-        if (rev.verdict !== 'approve') {
-          unmetConditions.push(`Standalone review (${reviewKey}) returned block verdict.`);
-        }
-        if (rev.findings.some((f) => f.severity === 'blocking' && !f.resolved)) {
-          unmetConditions.push(`Standalone review (${reviewKey}) has unresolved blocking findings.`);
-        }
-        if (!rev.productFidelityChecked || !rev.engineeringEconomyChecked || !rev.usabilityChecked) {
-          unmetConditions.push(`Standalone review (${reviewKey}) did not complete fidelity/economy/usability checks.`);
-        }
-        const driftedRevEvidence = findDriftedEvidenceFiles(workspacePath, rev.evidenceFileHashes);
-        if (driftedRevEvidence.length > 0) {
-          unmetConditions.push(`Referenced standalone ${reviewKey} review evidence file(s) changed or are missing: ${driftedRevEvidence.join(', ')}.`);
-        }
-      }
-    }
-    const maint = standalone.finalReviews.maintainer;
-    const edge = standalone.finalReviews.edge_cases;
-    if (
-      maint &&
-      edge &&
-      maint.manifestToken === manifest.manifestToken &&
-      edge.manifestToken === manifest.manifestToken &&
-      canonicalWorkerId(maint.reviewerWorkerId) === canonicalWorkerId(edge.reviewerWorkerId)
-    ) {
-      unmetConditions.push('Standalone maintainer and edge-case reviews must use distinct reviewers.');
-    }
-    if (standalone.visualQa && standalone.visualQa.manifestToken === manifest.manifestToken && standalone.visualQa.applicable) {
-      const visKey = canonicalWorkerId(standalone.visualQa.reviewerWorkerId);
-      if (!visKey) {
-        unmetConditions.push('Standalone visual QA has a blank or invalid reviewerWorkerId.');
-      }
-      if (!standalone.visualQa.passed || isUnverifiedVisualSurface(standalone.visualQa.surface) || getFailedVisualRubricDimensions(standalone.visualQa.rubric).length > 0) {
-        unmetConditions.push('Standalone visual QA did not pass.');
-      }
-      const driftedStandaloneVisual = findDriftedEvidenceFiles(workspacePath, standalone.visualQa.evidenceFileHashes);
-      if (driftedStandaloneVisual.length > 0) {
-        unmetConditions.push(`Referenced standalone visual QA evidence file(s) changed or are missing: ${driftedStandaloneVisual.join(', ')}.`);
-      }
-      if (maint && maint.manifestToken === manifest.manifestToken && canonicalWorkerId(maint.reviewerWorkerId) === visKey) {
-        unmetConditions.push('Standalone visual QA reviewer must be distinct from maintainer reviewer.');
-      }
-      if (edge && edge.manifestToken === manifest.manifestToken && canonicalWorkerId(edge.reviewerWorkerId) === visKey) {
-        unmetConditions.push('Standalone visual QA reviewer must be distinct from edge-case reviewer.');
-      }
-    }
+    standalone.lastVerifiedEvaluation = undefined;
   }
-
-  const hygieneReport = computeCurrentHygieneReport(
-    workspacePath,
-    state,
-    effectiveConfig,
-    manifest,
-    input.hygieneFiles
-  );
-  unmetConditions.push(...collectHygieneUnmetConditions(hygieneReport, effectiveConfig));
-  standalone.lastHygieneReport = hygieneReport;
   standalone.updatedAt = now;
   state.standaloneReview = standalone;
   saveProjectState(paths, state);
 
+  const receipt = computeProjectDeliveryReceipt(
+    workspacePath,
+    paths,
+    state,
+    'standalone',
+    paths.standaloneReceiptPath,
+    input.hygieneFiles
+  );
+  saveStandaloneReceiptMarkdown(paths, renderDeliveryReceiptMarkdown(receipt));
+
   return {
     scope: 'standalone',
     isolatedFromBuild: true,
-    verdict: unmetConditions.length === 0 ? 'REVIEW_PASSED' : 'REVIEW_OPEN',
+    verdict: receipt.verdict,
+    readyToEvaluate: receipt.readyToEvaluate,
+    currentlyVerified: receipt.currentlyVerified,
     buildPhaseUnchanged: state.phase,
-    unmetConditions,
-    hygieneReport,
+    unmetConditions: receipt.unmetConditions,
+    hygieneReport: evaluated.hygieneReport,
     deliveryManifest: manifest ?? null,
-    currentWorkspace
+    currentWorkspace: evaluated.currentWorkspace,
+    receiptPath: paths.standaloneReceiptPath
   };
 }
 
@@ -442,34 +389,7 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
   const workspacePath = assertWorkspaceDir(input.workspacePath);
   const paths = getProjectPaths(workspacePath, input.dataRoot);
   if (input.action !== 'evaluate') {
-    assertNoSensitiveDataInPayload(
-      {
-        artifactRemovalReason: input.manifest?.artifactRemovalReason,
-        tests: input.tests
-          ? {
-              summary: input.tests.summary,
-              suites: input.tests.suites.map((s) => ({ name: s.name, details: s.details }))
-            }
-          : undefined,
-        review: input.review
-          ? {
-              findings: input.review.findings.map((f) => ({
-                summary: f.summary,
-                evidence: f.evidence,
-                preconditions: f.preconditions,
-                executionPath: f.executionPath
-              }))
-            }
-          : undefined,
-        visualQa: input.visualQa
-          ? {
-              surface: input.visualQa.surface,
-              findings: input.visualQa.findings
-            }
-          : undefined
-      },
-      'verification evidence'
-    );
+    assertNoSensitiveDataInToolInput(input, 'verification evidence');
   }
 
   return withProjectLock(paths, () => {
@@ -1133,25 +1053,13 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
       };
     }
 
-    const activeHold = getActiveHold(state);
-    const assessment = assessDeliveryEligibility(workspacePath, state, effectiveConfig);
+    const evaluated = evaluateBuildSnapshot(workspacePath, state, effectiveConfig, input.hygieneFiles);
+    const { activeHold, assessment, hygieneReport, readyToEvaluate } = evaluated;
     const manifest = state.deliveryManifest;
     const nonWithdrawn = state.tickets.filter((t) => t.status !== 'WITHDRAWN');
-    const hygieneReport = computeCurrentHygieneReport(
-      workspacePath,
-      state,
-      effectiveConfig,
-      manifest,
-      input.hygieneFiles
-    );
     state.lastHygieneReport = hygieneReport;
 
-    const unmetConditions = [
-      ...assessment.unmetConditions,
-      ...collectHygieneUnmetConditions(hygieneReport, effectiveConfig)
-    ];
-
-    if (!activeHold && unmetConditions.length === 0) {
+    if (readyToEvaluate) {
       for (const ticket of nonWithdrawn) {
         ticket.status = 'VERIFIED';
         ticket.updatedAt = now;
@@ -1180,10 +1088,19 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
         };
       }
       saveProjectState(paths, state);
-      const receipt = computeProjectDeliveryReceipt(workspacePath, paths, state, 'build');
+      const receipt = computeProjectDeliveryReceipt(
+        workspacePath,
+        paths,
+        state,
+        'build',
+        paths.receiptPath,
+        input.hygieneFiles
+      );
       saveReceiptMarkdown(paths, renderDeliveryReceiptMarkdown(receipt));
       return {
-        verdict: 'VERIFIED',
+        verdict: receipt.verdict,
+        readyToEvaluate: receipt.readyToEvaluate,
+        currentlyVerified: receipt.currentlyVerified,
         phase: state.phase,
         holdState: null,
         unmetConditions: [],
@@ -1216,13 +1133,22 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
       demoteVerifiedTickets(state, now);
     }
     saveProjectState(paths, state);
-    const receipt = computeProjectDeliveryReceipt(workspacePath, paths, state, 'build');
+    const receipt = computeProjectDeliveryReceipt(
+      workspacePath,
+      paths,
+      state,
+      'build',
+      paths.receiptPath,
+      input.hygieneFiles
+    );
     saveReceiptMarkdown(paths, renderDeliveryReceiptMarkdown(receipt));
     return {
-      verdict: 'OPEN',
+      verdict: receipt.verdict,
+      readyToEvaluate: receipt.readyToEvaluate,
+      currentlyVerified: receipt.currentlyVerified,
       phase: state.phase,
       holdState: activeHold ?? null,
-      unmetConditions,
+      unmetConditions: receipt.unmetConditions,
       hygieneReport,
       deliveryManifest: state.deliveryManifest ?? null,
       currentWorkspace: assessment.currentWorkspace,
@@ -1237,92 +1163,50 @@ function computeProjectDeliveryReceipt(
   workspacePath: string,
   paths: ProjectPaths,
   state: ProjectState,
-  scope: 'build' | 'standalone'
+  scope: 'build' | 'standalone',
+  exportedReceiptPath?: string,
+  hygieneFiles?: string[]
 ): DeliveryReceipt {
   const effectiveConfig = computeLiveEffectiveConfig(workspacePath, state);
-  const activeHold = getActiveHold(state) ?? null;
 
   if (scope === 'standalone') {
+    const evaluated = evaluateStandaloneSnapshot(workspacePath, state, effectiveConfig, hygieneFiles);
     const standalone = state.standaloneReview;
-    const manifest = standalone?.deliveryManifest;
-    const unmetConditions: string[] = [];
-    let currentWorkspace: Record<string, unknown> | null = null;
-    let workspaceMatchesManifest: boolean | null = null;
-    if (!manifest || !manifest.manifestToken) {
-      unmetConditions.push('Standalone review manifest has not been recorded.');
-    } else {
-      try {
-        const liveSnapshot = captureDeliverySnapshot(workspacePath, manifest.changedFiles, manifest.artifactPaths);
-        workspaceMatchesManifest =
-          liveSnapshot.artifactIssues.length === 0 && liveSnapshot.digest === manifest.workspaceDigest;
-        currentWorkspace = {
-          matchesManifest: workspaceMatchesManifest,
-          recordedDigest: manifest.workspaceDigest ?? null,
-          currentDigest: liveSnapshot.digest,
-          recordedGitHead: manifest.gitHead ?? null,
-          currentGitHead: liveSnapshot.gitHead ?? null,
-          dirty: liveSnapshot.dirty,
-          dirtyPaths: liveSnapshot.dirtyPaths,
-          artifactIssues: liveSnapshot.artifactIssues
-        };
-        if (!workspaceMatchesManifest) {
-          unmetConditions.push('Workspace changed since standalone review manifest was recorded.');
-        }
-      } catch (error) {
-        workspaceMatchesManifest = false;
-        unmetConditions.push(
-          `Unable to verify standalone review snapshot: ${error instanceof Error ? error.message : String(error)}`
-        );
-      }
-      for (const reviewKey of ['maintainer', 'edge_cases'] as const) {
-        const rev = standalone?.finalReviews[reviewKey];
-        if (!rev || rev.manifestToken !== manifest.manifestToken) {
-          unmetConditions.push(`Standalone review (${reviewKey}) missing for current standalone manifest.`);
-        } else {
-          if (rev.verdict !== 'approve') {
-            unmetConditions.push(`Standalone review (${reviewKey}) returned block verdict.`);
-          }
-          if (rev.findings.some((f) => f.severity === 'blocking' && !f.resolved)) {
-            unmetConditions.push(`Standalone review (${reviewKey}) has unresolved blocking findings.`);
-          }
-        }
-      }
-    }
-    const hygieneReport = computeCurrentHygieneReport(workspacePath, state, effectiveConfig, manifest);
-    unmetConditions.push(...collectHygieneUnmetConditions(hygieneReport, effectiveConfig));
     const maint = standalone?.finalReviews.maintainer;
     const edge = standalone?.finalReviews.edge_cases;
     const vis = standalone?.visualQa;
-    const maintAccepted = Boolean(manifest?.manifestToken && maint && maint.manifestToken === manifest.manifestToken);
-    const edgeAccepted = Boolean(manifest?.manifestToken && edge && edge.manifestToken === manifest.manifestToken);
-    const visAccepted = Boolean(manifest?.manifestToken && vis && vis.manifestToken === manifest.manifestToken);
+    const resolvedReceiptPath =
+      exportedReceiptPath ?? (fs.existsSync(paths.standaloneReceiptPath) ? paths.standaloneReceiptPath : null);
     return buildDeliveryReceipt({
       scope: 'standalone',
       state,
-      receiptPath: paths.receiptPath,
-      verdict: unmetConditions.length === 0 ? 'VERIFIED' : 'OPEN',
-      effectivePhase: activeHold ? activeHold.reason : state.phase,
-      activeHold,
-      manifest,
-      currentWorkspace,
-      workspaceMatchesManifest,
-      hygieneReport,
-      unmetConditions,
+      receiptPath: resolvedReceiptPath,
+      verdict: evaluated.currentlyVerified ? 'REVIEW_PASSED' : 'REVIEW_OPEN',
+      readyToEvaluate: evaluated.readyToEvaluate,
+      currentlyVerified: evaluated.currentlyVerified,
+      effectivePhase: evaluated.activeHold ? evaluated.activeHold.reason : state.phase,
+      activeHold: evaluated.activeHold,
+      manifest: evaluated.manifest,
+      currentWorkspace: evaluated.currentWorkspace,
+      workspaceMatchesManifest: evaluated.workspaceMatchesManifest,
+      hygieneReport: evaluated.hygieneReport,
+      unmetConditions: evaluated.unmetConditions,
       proposalApproved: false,
       proposalHash: null,
       previewHash: null,
       testsCurrent: false,
       testsEvidenceFilesValid: true,
-      maintainerAccepted: maintAccepted,
+      maintainerAccepted: evaluated.maintainerAccepted,
       maintainerCarriedOver: false,
-      maintainerEvidenceFilesValid: findDriftedEvidenceFiles(workspacePath, maint?.evidenceFileHashes).length === 0,
-      edgeCasesAccepted: edgeAccepted,
+      maintainerEvidenceFilesValid: evaluated.maintainerEvidenceFilesValid,
+      edgeCasesAccepted: evaluated.edgeCasesAccepted,
       edgeCasesCarriedOver: false,
-      edgeCasesEvidenceFilesValid: findDriftedEvidenceFiles(workspacePath, edge?.evidenceFileHashes).length === 0,
-      visualAccepted: visAccepted,
+      edgeCasesEvidenceFilesValid: evaluated.edgeCasesEvidenceFilesValid,
+      visualAccepted: evaluated.visualAccepted,
       visualCarriedOver: false,
-      visualEvidenceFilesValid: findDriftedEvidenceFiles(workspacePath, vis?.evidenceFileHashes).length === 0,
-      visualSurfaceUnverified: Boolean(vis && isUnverifiedVisualSurface(vis.surface)),
+      visualEvidenceFilesValid: evaluated.visualEvidenceFilesValid,
+      visualRubricPassed: evaluated.visualRubricPassed,
+      visualSurfaceUnverified: evaluated.visualSurfaceUnverified,
       tests: undefined,
       maintainerReview: maint,
       edgeCasesReview: edge,
@@ -1331,125 +1215,45 @@ function computeProjectDeliveryReceipt(
     });
   }
 
-  const assessment = assessDeliveryEligibility(workspacePath, state, effectiveConfig);
+  const evaluated = evaluateBuildSnapshot(workspacePath, state, effectiveConfig, hygieneFiles);
   const manifest = state.deliveryManifest;
-  const hygieneReport = computeCurrentHygieneReport(workspacePath, state, effectiveConfig, manifest);
-  const unmetConditions = [
-    ...assessment.unmetConditions,
-    ...collectHygieneUnmetConditions(hygieneReport, effectiveConfig)
-  ];
-  const latestProposal = getLatestProposal(state);
-  const proposalDrift =
-    latestProposal && !latestProposal.invalidatedReason
-      ? collectProposalDriftIssues(workspacePath, state, latestProposal, true, effectiveConfig)
-      : [];
-  const proposalApproved = Boolean(
-    latestProposal && latestProposal.approvedAt && !latestProposal.invalidatedReason && proposalDrift.length === 0
-  );
-  const proposalRequired = state.assignmentType === 'full_build' || state.proposals.length > 0;
-  const activeProposalHash = proposalApproved ? latestProposal?.proposalHash : undefined;
-  const activePreviewHash = proposalApproved ? latestProposal?.previewHash : undefined;
-
-  const tests = state.endOfPhaseTests;
-  const testsCurrent = Boolean(
-    manifest?.manifestToken &&
-      tests &&
-      tests.manifestToken === manifest.manifestToken &&
-      tests.revisionId === manifest.revisionId &&
-      manifest.workspaceDigest &&
-      tests.workspaceDigest === manifest.workspaceDigest &&
-      (!proposalRequired || (tests.proposalHash && tests.proposalHash === activeProposalHash))
-  );
-
-  const maint = state.finalReviews.maintainer;
-  const edge = state.finalReviews.edge_cases;
-  const vis = state.visualQa;
-
-  const maintainerAccepted = Boolean(
-    manifest?.manifestToken &&
-      isReviewAcceptedForRevision(
-        state,
-        'maintainer',
-        manifest.revisionId,
-        manifest.workspaceDigest,
-        proposalRequired ? activeProposalHash : undefined,
-        manifest.manifestToken
-      )
-  );
-  const maintainerCarriedOver = Boolean(
-    maintainerAccepted && maint && manifest?.manifestToken && maint.manifestToken !== manifest.manifestToken
-  );
-
-  const edgeCasesAccepted = Boolean(
-    manifest?.manifestToken &&
-      isReviewAcceptedForRevision(
-        state,
-        'edge_cases',
-        manifest.revisionId,
-        manifest.workspaceDigest,
-        proposalRequired ? activeProposalHash : undefined,
-        manifest.manifestToken
-      )
-  );
-  const edgeCasesCarriedOver = Boolean(
-    edgeCasesAccepted && edge && manifest?.manifestToken && edge.manifestToken !== manifest.manifestToken
-  );
-
-  const visualAccepted = Boolean(
-    manifest?.manifestToken &&
-      isVisualQaAcceptedForRevision(
-        state,
-        manifest.revisionId,
-        manifest.workspaceDigest,
-        proposalRequired ? activeProposalHash : undefined,
-        proposalRequired ? activePreviewHash : undefined,
-        manifest.manifestToken
-      )
-  );
-  const visualCarriedOver = Boolean(
-    visualAccepted && vis && manifest?.manifestToken && vis.manifestToken !== manifest.manifestToken
-  );
-
-  const verdict: 'VERIFIED' | 'OPEN' = !activeHold && unmetConditions.length === 0 ? 'VERIFIED' : 'OPEN';
-  const effectivePhase: ProjectPhase = activeHold
-    ? activeHold.reason
-    : verdict === 'VERIFIED'
-      ? 'VERIFIED'
-      : state.phase === 'VERIFIED' || state.phase === 'DELIVERED'
-        ? 'UNVERIFIED'
-        : state.phase;
+  const resolvedReceiptPath =
+    exportedReceiptPath ?? (fs.existsSync(paths.receiptPath) ? paths.receiptPath : null);
 
   return buildDeliveryReceipt({
     scope: 'build',
     state,
-    receiptPath: paths.receiptPath,
-    verdict,
-    effectivePhase,
-    activeHold,
+    receiptPath: resolvedReceiptPath,
+    verdict: evaluated.currentlyVerified ? 'VERIFIED' : 'OPEN',
+    readyToEvaluate: evaluated.readyToEvaluate,
+    currentlyVerified: evaluated.currentlyVerified,
+    effectivePhase: evaluated.effectivePhase,
+    activeHold: evaluated.activeHold,
     manifest,
-    currentWorkspace: assessment.currentWorkspace,
-    workspaceMatchesManifest: assessment.workspaceMatchesManifest,
-    hygieneReport,
-    unmetConditions,
-    proposalApproved,
-    proposalHash: latestProposal?.proposalHash ?? null,
-    previewHash: latestProposal?.previewHash ?? null,
-    testsCurrent,
-    testsEvidenceFilesValid: findDriftedEvidenceFiles(workspacePath, tests?.evidenceFileHashes).length === 0,
-    maintainerAccepted,
-    maintainerCarriedOver,
-    maintainerEvidenceFilesValid: findDriftedEvidenceFiles(workspacePath, maint?.evidenceFileHashes).length === 0,
-    edgeCasesAccepted,
-    edgeCasesCarriedOver,
-    edgeCasesEvidenceFilesValid: findDriftedEvidenceFiles(workspacePath, edge?.evidenceFileHashes).length === 0,
-    visualAccepted,
-    visualCarriedOver,
-    visualEvidenceFilesValid: findDriftedEvidenceFiles(workspacePath, vis?.evidenceFileHashes).length === 0,
-    visualSurfaceUnverified: Boolean(vis && isUnverifiedVisualSurface(vis.surface)),
-    tests,
-    maintainerReview: maint,
-    edgeCasesReview: edge,
-    visualQa: vis,
+    currentWorkspace: evaluated.assessment.currentWorkspace,
+    workspaceMatchesManifest: evaluated.assessment.workspaceMatchesManifest,
+    hygieneReport: evaluated.hygieneReport,
+    unmetConditions: evaluated.unmetConditions,
+    proposalApproved: evaluated.proposalApproved,
+    proposalHash: evaluated.latestProposal?.proposalHash ?? null,
+    previewHash: evaluated.latestProposal?.previewHash ?? null,
+    testsCurrent: evaluated.testsCurrent,
+    testsEvidenceFilesValid: evaluated.testsEvidenceFilesValid,
+    maintainerAccepted: evaluated.maintainerAccepted,
+    maintainerCarriedOver: evaluated.maintainerCarriedOver,
+    maintainerEvidenceFilesValid: evaluated.maintainerEvidenceFilesValid,
+    edgeCasesAccepted: evaluated.edgeCasesAccepted,
+    edgeCasesCarriedOver: evaluated.edgeCasesCarriedOver,
+    edgeCasesEvidenceFilesValid: evaluated.edgeCasesEvidenceFilesValid,
+    visualAccepted: evaluated.visualAccepted,
+    visualCarriedOver: evaluated.visualCarriedOver,
+    visualEvidenceFilesValid: evaluated.visualEvidenceFilesValid,
+    visualRubricPassed: evaluated.visualRubricPassed,
+    visualSurfaceUnverified: evaluated.visualSurfaceUnverified,
+    tests: state.endOfPhaseTests,
+    maintainerReview: state.finalReviews.maintainer,
+    edgeCasesReview: state.finalReviews.edge_cases,
+    visualQa: state.visualQa,
     targetedReopenSummary: state.targetedReopen
       ? {
           priorManifestToken: state.targetedReopen.priorManifestToken ?? null,
@@ -1489,7 +1293,9 @@ export function deliveryReceipt(input: DeliveryReceiptInput): Record<string, unk
   return {
     scope,
     verdict: receipt.verdict,
-    receiptPath: paths.receiptPath,
+    readyToEvaluate: receipt.readyToEvaluate,
+    currentlyVerified: receipt.currentlyVerified,
+    receiptPath: receipt.receiptPath,
     ...(format !== 'markdown' ? { receipt } : {}),
     ...(markdown !== undefined ? { markdown } : {})
   };

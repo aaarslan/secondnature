@@ -5556,7 +5556,7 @@ describe('secondnature-core integration & behavioral verification', () => {
         args: [path.resolve(import.meta.dirname, '../../dist/cli.js'), '--data-dir', dataRoot],
         stderr: 'pipe'
       });
-      const client = new Client({ name: 'v01-restart-client', version: '0.1.4' });
+      const client = new Client({ name: 'v01-restart-client', version: '0.1.5' });
       await client.connect(transport);
       try {
         const staleRestartRes = await client.callTool({
@@ -6305,7 +6305,7 @@ describe('secondnature-core integration & behavioral verification', () => {
         args: [path.resolve(import.meta.dirname, '../../dist/cli.js'), '--data-dir', dataRoot],
         stderr: 'pipe'
       });
-      const client = new Client({ name: 'p02-annotations-client', version: '0.1.4' });
+      const client = new Client({ name: 'p02-annotations-client', version: '0.1.5' });
       await client.connect(transport);
       try {
         const listed = await client.listTools();
@@ -8413,6 +8413,543 @@ describe('secondnature-core integration & behavioral verification', () => {
         dataRoot: fullData
       });
       assert.equal((resumedCrossHost.status as { holdState: unknown }).holdState, null);
+    } finally {
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('unifies standalone and build receipt verdicts, closes src/spec and artifact carryover bypasses, and rejects secrets across all persisted inputs', () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-v015-regressions-'));
+    try {
+      const standaloneWs = path.join(tempRoot, 'standalone-ws');
+      const standaloneData = path.join(tempRoot, 'standalone-data');
+      fs.mkdirSync(standaloneWs, { recursive: true });
+      fs.mkdirSync(standaloneData, { recursive: true });
+      fs.writeFileSync(path.join(standaloneWs, 'app.ts'), 'export const ok = true;\n');
+
+      projectInit({
+        workspacePath: standaloneWs,
+        originalRequest: 'Standalone audit of app.ts',
+        assignmentType: 'review',
+        hasUi: false,
+        dataRoot: standaloneData
+      });
+
+      const tasksPathStandalone = getProjectPaths(standaloneWs, standaloneData).tasksPath;
+      const bytesBeforeSecretAttempt = fs.readFileSync(tasksPathStandalone, 'utf8');
+      assertErrorCode(
+        () =>
+          verifyDelivery({
+            workspacePath: standaloneWs,
+            scope: 'standalone',
+            action: 'record_manifest',
+            manifest: { revisionId: 'rev-secret', changedFiles: ['app.ts'], environment: 'PASSWORD=fixture_only' },
+            dataRoot: standaloneData
+          }),
+        'SENSITIVE_INPUT_DETECTED'
+      );
+      assert.equal(fs.readFileSync(tasksPathStandalone, 'utf8'), bytesBeforeSecretAttempt);
+
+      const smf = verifyDelivery({
+        workspacePath: standaloneWs,
+        scope: 'standalone',
+        action: 'record_manifest',
+        manifest: { revisionId: 'rev-s1', changedFiles: ['app.ts'], environment: 'ci-linux' },
+        dataRoot: standaloneData
+      });
+      const smfToken = smf.manifestToken as string;
+      const evidenceLog = path.join(tempRoot, 'maintainer-evidence.log');
+      fs.writeFileSync(evidenceLog, 'Initial standalone maintainer evidence\n');
+
+      verifyDelivery({
+        workspacePath: standaloneWs,
+        scope: 'standalone',
+        action: 'record_review',
+        review: {
+          manifestToken: smfToken,
+          revisionId: 'rev-s1',
+          reviewType: 'maintainer',
+          reviewerWorkerId: 's_maint',
+          verdict: 'approve',
+          productFidelityChecked: true,
+          engineeringEconomyChecked: true,
+          usabilityChecked: true,
+          findings: [],
+          evidenceFiles: [evidenceLog]
+        },
+        dataRoot: standaloneData
+      });
+      verifyDelivery({
+        workspacePath: standaloneWs,
+        scope: 'standalone',
+        action: 'record_review',
+        review: {
+          manifestToken: smfToken,
+          revisionId: 'rev-s1',
+          reviewType: 'edge_cases',
+          reviewerWorkerId: 's_edge',
+          verdict: 'approve',
+          productFidelityChecked: true,
+          engineeringEconomyChecked: true,
+          usabilityChecked: true,
+          findings: []
+        },
+        dataRoot: standaloneData
+      });
+
+      const receiptBeforeEval = deliveryReceipt({
+        workspacePath: standaloneWs,
+        scope: 'standalone',
+        dataRoot: standaloneData
+      });
+      assert.equal(receiptBeforeEval.verdict, 'REVIEW_OPEN');
+      assert.equal(receiptBeforeEval.readyToEvaluate, true);
+      assert.equal(receiptBeforeEval.currentlyVerified, false);
+      assert.equal(receiptBeforeEval.receiptPath, null);
+
+      const firstStandaloneEval = verifyDelivery({
+        workspacePath: standaloneWs,
+        scope: 'standalone',
+        action: 'evaluate',
+        dataRoot: standaloneData
+      });
+      assert.equal(firstStandaloneEval.verdict, 'REVIEW_PASSED');
+      assert.ok(typeof firstStandaloneEval.receiptPath === 'string' && fs.existsSync(firstStandaloneEval.receiptPath));
+      assert.equal(firstStandaloneEval.receiptPath, getProjectPaths(standaloneWs, standaloneData).standaloneReceiptPath);
+      assert.equal(fs.existsSync(getProjectPaths(standaloneWs, standaloneData).receiptPath), false);
+
+      const receiptAfterPass = deliveryReceipt({
+        workspacePath: standaloneWs,
+        scope: 'standalone',
+        dataRoot: standaloneData
+      });
+      assert.equal(receiptAfterPass.verdict, 'REVIEW_PASSED');
+      assert.equal(receiptAfterPass.currentlyVerified, true);
+      assert.equal(receiptAfterPass.receiptPath, firstStandaloneEval.receiptPath);
+      const maintHashes = (
+        receiptAfterPass.receipt as { reviews: { maintainer: { evidenceFileHashes: Record<string, string> } } }
+      ).reviews.maintainer.evidenceFileHashes;
+      const recordedDigest = Object.values(maintHashes)[0] ?? '';
+      assert.ok(recordedDigest.length >= 64);
+      assert.ok((receiptAfterPass.markdown as string).includes(recordedDigest));
+
+      fs.writeFileSync(evidenceLog, 'Tampered standalone evidence\n');
+      const staleStandaloneEval = verifyDelivery({
+        workspacePath: standaloneWs,
+        scope: 'standalone',
+        action: 'evaluate',
+        dataRoot: standaloneData
+      });
+      assert.equal(staleStandaloneEval.verdict, 'REVIEW_OPEN');
+      const staleStandaloneReceipt = deliveryReceipt({
+        workspacePath: standaloneWs,
+        scope: 'standalone',
+        dataRoot: standaloneData
+      });
+      assert.equal(staleStandaloneReceipt.verdict, 'REVIEW_OPEN');
+      assert.equal(staleStandaloneReceipt.currentlyVerified, false);
+      const staleReceiptBody = staleStandaloneReceipt.receipt as {
+        summary: { reviewsApproved: number };
+        checks: Array<{ id: string; status: string; evidenceLevel: string }>;
+        unmetConditions: string[];
+      };
+      assert.equal(staleReceiptBody.summary.reviewsApproved, 1);
+      assert.deepEqual(staleReceiptBody.unmetConditions, staleStandaloneEval.unmetConditions);
+      const maintCheck = staleReceiptBody.checks.find((c) => c.id === 'maintainer_review');
+      assert.equal(maintCheck?.status, 'fail');
+      assert.equal(maintCheck?.evidenceLevel, 'stale');
+      assert.ok((staleStandaloneReceipt.markdown as string).includes('`REVIEW_OPEN`'));
+
+      projectControl({ workspacePath: standaloneWs, pausePhase: 'PAUSED_USER', dataRoot: standaloneData });
+      fs.writeFileSync(evidenceLog, 'Initial standalone maintainer evidence\n');
+      const heldStandaloneEval = verifyDelivery({
+        workspacePath: standaloneWs,
+        scope: 'standalone',
+        action: 'evaluate',
+        dataRoot: standaloneData
+      });
+      assert.equal(heldStandaloneEval.verdict, 'REVIEW_OPEN');
+      const heldStandaloneReceipt = deliveryReceipt({
+        workspacePath: standaloneWs,
+        scope: 'standalone',
+        dataRoot: standaloneData
+      });
+      assert.equal(heldStandaloneReceipt.verdict, 'REVIEW_OPEN');
+
+      projectControl({ workspacePath: standaloneWs, resume: true, dataRoot: standaloneData });
+      const recoveredStandaloneEval = verifyDelivery({
+        workspacePath: standaloneWs,
+        scope: 'standalone',
+        action: 'evaluate',
+        dataRoot: standaloneData
+      });
+      assert.equal(recoveredStandaloneEval.verdict, 'REVIEW_PASSED');
+      assert.equal(
+        deliveryReceipt({ workspacePath: standaloneWs, scope: 'standalone', dataRoot: standaloneData }).verdict,
+        'REVIEW_PASSED'
+      );
+
+      const visualStandWs = path.join(tempRoot, 'standalone-visual-ws');
+      const visualStandData = path.join(tempRoot, 'standalone-visual-data');
+      fs.mkdirSync(visualStandWs, { recursive: true });
+      fs.mkdirSync(visualStandData, { recursive: true });
+      fs.writeFileSync(path.join(visualStandWs, 'index.html'), '<h1>UI</h1>\n');
+      projectInit({
+        workspacePath: visualStandWs,
+        originalRequest: 'Standalone UI review',
+        assignmentType: 'review',
+        hasUi: true,
+        dataRoot: visualStandData
+      });
+      const vmf = verifyDelivery({
+        workspacePath: visualStandWs,
+        scope: 'standalone',
+        action: 'record_manifest',
+        manifest: { revisionId: 'rev-v1', changedFiles: ['index.html'], environment: 'ci' },
+        dataRoot: visualStandData
+      });
+      const vtok = vmf.manifestToken as string;
+      for (const reviewType of ['maintainer', 'edge_cases'] as const) {
+        verifyDelivery({
+          workspacePath: visualStandWs,
+          scope: 'standalone',
+          action: 'record_review',
+          review: {
+            manifestToken: vtok,
+            revisionId: 'rev-v1',
+            reviewType,
+            reviewerWorkerId: `v_${reviewType}`,
+            verdict: 'approve',
+            productFidelityChecked: true,
+            engineeringEconomyChecked: true,
+            usabilityChecked: true,
+            findings: []
+          },
+          dataRoot: visualStandData
+        });
+      }
+      verifyDelivery({
+        workspacePath: visualStandWs,
+        scope: 'standalone',
+        action: 'record_visual_qa',
+        visualQa: {
+          manifestToken: vtok,
+          revisionId: 'rev-v1',
+          reviewerWorkerId: 'v_vis',
+          applicable: true,
+          surface: 'Desktop Chromium',
+          findings: ['Contrast failed'],
+          rubric: {
+            previewFidelity: true,
+            visualHierarchyLayout: true,
+            typographyContrast: false,
+            realisticContentEdgeLengths: true,
+            completeUiStates: true,
+            responsiveKeyboardAccess: true,
+            responsivenessPlatformFit: true
+          }
+        },
+        dataRoot: visualStandData
+      });
+      const vEval = verifyDelivery({
+        workspacePath: visualStandWs,
+        scope: 'standalone',
+        action: 'evaluate',
+        dataRoot: visualStandData
+      });
+      const vRec = deliveryReceipt({
+        workspacePath: visualStandWs,
+        scope: 'standalone',
+        dataRoot: visualStandData
+      });
+      assert.equal(vEval.verdict, 'REVIEW_OPEN');
+      assert.equal(vRec.verdict, 'REVIEW_OPEN');
+      assert.deepEqual((vRec.receipt as { unmetConditions: string[] }).unmetConditions, vEval.unmetConditions);
+
+      const carryWs = path.join(tempRoot, 'carry-ws');
+      const carryData = path.join(tempRoot, 'carry-data');
+      fs.mkdirSync(path.join(carryWs, 'src', 'spec'), { recursive: true });
+      fs.mkdirSync(carryData, { recursive: true });
+      fs.writeFileSync(path.join(carryWs, 'src', 'spec', 'parser.ts'), 'export const version = 1;\n');
+      fs.writeFileSync(path.join(carryWs, 'editor.css'), '.editor { opacity: 0.5; }\n');
+      fs.writeFileSync(path.join(carryWs, 'other.css'), '.menu { color: blue; }\n');
+      execFileSync('git', ['init', '-q'], { cwd: carryWs });
+      execFileSync('git', ['add', '.'], { cwd: carryWs });
+      execFileSync(
+        'git',
+        ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'init'],
+        { cwd: carryWs }
+      );
+      const headSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: carryWs, encoding: 'utf8' }).trim();
+
+      projectInit({
+        workspacePath: carryWs,
+        originalRequest: 'Build editor with parser',
+        assignmentType: 'full_build',
+        workflowMode: 'focused',
+        hasUi: true,
+        initialRequirements: [
+          { id: 'REQ-01', text: 'Parser works' },
+          { id: 'REQ-02', text: 'Editor is legible' }
+        ],
+        dataRoot: carryData
+      });
+      planFinalize({
+        workspacePath: carryWs,
+        action: 'record_review',
+        reviewerWorkerId: 'c_critic',
+        decision: 'single_plan',
+        selectedTitle: 'Focused plan',
+        selectedArchitecture: 'Parser plus CSS',
+        rationale: 'Direct fix',
+        criteriaAssessment: { intent: 'ok' },
+        dataRoot: carryData
+      });
+      ticketUpsert({
+        workspacePath: carryWs,
+        tickets: [
+          {
+            id: 'T-1',
+            title: 'Parser',
+            description: 'Parser module',
+            discipline: 'data',
+            ownedPaths: ['src/spec/parser.ts'],
+            dependencies: [],
+            requirementIds: ['REQ-01'],
+            acceptanceCriteria: ['Parses']
+          },
+          {
+            id: 'T-2',
+            title: 'Editor CSS',
+            description: 'Editor styles',
+            discipline: 'ui',
+            ownedPaths: ['editor.css'],
+            dependencies: ['T-1'],
+            requirementIds: ['REQ-02'],
+            acceptanceCriteria: ['Legible']
+          }
+        ],
+        dataRoot: carryData
+      });
+      const prop = proposalCreate({
+        workspacePath: carryWs,
+        scopeSummary: 'Editor and parser',
+        exclusions: [],
+        risks: [],
+        preview: {
+          kind: 'nonvisual_demo',
+          location: 'inline:focused',
+          summary: 'Focused editor update',
+          journeys: ['Edit'],
+          simulationsLabeled: true,
+          isolatedFromProduction: true
+        },
+        dataRoot: carryData
+      });
+      proposalApprove({ workspacePath: carryWs, proposalHash: prop.proposalHash as string, approved: true, dataRoot: carryData });
+
+      const completeTicket = (ticketId: string, round: string): void => {
+        const sp = ticketClaim({ workspacePath: carryWs, ticketId, workerId: `sp_${ticketId}_${round}`, role: 'specialist', dataRoot: carryData });
+        ticketTransition({ workspacePath: carryWs, ticketId, workerId: `sp_${ticketId}_${round}`, leaseId: (sp.lease as { leaseId: string }).leaseId, targetStatus: 'IN_QA', dataRoot: carryData });
+        const qa = ticketClaim({ workspacePath: carryWs, ticketId, workerId: `qa_${ticketId}_${round}`, role: 'qa', dataRoot: carryData });
+        ticketTransition({ workspacePath: carryWs, ticketId, workerId: `qa_${ticketId}_${round}`, leaseId: (qa.lease as { leaseId: string }).leaseId, targetStatus: 'ACCEPTED', dataRoot: carryData });
+        const ig = ticketClaim({ workspacePath: carryWs, ticketId, workerId: `ig_${ticketId}_${round}`, role: 'integrator', dataRoot: carryData });
+        ticketTransition({ workspacePath: carryWs, ticketId, workerId: `ig_${ticketId}_${round}`, leaseId: (ig.lease as { leaseId: string }).leaseId, targetStatus: 'INTEGRATED', dataRoot: carryData });
+      };
+
+      completeTicket('T-1', '1');
+      completeTicket('T-2', '1');
+      const m1 = verifyDelivery({
+        workspacePath: carryWs,
+        action: 'record_manifest',
+        manifest: { revisionId: headSha, gitHead: headSha, changedFiles: ['src/spec/parser.ts', 'editor.css'], artifactPaths: ['other.css'], environment: 'ci' },
+        dataRoot: carryData
+      });
+      const t1 = m1.manifestToken as string;
+      verifyDelivery({
+        workspacePath: carryWs,
+        action: 'record_tests',
+        tests: {
+          manifestToken: t1,
+          revisionId: headSha,
+          testerWorkerId: 'tester_1',
+          summary: 'Passed',
+          suites: [{ name: 'All', kind: 'integration', requirementIds: ['REQ-01', 'REQ-02'], passed: true, details: 'ok' }]
+        },
+        dataRoot: carryData
+      });
+      for (const reviewType of ['maintainer', 'edge_cases'] as const) {
+        verifyDelivery({
+          workspacePath: carryWs,
+          action: 'record_review',
+          review: {
+            manifestToken: t1,
+            revisionId: headSha,
+            reviewType,
+            reviewerWorkerId: `rev_${reviewType}`,
+            verdict: 'approve',
+            productFidelityChecked: true,
+            engineeringEconomyChecked: true,
+            usabilityChecked: true,
+            findings: []
+          },
+          dataRoot: carryData
+        });
+      }
+      verifyDelivery({
+        workspacePath: carryWs,
+        action: 'record_visual_qa',
+        visualQa: {
+          manifestToken: t1,
+          revisionId: headSha,
+          reviewerWorkerId: 'rev_vis',
+          applicable: true,
+          surface: 'Desktop Chromium',
+          findings: ['Low contrast'],
+          rubric: {
+            previewFidelity: true,
+            visualHierarchyLayout: true,
+            typographyContrast: false,
+            realisticContentEdgeLengths: true,
+            completeUiStates: true,
+            responsiveKeyboardAccess: true,
+            responsivenessPlatformFit: true
+          }
+        },
+        dataRoot: carryData
+      });
+
+      ticketTransition({
+        workspacePath: carryWs,
+        ticketId: 'T-2',
+        workerId: 'rev_vis',
+        targetStatus: 'REOPENED',
+        summary: 'Improve editor contrast',
+        evidence: 'Contrast ratio low',
+        issueId: 'contrast',
+        failureSignature: 'low_contrast',
+        reopenScope: 'targeted',
+        invalidateGates: ['visual_qa'],
+        dataRoot: carryData
+      });
+      fs.writeFileSync(path.join(carryWs, 'editor.css'), '.editor { opacity: 0.9; }\n');
+      fs.writeFileSync(path.join(carryWs, 'other.css'), '.menu { color: orange; }\n');
+      completeTicket('T-2', '2');
+
+      const mUnownedArt = verifyDelivery({
+        workspacePath: carryWs,
+        action: 'record_manifest',
+        manifest: { revisionId: headSha, gitHead: headSha, changedFiles: ['src/spec/parser.ts', 'editor.css'], artifactPaths: ['other.css'], environment: 'ci' },
+        dataRoot: carryData
+      });
+      assert.equal((mUnownedArt.carryoverAudit as { carryoverRevoked: boolean }).carryoverRevoked, true);
+      assert.ok((mUnownedArt.carryoverAudit as { outOfScopePaths: string[] }).outOfScopePaths.includes('other.css'));
+
+      fs.writeFileSync(path.join(carryWs, 'other.css'), '.menu { color: blue; }\n');
+      const mCleanCss = verifyDelivery({
+        workspacePath: carryWs,
+        action: 'record_manifest',
+        manifest: { revisionId: headSha, gitHead: headSha, changedFiles: ['src/spec/parser.ts', 'editor.css'], artifactPaths: ['other.css'], environment: 'ci' },
+        dataRoot: carryData
+      });
+      const tClean = mCleanCss.manifestToken as string;
+      for (const reviewType of ['maintainer', 'edge_cases'] as const) {
+        verifyDelivery({
+          workspacePath: carryWs,
+          action: 'record_review',
+          review: {
+            manifestToken: tClean,
+            revisionId: headSha,
+            reviewType,
+            reviewerWorkerId: `rev_${reviewType}`,
+            verdict: 'approve',
+            productFidelityChecked: true,
+            engineeringEconomyChecked: true,
+            usabilityChecked: true,
+            findings: []
+          },
+          dataRoot: carryData
+        });
+      }
+      verifyDelivery({
+        workspacePath: carryWs,
+        action: 'record_tests',
+        tests: {
+          manifestToken: tClean,
+          revisionId: headSha,
+          testerWorkerId: 'tester_1',
+          summary: 'Passed',
+          suites: [{ name: 'All', kind: 'integration', requirementIds: ['REQ-01', 'REQ-02'], passed: true, details: 'ok' }]
+        },
+        dataRoot: carryData
+      });
+      verifyDelivery({
+        workspacePath: carryWs,
+        action: 'record_visual_qa',
+        visualQa: {
+          manifestToken: tClean,
+          revisionId: headSha,
+          reviewerWorkerId: 'rev_vis',
+          applicable: true,
+          surface: 'Desktop Chromium',
+          findings: [],
+          rubric: {
+            previewFidelity: true,
+            visualHierarchyLayout: true,
+            typographyContrast: true,
+            realisticContentEdgeLengths: true,
+            completeUiStates: true,
+            responsiveKeyboardAccess: true,
+            responsivenessPlatformFit: true
+          }
+        },
+        dataRoot: carryData
+      });
+
+      const buildReceiptBeforeEval = deliveryReceipt({ workspacePath: carryWs, dataRoot: carryData });
+      assert.equal(buildReceiptBeforeEval.verdict, 'OPEN');
+      assert.equal(buildReceiptBeforeEval.readyToEvaluate, true);
+      assert.equal(buildReceiptBeforeEval.currentlyVerified, false);
+      assert.equal(buildReceiptBeforeEval.receiptPath, null);
+
+      assert.equal(verifyDelivery({ workspacePath: carryWs, action: 'evaluate', dataRoot: carryData }).verdict, 'VERIFIED');
+      const buildReceiptAfterEval = deliveryReceipt({ workspacePath: carryWs, dataRoot: carryData });
+      assert.equal(buildReceiptAfterEval.verdict, 'VERIFIED');
+      assert.equal(buildReceiptAfterEval.currentlyVerified, true);
+      assert.ok(typeof buildReceiptAfterEval.receiptPath === 'string' && fs.existsSync(buildReceiptAfterEval.receiptPath));
+
+      ticketTransition({
+        workspacePath: carryWs,
+        ticketId: 'T-2',
+        workerId: 'rev_vis',
+        targetStatus: 'REOPENED',
+        summary: 'Tweak spacing',
+        evidence: 'Spacing nit',
+        issueId: 'spacing',
+        failureSignature: 'spacing_nit',
+        reopenScope: 'targeted',
+        invalidateGates: ['visual_qa'],
+        dataRoot: carryData
+      });
+      fs.writeFileSync(path.join(carryWs, 'editor.css'), '.editor { opacity: 1; }\n');
+      completeTicket('T-2', '3');
+      const mCssOnly = verifyDelivery({
+        workspacePath: carryWs,
+        action: 'record_manifest',
+        manifest: { revisionId: headSha, gitHead: headSha, changedFiles: ['src/spec/parser.ts', 'editor.css'], artifactPaths: ['other.css'], environment: 'ci' },
+        dataRoot: carryData
+      });
+      assert.equal((mCssOnly.carryoverAudit as { carryoverRevoked: boolean }).carryoverRevoked, false);
+
+      fs.writeFileSync(path.join(carryWs, 'src', 'spec', 'parser.ts'), 'export const version = 2;\n');
+      const mSpecCode = verifyDelivery({
+        workspacePath: carryWs,
+        action: 'record_manifest',
+        manifest: { revisionId: headSha, gitHead: headSha, changedFiles: ['src/spec/parser.ts', 'editor.css'], artifactPaths: ['other.css'], environment: 'ci' },
+        dataRoot: carryData
+      });
+      assert.equal((mSpecCode.carryoverAudit as { carryoverRevoked: boolean }).carryoverRevoked, true);
+      assert.ok((mSpecCode.carryoverAudit as { nonVisualChangedPaths: string[] }).nonVisualChangedPaths.includes('src/spec/parser.ts'));
     } finally {
       fs.rmSync(tempRoot, { recursive: true, force: true });
     }

@@ -89,7 +89,11 @@ function collectSensitiveKindsFromValue(value: unknown, kinds: Set<string>): voi
     return;
   }
   if (value && typeof value === 'object') {
-    for (const entry of Object.values(value as Record<string, unknown>)) {
+    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+      const keyRes = applySensitiveTextPolicy(key, 'reject');
+      for (const kind of keyRes.detectedKinds) {
+        kinds.add(kind);
+      }
       collectSensitiveKindsFromValue(entry, kinds);
     }
   }
@@ -106,4 +110,24 @@ export function assertNoSensitiveDataInPayload(payload: unknown, contextLabel: s
       { detectedKinds: sorted, context: contextLabel }
     );
   }
+}
+
+const NON_PERSISTED_TOOL_KEYS = new Set<string>(['workspacePath', 'dataRoot']);
+
+export function assertNoSensitiveDataInToolInput(
+  input: object,
+  contextLabel: string,
+  additionalSkipKeys: Iterable<string> = []
+): void {
+  const skip = new Set<string>(NON_PERSISTED_TOOL_KEYS);
+  for (const key of additionalSkipKeys) {
+    skip.add(key);
+  }
+  const filtered: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(input as Record<string, unknown>)) {
+    if (!skip.has(key)) {
+      filtered[key] = value;
+    }
+  }
+  assertNoSensitiveDataInPayload(filtered, contextLabel);
 }

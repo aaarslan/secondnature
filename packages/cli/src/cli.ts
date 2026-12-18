@@ -182,7 +182,11 @@ export function parseUnifiedCliArgs(argv: string[]): ParsedCliArgs {
   return { command, flags };
 }
 
-function resolveScopeFlag(flags: Record<string, string | boolean>): UnifiedScope {
+function resolveScopeFlag(flags: Record<string, string | boolean>): {
+  scope: UnifiedScope;
+  explicit: boolean;
+} {
+  const explicit = typeof flags.scope === 'string' || typeof flags.mode === 'string';
   const raw =
     typeof flags.scope === 'string'
       ? flags.scope.trim().toLowerCase()
@@ -190,10 +194,10 @@ function resolveScopeFlag(flags: Record<string, string | boolean>): UnifiedScope
         ? flags.mode.trim().toLowerCase()
         : 'personal';
   if (raw === 'personal' || raw === 'global') {
-    return 'personal';
+    return { scope: 'personal', explicit };
   }
   if (raw === 'project' || raw === 'repo' || raw === 'workspace') {
-    return 'project';
+    return { scope: 'project', explicit };
   }
   throw new Error(`Invalid scope/mode "${raw}". Expected personal, global, project, repo, or workspace.`);
 }
@@ -220,8 +224,8 @@ function formatHelp(): string {
     'Options:',
     '  --host <auto|codex|antigravity|all>   Target host(s) (default: auto-detect)',
     '  --scope <personal|project>            Install scope (aliases: --mode global|workspace|repo)',
-    '  --target-dir <dir>                    Project directory for --scope project',
-    '  --marketplace-name <name>             Codex marketplace name (default: secondnature)',
+    '  --target-dir <dir>                    Project directory (requires --scope project)',
+    '  --marketplace-name <name>             Explicit Codex marketplace name (optional; reuses existing catalog if present)',
     '  --with-agents / --no-agents           Include or skip optional Codex agent templates (default: include)',
     '  --force                               Overwrite conflicting Codex agent templates on install/upgrade',
     '  --no-agy-validate                     Skip agy plugin validate --strict during Antigravity checks',
@@ -298,10 +302,24 @@ export function runCli(argv: string[]): { exitCode: number; stdout: string; stde
       return { exitCode: 0, stdout: `${lines.join('\n')}\n`, stderr: '' };
     }
 
+    const scopeInfo = resolveScopeFlag(parsed.flags);
+    if (targetDir !== undefined) {
+      if (!scopeInfo.explicit) {
+        throw new Error(
+          'Ambiguous scope: --target-dir was provided without --scope project. Pass --scope project --target-dir <dir> to target a project installation, or omit --target-dir to target personal scope.'
+        );
+      }
+      if (scopeInfo.scope !== 'project') {
+        throw new Error(
+          'Conflicting options: --target-dir requires --scope project (or --mode repo|workspace), not personal/global scope.'
+        );
+      }
+    }
+
     const withAgents = parsed.flags['no-agents'] === true ? false : parsed.flags['with-agents'] === false ? false : true;
     const options: UnifiedCommandOptions = {
       host: resolveHostFlag(parsed.flags),
-      scope: resolveScopeFlag(parsed.flags),
+      scope: scopeInfo.scope,
       targetDir,
       marketplaceName: typeof parsed.flags['marketplace-name'] === 'string' ? parsed.flags['marketplace-name'] : undefined,
       withAgents,

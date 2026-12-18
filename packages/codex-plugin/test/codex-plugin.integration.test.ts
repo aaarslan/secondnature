@@ -114,7 +114,7 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
     const temp = makeTempRoot('sn-bundle-test-');
     try {
       const result = buildCodexBundle({ outputDir: temp.dir });
-      assert.equal(result.version, '0.1.4');
+      assert.equal(result.version, '0.1.5');
       assert.deepEqual(result.skills, EXPECTED_SKILLS);
       assert.equal(result.stagedReferences.roles.length, 15);
       assert.equal(result.stagedReferences.rubrics.length, 1);
@@ -387,7 +387,7 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
         targetDir: personalHome,
         bundleDir: built.pluginDir
       });
-      assert.equal(personalInstall.version, '0.1.4');
+      assert.equal(personalInstall.version, '0.1.5');
       assert.deepEqual(personalInstall.installedAgents, []);
       assert.deepEqual(personalInstall.preservedMarketplacePlugins, ['custom-team-tool']);
       assert.equal(fs.readdirSync(path.join(personalHome, '.codex', 'agents')).length, 1);
@@ -1495,7 +1495,7 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
     const temp = makeTempRoot('sn-codex-redteam-b-');
     try {
       const bundleV1 = buildCodexBundle({ outputDir: path.join(temp.dir, 'b-v1'), version: '0.1.2' });
-      const bundleV2 = buildCodexBundle({ outputDir: path.join(temp.dir, 'b-v2'), version: '0.1.4' });
+      const bundleV2 = buildCodexBundle({ outputDir: path.join(temp.dir, 'b-v2'), version: '0.1.5' });
       const cliBin = path.join(REPO_ROOT, 'packages', 'codex-plugin', 'dist', 'cli.js');
 
       const emptyPositional = spawnSync(process.execPath, [cliBin, ''], { encoding: 'utf8' });
@@ -1515,7 +1515,7 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
         targetDir: symlinkedHome,
         bundleDir: bundleV2.pluginDir
       });
-      assert.equal(symHomeInstall.version, '0.1.4');
+      assert.equal(symHomeInstall.version, '0.1.5');
       assert.equal(runDoctor({ mode: 'personal', targetDir: symlinkedHome }).status, 'available');
 
       const symParentHost = path.join(temp.dir, 'sym-parent-host');
@@ -1694,11 +1694,11 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
             targetDir: postCommitTarget,
             bundleDir: bundleV2.pluginDir
           });
-          assert.equal(upgraded.version, '0.1.4');
+          assert.equal(upgraded.version, '0.1.5');
           const installedManifest = JSON.parse(
             fs.readFileSync(path.join(upgraded.pluginDir, 'plugin.json'), 'utf8')
           ) as { version: string };
-          assert.equal(installedManifest.version, '0.1.4');
+          assert.equal(installedManifest.version, '0.1.5');
         } finally {
           const pluginsParent = path.dirname(v1Installed.pluginDir);
           for (const entry of fs.readdirSync(pluginsParent)) {

@@ -23,6 +23,7 @@ export interface ProjectPaths {
   planPath: string;
   tasksPath: string;
   receiptPath: string;
+  standaloneReceiptPath: string;
   lockPath: string;
   previewsDir: string;
   runsDir: string;
@@ -120,6 +121,7 @@ export function getProjectPaths(workspacePath: string, dataRoot?: string): Proje
     planPath: path.join(projectDir, 'plan.md'),
     tasksPath: path.join(projectDir, 'tasks.json'),
     receiptPath: path.join(projectDir, 'receipt.md'),
+    standaloneReceiptPath: path.join(projectDir, 'standalone-receipt.md'),
     lockPath: path.join(projectDir, '.lock'),
     previewsDir: path.join(projectDir, 'previews'),
     runsDir: path.join(projectDir, 'runs'),
@@ -163,7 +165,8 @@ export function archiveCurrentRun(paths: ProjectPaths): string {
       [paths.decisionsPath, 'decisions.md'],
       [paths.planPath, 'plan.md'],
       [paths.tasksPath, 'tasks.json'],
-      [paths.receiptPath, 'receipt.md']
+      [paths.receiptPath, 'receipt.md'],
+      [paths.standaloneReceiptPath, 'standalone-receipt.md']
     ];
     for (const [src, name] of recordFiles) {
       if (fs.existsSync(src) && fs.statSync(src).isFile()) {
@@ -186,7 +189,8 @@ export function archiveCurrentRun(paths: ProjectPaths): string {
     paths.decisionsPath,
     paths.planPath,
     paths.tasksPath,
-    paths.receiptPath
+    paths.receiptPath,
+    paths.standaloneReceiptPath
   ]) {
     try {
       if (fs.existsSync(filePath)) {
@@ -607,4 +611,9 @@ export function saveProjectState(paths: ProjectPaths, state: ProjectState): void
 export function saveReceiptMarkdown(paths: ProjectPaths, markdown: string): void {
   ensureProjectLayout(paths);
   atomicWriteFile(paths.receiptPath, markdown);
+}
+
+export function saveStandaloneReceiptMarkdown(paths: ProjectPaths, markdown: string): void {
+  ensureProjectLayout(paths);
+  atomicWriteFile(paths.standaloneReceiptPath, markdown);
 }

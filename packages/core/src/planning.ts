@@ -5,7 +5,7 @@ import {
   normalizeRepoPath,
   resolveRealOrNormalized
 } from './hygiene.js';
-import { assertNoSensitiveDataInPayload } from './privacy.js';
+import { assertNoSensitiveDataInToolInput } from './privacy.js';
 import { getProjectPaths, saveProjectState, withProjectLock } from './storage.js';
 import {
   PlanFinalizeInput,
@@ -57,17 +57,7 @@ import {
 export function planSubmit(input: PlanSubmitInput): Record<string, unknown> {
   const workspacePath = assertWorkspaceDir(input.workspacePath);
   const paths = getProjectPaths(workspacePath, input.dataRoot);
-  assertNoSensitiveDataInPayload(
-    {
-      title: input.title,
-      summary: input.summary,
-      architecture: input.architecture,
-      tradeOffs: input.tradeOffs,
-      risks: input.risks,
-      dependencies: input.dependencies
-    },
-    'sealed architecture plan'
-  );
+  assertNoSensitiveDataInToolInput(input, 'sealed architecture plan');
 
   return withProjectLock(paths, () => {
     const state = requireState(paths);
@@ -122,16 +112,7 @@ export function planFinalize(input: PlanFinalizeInput): Record<string, unknown> 
   const workspacePath = assertWorkspaceDir(input.workspacePath);
   const paths = getProjectPaths(workspacePath, input.dataRoot);
   if (input.action !== 'unlock') {
-    assertNoSensitiveDataInPayload(
-      {
-        selectedTitle: input.selectedTitle,
-        selectedArchitecture: input.selectedArchitecture,
-        rationale: input.rationale,
-        criteriaAssessment: input.criteriaAssessment,
-        tradeOffs: input.tradeOffs
-      },
-      'plan critic decision'
-    );
+    assertNoSensitiveDataInToolInput(input, 'plan critic decision');
   }
 
   return withProjectLock(paths, () => {
@@ -478,16 +459,7 @@ function ticketMaterialFingerprint(ticket: {
 export function ticketUpsert(input: TicketUpsertInput): Record<string, unknown> {
   const workspacePath = assertWorkspaceDir(input.workspacePath);
   const paths = getProjectPaths(workspacePath, input.dataRoot);
-  assertNoSensitiveDataInPayload(
-    input.tickets.map((t) => ({
-      title: t.title,
-      description: t.description,
-      technicalJustification: t.technicalJustification,
-      interfaces: t.interfaces,
-      acceptanceCriteria: t.acceptanceCriteria
-    })),
-    'ticket specification'
-  );
+  assertNoSensitiveDataInToolInput(input, 'ticket specification');
 
   return withProjectLock(paths, () => {
     const state = requireState(paths);
@@ -540,7 +512,7 @@ export function ticketUpsert(input: TicketUpsertInput): Record<string, unknown> 
         if (existing && existing.status === 'ESCALATED') {
           throw new SecondnatureError(
             'TICKET_ESCALATED',
-            'ESCALATED tickets cannot be withdrawn via sn_ticket_upsert; unblock via sn_project_status(unblockTicketId, humanApprovalNote) first.',
+            'ESCALATED tickets cannot be withdrawn via sn_ticket_upsert; unblock via sn_project_control(unblockTicketId, humanApprovalNote) first.',
             { ticketId: existing.id }
           );
         }
@@ -634,7 +606,7 @@ export function ticketUpsert(input: TicketUpsertInput): Record<string, unknown> 
         if (existing.status === 'ESCALATED') {
           throw new SecondnatureError(
             'TICKET_ESCALATED',
-            'ESCALATED tickets cannot be modified via sn_ticket_upsert; unblock via sn_project_status(unblockTicketId, humanApprovalNote) first.',
+            'ESCALATED tickets cannot be modified via sn_ticket_upsert; unblock via sn_project_control(unblockTicketId, humanApprovalNote) first.',
             { ticketId: existing.id }
           );
         }
@@ -790,19 +762,7 @@ export function ticketUpsert(input: TicketUpsertInput): Record<string, unknown> 
 export function proposalCreate(input: ProposalCreateInput): Record<string, unknown> {
   const workspacePath = assertWorkspaceDir(input.workspacePath);
   const paths = getProjectPaths(workspacePath, input.dataRoot);
-  assertNoSensitiveDataInPayload(
-    {
-      scopeSummary: input.scopeSummary,
-      exclusions: input.exclusions,
-      risks: input.risks,
-      preview: {
-        location: input.preview.location,
-        summary: input.preview.summary,
-        journeys: input.preview.journeys
-      }
-    },
-    'build proposal'
-  );
+  assertNoSensitiveDataInToolInput(input, 'build proposal');
 
   return withProjectLock(paths, () => {
     const state = requireState(paths);
@@ -987,9 +947,7 @@ export function proposalCreate(input: ProposalCreateInput): Record<string, unkno
 export function proposalApprove(input: ProposalApproveInput): Record<string, unknown> {
   const workspacePath = assertWorkspaceDir(input.workspacePath);
   const paths = getProjectPaths(workspacePath, input.dataRoot);
-  if (input.approvalNote !== undefined) {
-    assertNoSensitiveDataInPayload(input.approvalNote, 'proposal approval note');
-  }
+  assertNoSensitiveDataInToolInput(input, 'proposal approval payload');
 
   return withProjectLock(paths, () => {
     const state = requireState(paths);

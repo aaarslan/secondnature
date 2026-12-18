@@ -195,9 +195,17 @@ export function executeUnifiedAction(
   action: 'install' | 'upgrade' | 'uninstall' | 'doctor',
   options: UnifiedCommandOptions = {}
 ): UnifiedActionReport {
+  if (options.targetDir !== undefined && options.scope !== 'project') {
+    throw new Error(
+      options.scope === undefined
+        ? 'Ambiguous scope: targetDir was provided without scope="project". Specify scope="project" explicitly or omit targetDir.'
+        : 'Conflicting options: targetDir requires scope="project", not personal scope.'
+    );
+  }
   const scope: UnifiedScope = options.scope ?? 'personal';
   const targetDir = path.resolve(options.targetDir ?? process.cwd());
-  const marketplaceName = options.marketplaceName ?? DEFAULT_MARKETPLACE_NAME;
+  const explicitMarketplaceName = options.marketplaceName?.trim() || undefined;
+  const fallbackMarketplaceName = explicitMarketplaceName ?? DEFAULT_MARKETPLACE_NAME;
   const env = detectEnvironment({ targetDir });
   const selector: HostSelector = options.host ?? 'auto';
   const selectedHosts = resolveSelectedHosts(selector, env, action, scope);
@@ -246,7 +254,7 @@ export function executeUnifiedAction(
       if (host === 'codex') {
         const codexMode = scope === 'personal' ? 'personal' : 'repo';
         const baseModeArgs = ['--mode', codexMode, ...(codexMode === 'repo' ? ['--target-dir', targetDir] : [])];
-        const marketArgs = ['--marketplace-name', marketplaceName];
+        const marketArgs = explicitMarketplaceName ? ['--marketplace-name', explicitMarketplaceName] : [];
 
         if (action === 'install' || action === 'upgrade') {
           const actionArgs = [
@@ -264,7 +272,9 @@ export function executeUnifiedAction(
           const doc = docRun.parsed as DoctorReportSummary | undefined;
           const ok = docRun.status === 0 && doc?.status === 'available';
           const resolvedMarket =
-            typeof run.parsed.marketplaceName === 'string' ? run.parsed.marketplaceName : marketplaceName;
+            typeof run.parsed.marketplaceName === 'string'
+              ? run.parsed.marketplaceName
+              : doc?.marketplaceName ?? fallbackMarketplaceName;
           results.push({
             host,
             ok,
@@ -293,7 +303,9 @@ export function executeUnifiedAction(
             throw new Error((run.stderr || run.stdout || 'Codex uninstall failed').trim());
           }
           const resolvedMarket =
-            typeof run.parsed.marketplaceName === 'string' ? run.parsed.marketplaceName : marketplaceName;
+            typeof run.parsed.marketplaceName === 'string'
+              ? run.parsed.marketplaceName
+              : fallbackMarketplaceName;
           results.push({
             host,
             ok: true,
@@ -318,7 +330,7 @@ export function executeUnifiedAction(
               ? buildCodexNextSteps(
                   scope,
                   targetDir,
-                  doc?.marketplaceName ?? marketplaceName,
+                  doc?.marketplaceName ?? fallbackMarketplaceName,
                   Boolean(env.hosts.codex.binaryPath)
                 )
               : ['Run "npx @secondnature/cli install --host codex" to install or repair the Codex plugin.'],

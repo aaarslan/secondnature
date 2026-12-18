@@ -28,7 +28,26 @@ const PURE_VISUAL_ASSET_EXTENSIONS = new Set<string>([
   '.otf'
 ]);
 
-const TEST_DIR_SEGMENTS = new Set<string>(['test', 'tests', '__tests__', 'e2e', 'spec', 'specs']);
+const TEST_ROOT_DIR_SEGMENTS = new Set<string>(['test', 'tests', '__tests__']);
+const RUNTIME_SOURCE_SEGMENTS = new Set<string>([
+  'src',
+  'lib',
+  'app',
+  'server',
+  'client',
+  'web',
+  'api',
+  'core',
+  'cmd',
+  'internal',
+  'pkg',
+  'dist',
+  'build',
+  'public',
+  'assets',
+  'bin'
+]);
+const MONOREPO_CONTAINER_SEGMENTS = new Set<string>(['packages', 'apps', 'services', 'modules', 'libs']);
 
 export function toSnapshotDiffBase(snapshot: DeliverySnapshot): SnapshotDiffBase {
   return {
@@ -59,14 +78,33 @@ export function isPureTestPath(relPath: string): boolean {
     return false;
   }
   const segments = normalized.split('/').filter((s) => s.length > 0);
-  if (segments.length === 0) {
+  if (segments.length < 2) {
     return false;
   }
-  if (segments.slice(0, -1).some((seg) => TEST_DIR_SEGMENTS.has(seg.toLowerCase()))) {
+  const dirSegments = segments.slice(0, -1).map((s) => s.toLowerCase());
+  const base = (segments[segments.length - 1] ?? '').toLowerCase();
+  if (
+    base === 'package.json' ||
+    base.startsWith('tsconfig') ||
+    /\.config\.[a-z0-9]+$/i.test(base)
+  ) {
+    return false;
+  }
+  if (dirSegments.some((seg) => RUNTIME_SOURCE_SEGMENTS.has(seg))) {
+    return false;
+  }
+  const firstDir = dirSegments[0] ?? '';
+  if (TEST_ROOT_DIR_SEGMENTS.has(firstDir)) {
     return true;
   }
-  const base = (segments[segments.length - 1] ?? '').toLowerCase();
-  return /\.(?:test|spec)\.[a-z0-9]+$/i.test(base);
+  if (
+    dirSegments.length >= 3 &&
+    MONOREPO_CONTAINER_SEGMENTS.has(firstDir) &&
+    TEST_ROOT_DIR_SEGMENTS.has(dirSegments[2] ?? '')
+  ) {
+    return true;
+  }
+  return false;
 }
 
 function diffHashMaps(
@@ -212,11 +250,6 @@ export function computeSnapshotDiff(
   };
 }
 
-function normalizeComparablePath(p: string): string {
-  const cleaned = p.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '') || '.';
-  return process.platform === 'darwin' || process.platform === 'win32' ? cleaned.toLowerCase() : cleaned;
-}
-
 export interface TargetedCarryoverEvaluation {
   keepCarryover: boolean;
   invalidatedGates: VerificationGate[];
@@ -233,8 +266,7 @@ export function evaluateTargetedCarryover(options: {
   currentSnapshot: SnapshotDiffBase;
   sameRevisionPriorSnapshot?: SnapshotDiffBase;
 }): TargetedCarryoverEvaluation {
-  const { workspacePath, hasUi, targeted, tickets, declaredArtifactPaths, currentSnapshot, sameRevisionPriorSnapshot } =
-    options;
+  const { workspacePath, hasUi, targeted, tickets, currentSnapshot, sameRevisionPriorSnapshot } = options;
   const allApplicableGates: VerificationGate[] = hasUi
     ? ['maintainer', 'edge_cases', 'visual_qa']
     : ['maintainer', 'edge_cases'];
@@ -343,17 +375,11 @@ export function evaluateTargetedCarryover(options: {
     };
   }
 
-  const artifactKeySet = new Set<string>(
-    declaredArtifactPaths.map((p) => {
-      const resolved = path.isAbsolute(p) ? path.resolve(p) : path.resolve(workspacePath, p);
-      const rel = path.relative(workspacePath, resolved).replace(/\\/g, '/');
-      const key = rel === '' ? '.' : rel.startsWith('..') || path.isAbsolute(rel) ? resolved : rel;
-      return normalizeComparablePath(key);
-    })
-  );
-
   const reopenedTickets = tickets.filter((t) => targeted.reopenedTicketIds.includes(t.id));
   const reopenedOwnedPaths = reopenedTickets.flatMap((t) => t.ownedPaths);
+  const isOwnedByReopenedTicket = (candidatePath: string): boolean =>
+    reopenedOwnedPaths.length > 0 &&
+    reopenedOwnedPaths.some((owned) => pathsOverlap(candidatePath, owned, workspacePath));
 
   const outOfScopePaths: string[] = [...diff.outsideWorkspacePaths];
   const nonVisualChangedPaths: string[] = [];
@@ -363,14 +389,8 @@ export function evaluateTargetedCarryover(options: {
     if (isPureTestPath(relPath)) {
       continue;
     }
-    const isDeclaredArtifact = artifactKeySet.has(normalizeComparablePath(relPath));
-    if (!isDeclaredArtifact) {
-      const inOwnedScope =
-        reopenedOwnedPaths.length > 0 &&
-        reopenedOwnedPaths.some((owned) => pathsOverlap(relPath, owned, workspacePath));
-      if (!inOwnedScope) {
-        outOfScopePaths.push(relPath);
-      }
+    if (!isOwnedByReopenedTicket(relPath)) {
+      outOfScopePaths.push(relPath);
     }
     if (isPureVisualAssetPath(relPath)) {
       visualChangedPaths.push(relPath);
@@ -380,6 +400,9 @@ export function evaluateTargetedCarryover(options: {
   }
 
   for (const artPath of diff.changedArtifactPaths) {
+    if (!isOwnedByReopenedTicket(artPath)) {
+      outOfScopePaths.push(artPath);
+    }
     if (isPureVisualAssetPath(artPath)) {
       if (!visualChangedPaths.includes(artPath)) {
         visualChangedPaths.push(artPath);

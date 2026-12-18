@@ -194,6 +194,80 @@ describe('@secondnature/cli unified installer', () => {
     }
   });
 
+  it('rejects ambiguous --target-dir without --scope project and reuses an existing custom Codex marketplace catalog', () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-cli-v015-safety-'));
+    const home = path.join(tempRoot, 'home');
+    const repo = path.join(tempRoot, 'repo');
+    const catalogHome = path.join(tempRoot, 'catalog-home');
+    fs.mkdirSync(home, { recursive: true });
+    fs.mkdirSync(repo, { recursive: true });
+    fs.mkdirSync(path.join(catalogHome, '.agents', 'plugins'), { recursive: true });
+
+    try {
+      const homeEnv = { HOME: home, CODEX_HOME: path.join(home, '.codex') };
+      const personalInstall = runCliSubprocess(['install', '--host', 'codex', '--json'], homeEnv);
+      assert.equal(personalInstall.status, 0, personalInstall.stdout + personalInstall.stderr);
+      const projectInstall = runCliSubprocess(
+        ['install', '--host', 'codex', '--scope', 'project', '--target-dir', repo, '--json'],
+        homeEnv
+      );
+      assert.equal(projectInstall.status, 0, projectInstall.stdout + projectInstall.stderr);
+
+      const personalDir = path.join(home, '.agents', 'plugins', 'secondnature');
+      const projectDir = path.join(repo, '.codex', 'plugins', 'secondnature');
+      assert.ok(fs.existsSync(personalDir));
+      assert.ok(fs.existsSync(projectDir));
+
+      const ambiguousUninstall = runCliSubprocess(['uninstall', '--target-dir', repo], homeEnv);
+      assert.equal(ambiguousUninstall.status, 1);
+      assert.match(ambiguousUninstall.stderr, /Ambiguous scope/i);
+      assert.ok(fs.existsSync(personalDir));
+      assert.ok(fs.existsSync(projectDir));
+
+      const conflictingScope = runCliSubprocess(
+        ['install', '--host', 'codex', '--scope', 'personal', '--target-dir', repo],
+        homeEnv
+      );
+      assert.equal(conflictingScope.status, 1);
+      assert.match(conflictingScope.stderr, /Conflicting options/i);
+
+      const catalogEnv = { HOME: catalogHome, CODEX_HOME: path.join(catalogHome, '.codex') };
+      const catalogPath = path.join(catalogHome, '.agents', 'plugins', 'marketplace.json');
+      fs.writeFileSync(
+        catalogPath,
+        `${JSON.stringify({ name: 'dev-tools', interface: { displayName: 'Dev tools' }, plugins: [{ name: 'other-plugin' }] }, null, 2)}\n`
+      );
+
+      const customCatalogInstall = runCliSubprocess(['install', '--host', 'codex', '--json'], catalogEnv);
+      assert.equal(customCatalogInstall.status, 0, customCatalogInstall.stdout + customCatalogInstall.stderr);
+      const parsed = JSON.parse(customCatalogInstall.stdout) as {
+        ok: boolean;
+        results: Array<{
+          ok: boolean;
+          result?: { marketplaceName?: string };
+          doctor?: { status?: string; marketplaceName?: string };
+          nextSteps: string[];
+        }>;
+      };
+      assert.equal(parsed.ok, true);
+      assert.equal(parsed.results[0]?.result?.marketplaceName, 'dev-tools');
+      assert.equal(parsed.results[0]?.doctor?.status, 'available');
+      assert.ok(
+        parsed.results[0]?.nextSteps.some((step) => step.includes('secondnature@dev-tools') || step.includes('desktop app'))
+      );
+
+      const catalogAfter = JSON.parse(fs.readFileSync(catalogPath, 'utf8')) as {
+        name: string;
+        plugins: Array<{ name: string }>;
+      };
+      assert.equal(catalogAfter.name, 'dev-tools');
+      assert.ok(catalogAfter.plugins.some((p) => p.name === 'other-plugin'));
+      assert.ok(catalogAfter.plugins.some((p) => p.name === 'secondnature'));
+    } finally {
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+
   it('keeps packages/cli source and test files free of stray comments', () => {
     const cliPkg = path.join(REPO_ROOT, 'packages', 'cli');
     const files: string[] = [];

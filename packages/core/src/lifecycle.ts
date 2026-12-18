@@ -3,7 +3,7 @@ import { loadProjectConfig, mergeStructuralLimits } from './config.js';
 import { captureGitBaseline } from './hygiene.js';
 import {
   applySensitiveTextPolicy,
-  assertNoSensitiveDataInPayload,
+  assertNoSensitiveDataInToolInput,
   buildPrivacyWarning,
   DEFAULT_SENSITIVE_INPUT_HANDLING
 } from './privacy.js';
@@ -82,6 +82,13 @@ function processSensitiveProjectInitInputs(input: ProjectInitInput): {
   redactedCount += reqResult.redactedCount;
 
   const processedReqs = (input.initialRequirements ?? []).map((item) => {
+    const idResult = item.id !== undefined ? applySensitiveTextPolicy(item.id, handling) : undefined;
+    if (idResult) {
+      for (const kind of idResult.detectedKinds) {
+        detectedKinds.add(kind);
+      }
+      redactedCount += idResult.redactedCount;
+    }
     const textResult = applySensitiveTextPolicy(item.text, handling);
     for (const kind of textResult.detectedKinds) {
       detectedKinds.add(kind);
@@ -98,11 +105,13 @@ function processSensitiveProjectInitInputs(input: ProjectInitInput): {
     });
 
     return {
-      ...(item.id !== undefined ? { id: item.id } : {}),
+      ...(idResult !== undefined ? { id: idResult.text } : {}),
       text: textResult.text,
       ...(processedCriteria !== undefined ? { acceptanceCriteria: processedCriteria } : {})
     };
   });
+
+  assertNoSensitiveDataInToolInput(input, 'project initialization metadata', ['originalRequest', 'initialRequirements']);
 
   const sortedKinds = [...detectedKinds].sort();
   if (handling === 'reject' && sortedKinds.length > 0) {
@@ -482,9 +491,7 @@ export function projectControl(input: ProjectControlInput): Record<string, unkno
     );
   }
 
-  if (input.humanApprovalNote !== undefined) {
-    assertNoSensitiveDataInPayload(input.humanApprovalNote, 'project control approval note');
-  }
+  assertNoSensitiveDataInToolInput(input, 'project control payload');
 
   return withProjectLock(paths, () => {
     const state = requireState(paths);
@@ -802,8 +809,22 @@ export function recordResearch(input: RecordResearchInput): Record<string, unkno
     const sources: ResearchSource[] = input.sources.map((s) => ({
       url: scanText(s.url),
       ...(s.title !== undefined ? { title: scanText(s.title) } : {}),
-      retrievedAt: s.retrievedAt ?? now
+      retrievedAt: s.retrievedAt !== undefined ? scanText(s.retrievedAt) : now
     }));
+    assertNoSensitiveDataInToolInput(input, 'research metadata', [
+      'topic',
+      'conclusion',
+      'alternatives',
+      'constraints',
+      'sources'
+    ]);
+
+    assertNoSensitiveDataInToolInput(input, 'brief update metadata', [
+      'requirements',
+      'amendment',
+      'decisions',
+      'openQuestions'
+    ]);
 
     const sortedKinds = [...detectedKinds].sort();
     if (handling === 'reject' && sortedKinds.length > 0) {
@@ -895,11 +916,12 @@ export function updateBrief(input: UpdateBriefInput): Record<string, unknown> {
     let redactedCount = 0;
 
     const processedReqs = input.requirements?.map((req) => {
+      const idRes = applySensitiveTextPolicy(req.id, handling);
       const textRes = applySensitiveTextPolicy(req.text, handling);
-      for (const kind of textRes.detectedKinds) {
+      for (const kind of [...idRes.detectedKinds, ...textRes.detectedKinds]) {
         detectedKinds.add(kind);
       }
-      redactedCount += textRes.redactedCount;
+      redactedCount += idRes.redactedCount + textRes.redactedCount;
       const criteria = req.acceptanceCriteria?.map((criterion) => {
         const critRes = applySensitiveTextPolicy(criterion, handling);
         for (const kind of critRes.detectedKinds) {
@@ -910,7 +932,7 @@ export function updateBrief(input: UpdateBriefInput): Record<string, unknown> {
       });
       return {
         ...req,
-        id: req.id.trim(),
+        id: idRes.text.trim(),
         text: textRes.text,
         ...(criteria !== undefined ? { acceptanceCriteria: criteria } : {})
       };
@@ -971,6 +993,13 @@ export function updateBrief(input: UpdateBriefInput): Record<string, unknown> {
       redactedCount += qRes.redactedCount;
       return qRes.text;
     });
+
+    assertNoSensitiveDataInToolInput(input, 'brief update metadata', [
+      'requirements',
+      'amendment',
+      'decisions',
+      'openQuestions'
+    ]);
 
     const sortedKinds = [...detectedKinds].sort();
     if (handling === 'reject' && sortedKinds.length > 0) {

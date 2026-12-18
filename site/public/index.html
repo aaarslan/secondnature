@@ -74,7 +74,7 @@
           <p class="eyebrow">MIT Open Source · Runs Locally · No Additional API Key</p>
           <h1>Give your coding agent a definition of done.</h1>
           <p class="hero-lead">
-            Preview what your AI will build, lock approval to an exact hash, and verify working software with independent reviews, file-diff carryover audits, live workspace digests, and an exportable delivery receipt inside Local Codex or Google Antigravity.
+            See what your coding agent plans to build before it writes code. Approve the direction, let independent reviewers check the work, and get an exportable delivery receipt showing what passed and what remains open inside Local Codex or Google Antigravity.
           </p>
           <div class="hero-cta">
             <a class="btn btn-primary" href="#install">Install in one command</a>
@@ -114,7 +114,7 @@
 
           <aside class="hero-proof" aria-label="Compact verification gate proof">
             <div class="hero-proof-head">
-              <span class="hero-proof-title">Engine verification proof (<code>v0.1.4</code>)</span>
+              <span class="hero-proof-title">Engine verification proof (<code>v0.1.5</code>)</span>
               <span class="verdict-badge verdict-badge-open">DRIFT &amp; CARRYOVER CAUGHT</span>
             </div>
             <ol class="hero-proof-steps">
@@ -141,7 +141,7 @@
         </div>
 
         <p class="demo-disclosure">
-          <strong>Local engine capture:</strong> Outputs below come directly from the deterministic <code>secondnature-core</code> v0.1.4 engine using local test fixtures and simulated worker records (not a live LLM benchmark). JSON outputs are abbreviated to primary fields returned by <code>sn_verify_delivery</code>, <code>sn_project_status</code>, and read-only <code>sn_delivery_receipt</code>.
+          <strong>Local engine capture:</strong> Outputs below come directly from the deterministic <code>secondnature-core</code> v0.1.5 engine using local test fixtures and simulated worker records (not a live LLM benchmark). JSON outputs are abbreviated to primary fields returned by <code>sn_verify_delivery</code>, <code>sn_project_status</code>, and read-only <code>sn_delivery_receipt</code>.
         </p>
 
         <div class="tabs-shell" data-tabs="demo">
@@ -506,7 +506,7 @@ $ sn_verify_delivery({ action: "evaluate" })
               </div>
               <pre role="region" aria-labelledby="home-install-cmd-label" tabindex="0"><code id="cmd-home-npx-install">npx @secondnature/cli install</code></pre>
               <p class="install-step-note">
-                Supports <code>--host codex|antigravity|all</code> and <code>--scope project --target-dir /path/to/repo</code>. Manage anytime with <code>doctor</code>, <code>upgrade</code>, or <code>uninstall</code>.
+                Next, activate the plugin in your host: run the printed <code>codex plugin add secondnature@&lt;marketplace&gt;</code> command (or refresh the Codex desktop picker), or toggle <code>Secondnature</code> in Google Antigravity Customizations. Supports <code>--host codex|antigravity|all</code> and <code>--scope project --target-dir /path/to/repo</code>.
               </p>
             </div>
 
@@ -532,14 +532,14 @@ $ sn_verify_delivery({ action: "evaluate" })
 
           <div class="release-bar">
             <div>
-              <h3>Prefer manual checksum-verified ZIPs or building from source?</h3>
+              <h3>Prefer manual SHA-256 verified ZIPs or building from source?</h3>
               <p>
-                Download signed-checksum <code>v0.1.4</code> release archives, inspect the fail-fast <code>SHA256SUMS.txt</code> pipeline, or follow step-by-step upgrade, recovery, and uninstall guides for Codex and Antigravity.
+                Download SHA-256 verified <code>v0.1.5</code> release archives, inspect the fail-fast <code>SHA256SUMS.txt</code> pipeline, or follow step-by-step upgrade, recovery, and uninstall guides for Codex and Antigravity.
               </p>
             </div>
             <div class="release-bar-actions">
               <a class="btn btn-primary btn-sm" href="/install">Open full install &amp; maintenance guide &rarr;</a>
-              <a class="btn btn-secondary btn-sm" href="https://github.com/aaarslan/secondnature/releases/tag/v0.1.4" target="_blank" rel="noopener noreferrer">v0.1.4 Release ZIPs</a>
+              <a class="btn btn-secondary btn-sm" href="https://github.com/aaarslan/secondnature/releases/tag/v0.1.5" target="_blank" rel="noopener noreferrer">v0.1.5 Release ZIPs</a>
             </div>
           </div>
         </div>

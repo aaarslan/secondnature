@@ -463,6 +463,7 @@ export interface StandaloneReviewState {
   };
   visualQa?: VisualQaEvidence;
   lastHygieneReport?: HygieneReport;
+  lastVerifiedEvaluation?: VerifiedDeliveryRecord;
   updatedAt: string;
 }
 

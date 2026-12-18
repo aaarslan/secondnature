@@ -1,6 +1,6 @@
 {
   "name": "@secondnature/cli",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "One-command installer, doctor, upgrade, and uninstall CLI for Secondnature plugins on Local Codex and Google Antigravity.",
   "license": "MIT",
   "type": "module",

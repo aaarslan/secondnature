@@ -63,18 +63,40 @@ flowchart LR
 
 ## Quick Start (One-Command CLI — Codex & Antigravity)
 
-Requires **Node.js >= 22.0.0** on `PATH` (pure ESM, zero runtime dependencies). The unified `@secondnature/cli` auto-detects Local Codex and Google Antigravity, runs the exact transactional installers, verifies runtime + isolated 14-tool MCP startup via `doctor`, and preserves all unrelated plugins and configs:
+Requires **Node.js >= 22.0.0** on `PATH` (pure ESM, zero runtime dependencies). The unified `@secondnature/cli` auto-detects Local Codex and Google Antigravity, reuses an existing compatible Codex marketplace catalog if present, runs the exact transactional installers, verifies runtime + isolated 14-tool MCP startup via `doctor`, and preserves all unrelated plugins and configs:
 
 ```bash
 npx @secondnature/cli install
 ```
 
-Manage installations anytime with one command (`--host auto|codex|antigravity|all`, `--scope personal|project`):
+Activate in your host right after install:
+- **Local Codex CLI:** run the printed `codex plugin add secondnature@<marketplace>` command (for example `codex plugin add secondnature@secondnature`, or your existing marketplace name such as `@dev-tools`).
+- **ChatGPT / Codex Desktop App:** restart or refresh the local plugin picker and enable **Secondnature**.
+- **Google Antigravity:** open **Customizations** and toggle `[Secondnature](customization://secondnature)`.
+
+Run individual management commands separately (`--host auto|codex|antigravity|all`; project installs require both `--scope project --target-dir /path/to/repo`):
+
+Detect installed hosts:
 
 ```bash
 npx @secondnature/cli detect
+```
+
+Diagnose an existing installation:
+
+```bash
 npx @secondnature/cli doctor
+```
+
+Upgrade an existing installation:
+
+```bash
 npx @secondnature/cli upgrade
+```
+
+Uninstall Secondnature (preserves unrelated plugins, configs, `SECONDNATURE.md`, and private records):
+
+```bash
 npx @secondnature/cli uninstall
 ```
 
@@ -94,13 +116,13 @@ npm ci && npm run build && node packages/cli/dist/cli.js install
 - **POSIX shell** (`bash` or `zsh`), `unzip`, and either `shasum` (macOS) or `sha256sum` (Linux) for release verification
 - **Local Codex** (`codex-cli` for terminal activation commands below, or Codex in the ChatGPT desktop app)
 
-### Route A — Install from a Release (`v0.1.4` Archive, No Source Checkout Required)
+### Route A — Install from a Release (`v0.1.5` Archive, No Source Checkout Required)
 
-1. **Download, verify exact archive checksum, extract cleanly, and run bundle doctor:** Download [`secondnature-codex-v0.1.4.zip`](https://github.com/aaarslan/secondnature/releases/download/v0.1.4/secondnature-codex-v0.1.4.zip) and [`SHA256SUMS.txt`](https://github.com/aaarslan/secondnature/releases/download/v0.1.4/SHA256SUMS.txt) from the [`v0.1.4` GitHub Release](https://github.com/aaarslan/secondnature/releases/tag/v0.1.4) into the same folder, then run this fail-fast verification command (stops immediately if the checksum tool, exact filename entry, digest, fresh directory check, or extraction fails):
+1. **Download, verify exact archive checksum, extract cleanly, and run bundle doctor:** Download [`secondnature-codex-v0.1.5.zip`](https://github.com/aaarslan/secondnature/releases/download/v0.1.5/secondnature-codex-v0.1.5.zip) and [`SHA256SUMS.txt`](https://github.com/aaarslan/secondnature/releases/download/v0.1.5/SHA256SUMS.txt) from the [`v0.1.5` GitHub Release](https://github.com/aaarslan/secondnature/releases/tag/v0.1.5) into the same folder, then run this fail-fast verification command (stops immediately if the checksum tool, exact filename entry, digest, fresh directory check, or extraction fails):
 
 ```bash
-( FILE="secondnature-codex-v0.1.4.zip" &&
-  DIR="./secondnature-codex-v0.1.4" &&
+( FILE="secondnature-codex-v0.1.5.zip" &&
+  DIR="./secondnature-codex-v0.1.5" &&
   ENTRY="$(awk -v f="$FILE" '{sub(/\r$/,"")} NF==2 && length($1)==64 && $1~/^[0-9a-fA-F]+$/ && $2==f {c++; line=$0} END {if (c==1) print line; else exit 1}' SHA256SUMS.txt)" &&
   test -f "$FILE" && test ! -e "$DIR" && test ! -L "$DIR" &&
   { if command -v shasum >/dev/null 2>&1; then printf '%s\n' "$ENTRY" | shasum -a 256 -c -; elif command -v sha256sum >/dev/null 2>&1; then printf '%s\n' "$ENTRY" | sha256sum -c -; else echo "Missing shasum or sha256sum" >&2; exit 1; fi; } &&
@@ -114,13 +136,13 @@ npm ci && npm run build && node packages/cli/dist/cli.js install
 Personal scope (`~/.agents/plugins/secondnature` + `~/.agents/plugins/marketplace.json`, all local projects):
 
 ```bash
-node ./secondnature-codex-v0.1.4/cli/cli.js install --mode personal --marketplace-name secondnature --with-agents
+node ./secondnature-codex-v0.1.5/cli/cli.js install --mode personal --marketplace-name secondnature --with-agents
 ```
 
 Repository scope (`<repo>/.codex/plugins/secondnature` + `<repo>/.agents/plugins/marketplace.json`, one project — avoids colliding with Google Antigravity workspace installs at `<repo>/.agents/plugins/secondnature`; pass a distinct `--marketplace-name` such as `secondnature-repo` if coexisting with a personal install):
 
 ```bash
-node ./secondnature-codex-v0.1.4/cli/cli.js install --mode repo --target-dir /path/to/your-repo --marketplace-name secondnature --with-agents
+node ./secondnature-codex-v0.1.5/cli/cli.js install --mode repo --target-dir /path/to/your-repo --marketplace-name secondnature --with-agents
 ```
 
 - `--with-agents` opts in to installing `.codex/agents/secondnature-*.toml` role templates without overwriting colliding or user-edited `.toml` files unless `--force` is passed.
@@ -144,13 +166,13 @@ codex plugin marketplace add /path/to/your-repo && codex plugin add secondnature
 Personal scope:
 
 ```bash
-node ./secondnature-codex-v0.1.4/cli/cli.js doctor --mode personal
+node ./secondnature-codex-v0.1.5/cli/cli.js doctor --mode personal
 ```
 
 Repository scope:
 
 ```bash
-node ./secondnature-codex-v0.1.4/cli/cli.js doctor --mode repo --target-dir /path/to/your-repo
+node ./secondnature-codex-v0.1.5/cli/cli.js doctor --mode repo --target-dir /path/to/your-repo
 ```
 
 5. **First-use scratch exercise:** Open a disposable empty project folder in Codex and run:
@@ -168,13 +190,13 @@ You should see Secondnature run research, planning, and a non-UI preview demo, t
 Personal scope upgrade:
 
 ```bash
-node ./secondnature-codex-v0.1.4/cli/cli.js upgrade --mode personal && if command -v codex >/dev/null 2>&1; then (codex plugin remove secondnature@secondnature || true) && codex plugin add secondnature@secondnature; fi
+node ./secondnature-codex-v0.1.5/cli/cli.js upgrade --mode personal && if command -v codex >/dev/null 2>&1; then (codex plugin remove secondnature@secondnature || true) && codex plugin add secondnature@secondnature; fi
 ```
 
 Repository scope upgrade (if you chose a distinct `--marketplace-name` to coexist with personal scope, replace `@secondnature` accordingly):
 
 ```bash
-node ./secondnature-codex-v0.1.4/cli/cli.js upgrade --mode repo --target-dir /path/to/your-repo && if command -v codex >/dev/null 2>&1; then codex plugin marketplace add /path/to/your-repo && (codex plugin remove secondnature@secondnature || true) && codex plugin add secondnature@secondnature; fi
+node ./secondnature-codex-v0.1.5/cli/cli.js upgrade --mode repo --target-dir /path/to/your-repo && if command -v codex >/dev/null 2>&1; then codex plugin marketplace add /path/to/your-repo && (codex plugin remove secondnature@secondnature || true) && codex plugin add secondnature@secondnature; fi
 ```
 
 7. **Recovery & ownership safety:** Before mutating any target directory, the installer validates CLI flags strictly, checks directory and marketplace ownership, verifies `(path, sha256)` agent tracking, and executes plugin, record, marketplace, and agent updates under a single preflighted rollback transaction. If a previous run was killed externally, run `doctor --mode personal` (or `--mode repo --target-dir /path/to/your-repo`) — even if the target directory is absent, `doctor` reports nearby `.secondnature-staging-*` / `.secondnature-backup-*` recovery paths and verifies runtime modules plus an isolated MCP startup probe.
@@ -243,13 +265,13 @@ codex plugin marketplace add /path/to/your-repo && codex plugin add secondnature
 - **POSIX shell** (`bash` or `zsh`), `unzip`, and either `shasum` (macOS) or `sha256sum` (Linux) for release verification
 - **Google Antigravity** (Desktop App; optional `agy` CLI if you want strict CLI validation)
 
-### Route A — Install from a Release (`v0.1.4` Archive, No Source Checkout Required)
+### Route A — Install from a Release (`v0.1.5` Archive, No Source Checkout Required)
 
-1. **Download, verify exact archive checksum, extract cleanly, and run bundle doctor:** Download [`secondnature-antigravity-v0.1.4.zip`](https://github.com/aaarslan/secondnature/releases/download/v0.1.4/secondnature-antigravity-v0.1.4.zip) and [`SHA256SUMS.txt`](https://github.com/aaarslan/secondnature/releases/download/v0.1.4/SHA256SUMS.txt) from the [`v0.1.4` GitHub Release](https://github.com/aaarslan/secondnature/releases/tag/v0.1.4) into the same folder, then run this fail-fast verification command:
+1. **Download, verify exact archive checksum, extract cleanly, and run bundle doctor:** Download [`secondnature-antigravity-v0.1.5.zip`](https://github.com/aaarslan/secondnature/releases/download/v0.1.5/secondnature-antigravity-v0.1.5.zip) and [`SHA256SUMS.txt`](https://github.com/aaarslan/secondnature/releases/download/v0.1.5/SHA256SUMS.txt) from the [`v0.1.5` GitHub Release](https://github.com/aaarslan/secondnature/releases/tag/v0.1.5) into the same folder, then run this fail-fast verification command:
 
 ```bash
-( FILE="secondnature-antigravity-v0.1.4.zip" &&
-  DIR="./secondnature-antigravity-v0.1.4" &&
+( FILE="secondnature-antigravity-v0.1.5.zip" &&
+  DIR="./secondnature-antigravity-v0.1.5" &&
   ENTRY="$(awk -v f="$FILE" '{sub(/\r$/,"")} NF==2 && length($1)==64 && $1~/^[0-9a-fA-F]+$/ && $2==f {c++; line=$0} END {if (c==1) print line; else exit 1}' SHA256SUMS.txt)" &&
   test -f "$FILE" && test ! -e "$DIR" && test ! -L "$DIR" &&
   { if command -v shasum >/dev/null 2>&1; then printf '%s\n' "$ENTRY" | shasum -a 256 -c -; elif command -v sha256sum >/dev/null 2>&1; then printf '%s\n' "$ENTRY" | sha256sum -c -; else echo "Missing shasum or sha256sum" >&2; exit 1; fi; } &&
@@ -263,13 +285,13 @@ codex plugin marketplace add /path/to/your-repo && codex plugin add secondnature
 Global scope (`~/.gemini/config/plugins/secondnature`):
 
 ```bash
-node ./secondnature-antigravity-v0.1.4/cli/cli.js install --mode global
+node ./secondnature-antigravity-v0.1.5/cli/cli.js install --mode global
 ```
 
 Workspace scope (`<repo>/.agents/plugins/secondnature`):
 
 ```bash
-node ./secondnature-antigravity-v0.1.4/cli/cli.js install --mode workspace --target-dir /path/to/your-repo
+node ./secondnature-antigravity-v0.1.5/cli/cli.js install --mode workspace --target-dir /path/to/your-repo
 ```
 
 3. **Activate in Google Antigravity:** Open Antigravity's **Customizations** pane and toggle `[Secondnature](customization://secondnature)` (keyed on the install directory name). Secondnature never reads or modifies `~/.gemini/config/config.json`.
@@ -279,13 +301,13 @@ node ./secondnature-antigravity-v0.1.4/cli/cli.js install --mode workspace --tar
 Global scope:
 
 ```bash
-node ./secondnature-antigravity-v0.1.4/cli/cli.js doctor --mode global
+node ./secondnature-antigravity-v0.1.5/cli/cli.js doctor --mode global
 ```
 
 Workspace scope:
 
 ```bash
-node ./secondnature-antigravity-v0.1.4/cli/cli.js doctor --mode workspace --target-dir /path/to/your-repo
+node ./secondnature-antigravity-v0.1.5/cli/cli.js doctor --mode workspace --target-dir /path/to/your-repo
 ```
 
 5. **First-use scratch exercise:** Open a disposable empty project folder in Google Antigravity and run:
@@ -303,13 +325,13 @@ You should see Secondnature create private records outside your repo, run discov
 Global scope upgrade:
 
 ```bash
-node ./secondnature-antigravity-v0.1.4/cli/cli.js upgrade --mode global
+node ./secondnature-antigravity-v0.1.5/cli/cli.js upgrade --mode global
 ```
 
 Workspace scope upgrade:
 
 ```bash
-node ./secondnature-antigravity-v0.1.4/cli/cli.js upgrade --mode workspace --target-dir /path/to/your-repo
+node ./secondnature-antigravity-v0.1.5/cli/cli.js upgrade --mode workspace --target-dir /path/to/your-repo
 ```
 
 7. **Recovery & ownership safety:** Before mutating any target directory, the Antigravity installer validates CLI flags strictly, checks directory ownership, refuses collisions with legacy `v0.1.1` Codex repo directories, foreign plugins, or symlinks, and executes swaps atomically with rollback protection. If a previous run was interrupted externally, run `doctor --mode global` (or `--mode workspace --target-dir /path/to/your-repo`) — even if the target directory is absent, `doctor` reports nearby `.secondnature-staging-*` / `.secondnature-backup-*` recovery paths and verifies runtime modules plus an isolated MCP startup probe.
