@@ -6,7 +6,7 @@
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "bin": {
-    "secondnature-antigravity": "./dist/cli.js"
+    "secondnature-antigravity": "dist/cli.js"
   },
   "files": [
     "dist"
