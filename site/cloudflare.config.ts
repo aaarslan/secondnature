@@ -1,7 +1,7 @@
 export default {
   worker: {
     name: 'secondnature-site',
-    compatibilityDate: '2026-12-17',
+    compatibilityDate: '2026-12-18',
     domains: ['secondnature.dev', 'www.secondnature.dev'],
     assets: {
       htmlHandling: 'auto-trailing-slash',
