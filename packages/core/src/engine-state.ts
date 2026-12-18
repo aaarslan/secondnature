@@ -30,6 +30,7 @@ import {
   RequirementRecord,
   SealedPlan,
   SecondnatureError,
+  StandaloneReviewState,
   StructuralLimits,
   TargetedReopenState,
   TicketRecord,
@@ -1808,12 +1809,16 @@ export interface EvaluatedBuildSnapshot {
   activeHold: ProjectHoldState | null;
   assessment: ReturnType<typeof assessDeliveryEligibility>;
   hygieneReport: HygieneReport;
+  effectiveHygieneFiles: string[] | undefined;
+  hygieneScopeHash: string;
+  evidenceFingerprint: string;
   unmetConditions: string[];
   readyToEvaluate: boolean;
   currentlyVerified: boolean;
   effectivePhase: ProjectPhase;
   proposalRequired: boolean;
   proposalApproved: boolean;
+  previewIntegrityValid: boolean;
   activeProposalHash: string | undefined;
   activePreviewHash: string | undefined;
   latestProposal: ProposalRecord | undefined;
@@ -1828,6 +1833,7 @@ export interface EvaluatedBuildSnapshot {
   visualAccepted: boolean;
   visualCarriedOver: boolean;
   visualEvidenceFilesValid: boolean;
+  visualApplicableSatisfied: boolean;
   visualRubricPassed: boolean;
   visualSurfaceUnverified: boolean;
 }
@@ -1838,6 +1844,9 @@ export interface EvaluatedStandaloneSnapshot {
   currentWorkspace: Record<string, unknown> | null;
   workspaceMatchesManifest: boolean | null;
   hygieneReport: HygieneReport;
+  effectiveHygieneFiles: string[] | undefined;
+  hygieneScopeHash: string;
+  evidenceFingerprint: string;
   unmetConditions: string[];
   readyToEvaluate: boolean;
   currentlyVerified: boolean;
@@ -1847,8 +1856,35 @@ export interface EvaluatedStandaloneSnapshot {
   edgeCasesEvidenceFilesValid: boolean;
   visualAccepted: boolean;
   visualEvidenceFilesValid: boolean;
+  visualApplicableSatisfied: boolean;
   visualRubricPassed: boolean;
   visualSurfaceUnverified: boolean;
+}
+
+export function computeHygieneScopeHash(hygieneFiles: string[] | undefined): string {
+  const normalized = hygieneFiles ? [...new Set(hygieneFiles.map((f) => f.trim()).filter(Boolean))].sort() : [];
+  return sha256Hex(JSON.stringify(normalized));
+}
+
+export function computeBuildEvidenceFingerprint(state: ProjectState): string {
+  return sha256Hex(
+    JSON.stringify({
+      tests: state.endOfPhaseTests ?? null,
+      maintainer: state.finalReviews.maintainer ?? null,
+      edge_cases: state.finalReviews.edge_cases ?? null,
+      visualQa: state.visualQa ?? null
+    })
+  );
+}
+
+export function computeStandaloneEvidenceFingerprint(standalone: StandaloneReviewState | undefined): string {
+  return sha256Hex(
+    JSON.stringify({
+      maintainer: standalone?.finalReviews.maintainer ?? null,
+      edge_cases: standalone?.finalReviews.edge_cases ?? null,
+      visualQa: standalone?.visualQa ?? null
+    })
+  );
 }
 
 export function evaluateBuildSnapshot(
@@ -1861,12 +1897,24 @@ export function evaluateBuildSnapshot(
   const activeHold = getActiveHold(state) ?? null;
   const assessment = assessDeliveryEligibility(workspacePath, state, effectiveConfig);
   const manifest = state.deliveryManifest;
+  const savedHygieneFiles =
+    state.evaluatedHygieneScope &&
+    manifest?.manifestToken &&
+    state.evaluatedHygieneScope.manifestToken === manifest.manifestToken
+      ? state.evaluatedHygieneScope.hygieneFiles
+      : [];
+  const effectiveHygieneFiles =
+    hygieneFiles !== undefined || savedHygieneFiles.length > 0
+      ? [...new Set([...savedHygieneFiles, ...(hygieneFiles ?? [])])]
+      : undefined;
+  const hygieneScopeHash = computeHygieneScopeHash(effectiveHygieneFiles);
+  const evidenceFingerprint = computeBuildEvidenceFingerprint(state);
   const hygieneReport = computeCurrentHygieneReport(
     workspacePath,
     state,
     effectiveConfig,
     manifest,
-    hygieneFiles
+    effectiveHygieneFiles
   );
   const hygieneUnmet = collectHygieneUnmetConditions(hygieneReport, effectiveConfig);
   const unmetConditions = [...assessment.unmetConditions, ...hygieneUnmet];
@@ -1880,6 +1928,10 @@ export function evaluateBuildSnapshot(
   const proposalApproved = Boolean(
     latestProposal && latestProposal.approvedAt && !latestProposal.invalidatedReason && proposalDrift.length === 0
   );
+  const previewHasDrift = proposalDrift.some(
+    (issue) => /preview/i.test(issue.code) || /preview/i.test(issue.message)
+  );
+  const previewIntegrityValid = Boolean(state.preview && !previewHasDrift);
   const proposalRequired = state.assignmentType === 'full_build' || state.proposals.length > 0;
   const activeProposalHash = proposalApproved ? latestProposal?.proposalHash : undefined;
   const activePreviewHash = proposalApproved ? latestProposal?.previewHash : undefined;
@@ -1888,6 +1940,7 @@ export function evaluateBuildSnapshot(
   const currentlyVerified = Boolean(
     readyToEvaluate &&
       lastVerified &&
+      !lastVerified.supersededAt &&
       manifest &&
       manifest.manifestToken &&
       lastVerified.manifestToken === manifest.manifestToken &&
@@ -1897,7 +1950,9 @@ export function evaluateBuildSnapshot(
       (!proposalRequired ||
         (lastVerified.proposalHash === manifest.proposalHash &&
           lastVerified.previewHash === manifest.previewHash)) &&
-      lastVerified.configPolicyHash === effectivePolicyHash
+      lastVerified.configPolicyHash === effectivePolicyHash &&
+      (!lastVerified.evidenceFingerprint || lastVerified.evidenceFingerprint === evidenceFingerprint) &&
+      (!lastVerified.hygieneScopeHash || lastVerified.hygieneScopeHash === hygieneScopeHash)
   );
 
   const effectivePhase: ProjectPhase = activeHold
@@ -1969,6 +2024,7 @@ export function evaluateBuildSnapshot(
     visualAccepted && vis && manifest?.manifestToken && vis.manifestToken !== manifest.manifestToken
   );
   const visualEvidenceFilesValid = findDriftedEvidenceFiles(workspacePath, vis?.evidenceFileHashes).length === 0;
+  const visualApplicableSatisfied = !state.hasUi || Boolean(vis?.applicable);
   const visualRubricPassed = Boolean(vis && getFailedVisualRubricDimensions(vis.rubric).length === 0);
   const visualSurfaceUnverified = Boolean(vis && isUnverifiedVisualSurface(vis.surface));
 
@@ -1976,12 +2032,16 @@ export function evaluateBuildSnapshot(
     activeHold,
     assessment,
     hygieneReport,
+    effectiveHygieneFiles,
+    hygieneScopeHash,
+    evidenceFingerprint,
     unmetConditions,
     readyToEvaluate,
     currentlyVerified,
     effectivePhase,
     proposalRequired,
     proposalApproved,
+    previewIntegrityValid,
     activeProposalHash,
     activePreviewHash,
     latestProposal,
@@ -1996,6 +2056,7 @@ export function evaluateBuildSnapshot(
     visualAccepted,
     visualCarriedOver,
     visualEvidenceFilesValid,
+    visualApplicableSatisfied,
     visualRubricPassed,
     visualSurfaceUnverified
   };
@@ -2122,12 +2183,24 @@ export function evaluateStandaloneSnapshot(
     }
   }
 
+  const savedStandaloneHygieneFiles =
+    standalone?.evaluatedHygieneScope &&
+    manifest?.manifestToken &&
+    standalone.evaluatedHygieneScope.manifestToken === manifest.manifestToken
+      ? standalone.evaluatedHygieneScope.hygieneFiles
+      : [];
+  const effectiveHygieneFiles =
+    hygieneFiles !== undefined || savedStandaloneHygieneFiles.length > 0
+      ? [...new Set([...savedStandaloneHygieneFiles, ...(hygieneFiles ?? [])])]
+      : undefined;
+  const hygieneScopeHash = computeHygieneScopeHash(effectiveHygieneFiles);
+  const evidenceFingerprint = computeStandaloneEvidenceFingerprint(standalone);
   const hygieneReport = computeCurrentHygieneReport(
     workspacePath,
     state,
     effectiveConfig,
     manifest,
-    hygieneFiles
+    effectiveHygieneFiles
   );
   unmetConditions.push(...collectHygieneUnmetConditions(hygieneReport, effectiveConfig));
 
@@ -2136,14 +2209,18 @@ export function evaluateStandaloneSnapshot(
   const currentlyVerified = Boolean(
     readyToEvaluate &&
       lastVerified &&
+      !lastVerified.supersededAt &&
       manifest &&
       manifest.manifestToken &&
       lastVerified.manifestToken === manifest.manifestToken &&
       lastVerified.revisionId === manifest.revisionId &&
       lastVerified.workspaceDigest === manifest.workspaceDigest &&
       lastVerified.artifactDigest === manifest.artifactDigest &&
-      lastVerified.configPolicyHash === effectivePolicyHash
+      lastVerified.configPolicyHash === effectivePolicyHash &&
+      (!lastVerified.evidenceFingerprint || lastVerified.evidenceFingerprint === evidenceFingerprint) &&
+      (!lastVerified.hygieneScopeHash || lastVerified.hygieneScopeHash === hygieneScopeHash)
   );
+  const visualApplicableSatisfied = !state.hasUi || Boolean(vis?.applicable);
 
   return {
     activeHold,
@@ -2151,6 +2228,9 @@ export function evaluateStandaloneSnapshot(
     currentWorkspace,
     workspaceMatchesManifest,
     hygieneReport,
+    effectiveHygieneFiles,
+    hygieneScopeHash,
+    evidenceFingerprint,
     unmetConditions,
     readyToEvaluate,
     currentlyVerified,
@@ -2160,6 +2240,7 @@ export function evaluateStandaloneSnapshot(
     edgeCasesEvidenceFilesValid: edgeEvidenceFilesValid,
     visualAccepted: Boolean(manifest?.manifestToken && vis && vis.manifestToken === manifest.manifestToken),
     visualEvidenceFilesValid: visEvidenceFilesValid,
+    visualApplicableSatisfied,
     visualRubricPassed: Boolean(vis && getFailedVisualRubricDimensions(vis.rubric).length === 0),
     visualSurfaceUnverified: Boolean(vis && isUnverifiedVisualSurface(vis.surface))
   };
@@ -2365,6 +2446,7 @@ export function buildCompactStatus(state: ProjectState, paths: ProjectPaths): Re
           visualQaPassed: Boolean(
             standaloneEval?.visualAccepted &&
               standaloneEval?.visualEvidenceFilesValid &&
+              standaloneEval?.visualApplicableSatisfied &&
               standaloneEval?.visualRubricPassed &&
               !standaloneEval?.visualSurfaceUnverified &&
               state.standaloneReview.visualQa?.passed

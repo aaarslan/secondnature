@@ -465,7 +465,7 @@ export function buildCodexBundle(options: BuildOptions = {}): BuildResult {
   const methodologyDir = path.resolve(options.methodologyDir ?? path.join(repoRoot, 'packages', 'methodology'));
   const assetsDir = path.resolve(options.assetsDir ?? path.join(repoRoot, 'assets'));
   const outputDir = path.resolve(options.outputDir ?? getDefaultBundleOutputDir());
-  const version = options.version ?? pkgMeta.version ?? '0.1.5';
+  const version = options.version ?? pkgMeta.version ?? '0.1.6';
   const marketplaceName = normalizeMarketplaceName(options.marketplaceName) ?? MARKETPLACE_DEFAULT_NAME;
 
   const manifestPath = path.join(methodologyDir, 'manifest.json');

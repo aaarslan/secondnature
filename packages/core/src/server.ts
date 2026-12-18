@@ -23,7 +23,7 @@ import {
 import { SecondnatureError } from './types.js';
 
 export const SERVER_NAME = 'secondnature-core';
-export const SERVER_VERSION = '0.1.5';
+export const SERVER_VERSION = '0.1.6';
 
 function okResult(payload: Record<string, unknown>): CallToolResult {
   return {

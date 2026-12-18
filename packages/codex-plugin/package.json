@@ -1,6 +1,6 @@
 {
   "name": "@secondnature/codex-plugin",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "license": "MIT",
   "type": "module",
   "main": "./dist/index.js",
@@ -22,7 +22,7 @@
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "^1.25.0",
-    "@secondnature/core": "0.1.5",
+    "@secondnature/core": "0.1.6",
     "@types/node": "^22.10.0",
     "typescript": "^5.8.0"
   }

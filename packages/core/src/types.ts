@@ -282,12 +282,14 @@ export interface ArtifactIssue {
 }
 
 export interface SnapshotDiffBase {
+  workspaceDigest?: string;
   isGitRepo: boolean;
   gitWorktreeRoot?: string;
   workspaceSubpath?: string;
   gitHead?: string;
   headTree?: string;
   dirtyFileHashes?: Record<string, string>;
+  stagedIndexEntries?: Record<string, string>;
   workspaceFileHashes?: Record<string, string>;
   declaredChangedHashes?: Record<string, string>;
   artifactHashes: Record<string, string>;
@@ -304,6 +306,7 @@ export interface DeliverySnapshot {
   dirty: boolean;
   dirtyPaths: string[];
   dirtyFileHashes?: Record<string, string>;
+  stagedIndexEntries?: Record<string, string>;
   workspaceFileHashes?: Record<string, string>;
   declaredChangedHashes?: Record<string, string>;
   artifactHashes: Record<string, string>;
@@ -338,6 +341,11 @@ export interface DeliveryManifest {
   recordedAt: string;
 }
 
+export interface EvaluatedHygieneScope {
+  manifestToken: string;
+  hygieneFiles: string[];
+}
+
 export interface VerifiedDeliveryRecord {
   runId?: string;
   manifestToken?: string;
@@ -348,6 +356,10 @@ export interface VerifiedDeliveryRecord {
   artifactDigest?: string;
   gitHead?: string;
   configPolicyHash?: string;
+  evidenceFingerprint?: string;
+  hygieneScopeHash?: string;
+  supersededAt?: string;
+  supersededReason?: string;
   verifiedAt: string;
 }
 
@@ -464,6 +476,7 @@ export interface StandaloneReviewState {
   visualQa?: VisualQaEvidence;
   lastHygieneReport?: HygieneReport;
   lastVerifiedEvaluation?: VerifiedDeliveryRecord;
+  evaluatedHygieneScope?: EvaluatedHygieneScope;
   updatedAt: string;
 }
 
@@ -527,6 +540,7 @@ export interface ProjectState {
   targetedReopen?: TargetedReopenState;
   standaloneReview?: StandaloneReviewState;
   lastVerifiedDelivery?: VerifiedDeliveryRecord;
+  evaluatedHygieneScope?: EvaluatedHygieneScope;
   lastHygieneReport?: HygieneReport;
   totalWorkersClaimed: number;
   totalProjectReopens: number;

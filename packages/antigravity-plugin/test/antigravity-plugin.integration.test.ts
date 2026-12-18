@@ -134,7 +134,7 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
     const temp = makeTempRoot('sn-agy-bundle-');
     try {
       const result = buildAntigravityBundle({ outputDir: temp.dir });
-      assert.equal(result.version, '0.1.5');
+      assert.equal(result.version, '0.1.6');
       assert.deepEqual(result.skills, [...EXPECTED_SKILL_NAMES]);
       assert.deepEqual(result.agents, EXPECTED_AGENTS);
       assert.equal(result.agents.length, 14);
@@ -153,7 +153,7 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
       assert.equal(pluginJson.$schema, PLUGIN_SCHEMA_URL);
       assert.equal(pluginJson.name, PLUGIN_NAME);
       assert.equal(pluginJson.displayName, 'Secondnature');
-      assert.equal(pluginJson.version, '0.1.5');
+      assert.equal(pluginJson.version, '0.1.6');
       assert.equal(pluginJson.logo, PLUGIN_LOGO);
       assert.equal(pluginJson.license, 'MIT');
       assert.equal(pluginJson.homepage, 'https://secondnature.dev');
@@ -1421,7 +1421,7 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
       });
       const bundleV2 = buildAntigravityBundle({
         outputDir: path.join(temp.dir, 'b-v2'),
-        version: '0.1.5',
+        version: '0.1.6',
         runAgyValidate: false
       });
 
@@ -1525,7 +1525,7 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
         bundleDir: bundleV2.pluginDir,
         runAgyValidate: false
       });
-      assert.equal(symHomeInstall.version, '0.1.5');
+      assert.equal(symHomeInstall.version, '0.1.6');
       assert.equal(runDoctor({ mode: 'global', targetDir: symlinkedHome, runAgyValidate: false }).status, 'available');
 
       const symSegHost = path.join(temp.dir, 'sym-seg-host');
@@ -1602,11 +1602,11 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
             bundleDir: bundleV2.pluginDir,
             runAgyValidate: false
           });
-          assert.equal(upgraded.version, '0.1.5');
+          assert.equal(upgraded.version, '0.1.6');
           const installedManifest = JSON.parse(
             fs.readFileSync(path.join(upgraded.pluginDir, 'plugin.json'), 'utf8')
           ) as { version: string };
-          assert.equal(installedManifest.version, '0.1.5');
+          assert.equal(installedManifest.version, '0.1.6');
         } finally {
           const pluginsParent = path.dirname(v1Installed.pluginDir);
           for (const entry of fs.readdirSync(pluginsParent)) {

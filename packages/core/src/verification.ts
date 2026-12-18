@@ -181,7 +181,11 @@ function handleStandaloneVerifyDelivery(
       recordedAt: now
     };
     standalone.deliveryManifest = manifest;
-    standalone.lastVerifiedEvaluation = undefined;
+    standalone.evaluatedHygieneScope = undefined;
+    if (standalone.lastVerifiedEvaluation && !standalone.lastVerifiedEvaluation.supersededAt) {
+      standalone.lastVerifiedEvaluation.supersededAt = now;
+      standalone.lastVerifiedEvaluation.supersededReason = 'Superseded by a new standalone manifest.';
+    }
     standalone.updatedAt = now;
     state.standaloneReview = standalone;
     saveProjectState(paths, state);
@@ -254,7 +258,10 @@ function handleStandaloneVerifyDelivery(
       recordedAt: now
     };
     standalone.finalReviews[input.review.reviewType] = evidence;
-    standalone.lastVerifiedEvaluation = undefined;
+    if (standalone.lastVerifiedEvaluation && !standalone.lastVerifiedEvaluation.supersededAt) {
+      standalone.lastVerifiedEvaluation.supersededAt = now;
+      standalone.lastVerifiedEvaluation.supersededReason = 'Superseded by updated standalone review evidence.';
+    }
     standalone.updatedAt = now;
     state.standaloneReview = standalone;
     saveProjectState(paths, state);
@@ -306,7 +313,7 @@ function handleStandaloneVerifyDelivery(
     }
 
     const passed = !input.visualQa.applicable
-      ? true
+      ? !state.hasUi
       : !isUnverifiedVisualSurface(input.visualQa.surface) &&
         getFailedVisualRubricDimensions(input.visualQa.rubric).length === 0;
     const evidenceFileHashes = captureEvidenceFileHashes(workspacePath, input.visualQa.evidenceFiles);
@@ -323,7 +330,10 @@ function handleStandaloneVerifyDelivery(
       passed,
       recordedAt: now
     };
-    standalone.lastVerifiedEvaluation = undefined;
+    if (standalone.lastVerifiedEvaluation && !standalone.lastVerifiedEvaluation.supersededAt) {
+      standalone.lastVerifiedEvaluation.supersededAt = now;
+      standalone.lastVerifiedEvaluation.supersededReason = 'Superseded by updated standalone visual QA evidence.';
+    }
     standalone.updatedAt = now;
     state.standaloneReview = standalone;
     saveProjectState(paths, state);
@@ -342,6 +352,10 @@ function handleStandaloneVerifyDelivery(
   const evaluated = evaluateStandaloneSnapshot(workspacePath, state, effectiveConfig, input.hygieneFiles);
   const manifest = evaluated.manifest;
   standalone.lastHygieneReport = evaluated.hygieneReport;
+  standalone.evaluatedHygieneScope =
+    evaluated.effectiveHygieneFiles && evaluated.effectiveHygieneFiles.length > 0 && manifest?.manifestToken
+      ? { manifestToken: manifest.manifestToken, hygieneFiles: [...evaluated.effectiveHygieneFiles] }
+      : undefined;
   if (evaluated.readyToEvaluate && manifest) {
     standalone.lastVerifiedEvaluation = {
       runId: state.runId,
@@ -351,10 +365,14 @@ function handleStandaloneVerifyDelivery(
       artifactDigest: manifest.artifactDigest,
       gitHead: manifest.gitHead,
       configPolicyHash: computeConfigPolicyHash(effectiveConfig),
+      evidenceFingerprint: evaluated.evidenceFingerprint,
+      hygieneScopeHash: evaluated.hygieneScopeHash,
       verifiedAt: now
     };
-  } else {
-    standalone.lastVerifiedEvaluation = undefined;
+  } else if (standalone.lastVerifiedEvaluation && !standalone.lastVerifiedEvaluation.supersededAt) {
+    standalone.lastVerifiedEvaluation.supersededAt = now;
+    standalone.lastVerifiedEvaluation.supersededReason =
+      evaluated.unmetConditions[0] ?? 'Standalone evaluation returned REVIEW_OPEN.';
   }
   standalone.updatedAt = now;
   state.standaloneReview = standalone;
@@ -613,6 +631,11 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
         recordedAt: now
       };
       state.deliveryManifest = manifest;
+      state.evaluatedHygieneScope = undefined;
+      if (state.lastVerifiedDelivery && !state.lastVerifiedDelivery.supersededAt) {
+        state.lastVerifiedDelivery.supersededAt = now;
+        state.lastVerifiedDelivery.supersededReason = 'Superseded by a new delivery manifest.';
+      }
       demoteVerifiedTickets(state, now);
       state.phase = 'TESTING';
       saveProjectState(paths, state);
@@ -771,6 +794,10 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
           state.phase = 'FINAL_REVIEW';
         }
       }
+      if (state.lastVerifiedDelivery && !state.lastVerifiedDelivery.supersededAt) {
+        state.lastVerifiedDelivery.supersededAt = now;
+        state.lastVerifiedDelivery.supersededReason = 'Superseded by updated end-of-phase test evidence.';
+      }
       saveProjectState(paths, state);
       return {
         recorded: 'tests',
@@ -927,6 +954,10 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
       ) {
         state.phase = 'VISUAL_QA';
       }
+      if (state.lastVerifiedDelivery && !state.lastVerifiedDelivery.supersededAt) {
+        state.lastVerifiedDelivery.supersededAt = now;
+        state.lastVerifiedDelivery.supersededReason = `Superseded by updated ${evidence.reviewType} review evidence.`;
+      }
       saveProjectState(paths, state);
       return {
         recorded: 'review',
@@ -1042,6 +1073,10 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
         recordedAt: now
       };
       state.visualQa = evidence;
+      if (state.lastVerifiedDelivery && !state.lastVerifiedDelivery.supersededAt) {
+        state.lastVerifiedDelivery.supersededAt = now;
+        state.lastVerifiedDelivery.supersededReason = 'Superseded by updated visual QA evidence.';
+      }
       saveProjectState(paths, state);
       return {
         recorded: 'visual_qa',
@@ -1058,6 +1093,10 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
     const manifest = state.deliveryManifest;
     const nonWithdrawn = state.tickets.filter((t) => t.status !== 'WITHDRAWN');
     state.lastHygieneReport = hygieneReport;
+    state.evaluatedHygieneScope =
+      evaluated.effectiveHygieneFiles && evaluated.effectiveHygieneFiles.length > 0 && manifest?.manifestToken
+        ? { manifestToken: manifest.manifestToken, hygieneFiles: [...evaluated.effectiveHygieneFiles] }
+        : undefined;
 
     if (readyToEvaluate) {
       for (const ticket of nonWithdrawn) {
@@ -1084,6 +1123,8 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
           artifactDigest: manifest.artifactDigest,
           gitHead: manifest.gitHead,
           configPolicyHash: computeConfigPolicyHash(effectiveConfig),
+          evidenceFingerprint: evaluated.evidenceFingerprint,
+          hygieneScopeHash: evaluated.hygieneScopeHash,
           verifiedAt: now
         };
       }
@@ -1131,6 +1172,11 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
         state.phase = 'UNVERIFIED';
       }
       demoteVerifiedTickets(state, now);
+    }
+    if (state.lastVerifiedDelivery && !state.lastVerifiedDelivery.supersededAt) {
+      state.lastVerifiedDelivery.supersededAt = now;
+      state.lastVerifiedDelivery.supersededReason =
+        evaluated.unmetConditions[0] ?? 'Delivery evaluation returned OPEN.';
     }
     saveProjectState(paths, state);
     const receipt = computeProjectDeliveryReceipt(
@@ -1192,6 +1238,7 @@ function computeProjectDeliveryReceipt(
       hygieneReport: evaluated.hygieneReport,
       unmetConditions: evaluated.unmetConditions,
       proposalApproved: false,
+      previewIntegrityValid: false,
       proposalHash: null,
       previewHash: null,
       testsCurrent: false,
@@ -1205,6 +1252,7 @@ function computeProjectDeliveryReceipt(
       visualAccepted: evaluated.visualAccepted,
       visualCarriedOver: false,
       visualEvidenceFilesValid: evaluated.visualEvidenceFilesValid,
+      visualApplicableSatisfied: evaluated.visualApplicableSatisfied,
       visualRubricPassed: evaluated.visualRubricPassed,
       visualSurfaceUnverified: evaluated.visualSurfaceUnverified,
       tests: undefined,
@@ -1235,6 +1283,7 @@ function computeProjectDeliveryReceipt(
     hygieneReport: evaluated.hygieneReport,
     unmetConditions: evaluated.unmetConditions,
     proposalApproved: evaluated.proposalApproved,
+    previewIntegrityValid: evaluated.previewIntegrityValid,
     proposalHash: evaluated.latestProposal?.proposalHash ?? null,
     previewHash: evaluated.latestProposal?.previewHash ?? null,
     testsCurrent: evaluated.testsCurrent,
@@ -1248,6 +1297,7 @@ function computeProjectDeliveryReceipt(
     visualAccepted: evaluated.visualAccepted,
     visualCarriedOver: evaluated.visualCarriedOver,
     visualEvidenceFilesValid: evaluated.visualEvidenceFilesValid,
+    visualApplicableSatisfied: evaluated.visualApplicableSatisfied,
     visualRubricPassed: evaluated.visualRubricPassed,
     visualSurfaceUnverified: evaluated.visualSurfaceUnverified,
     tests: state.endOfPhaseTests,

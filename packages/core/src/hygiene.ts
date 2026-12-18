@@ -1966,6 +1966,30 @@ export function captureDeliverySnapshot(
     for (const gitRel of dirtyPaths) {
       dirtyFileHashes[gitRel] = hashWorkspacePathForDigest(path.join(gitCtx.topLevel, gitRel));
     }
+    const stagedIndexEntries: Record<string, string> = {};
+    if (indexRaw) {
+      const tokens = indexRaw.split('\0');
+      if (gitHead) {
+        for (let i = 0; i + 1 < tokens.length; i += 2) {
+          const meta = tokens[i];
+          const gitRel = tokens[i + 1];
+          if (meta && gitRel) {
+            stagedIndexEntries[gitRel] = meta;
+          }
+        }
+      } else {
+        for (const entry of tokens) {
+          const tabIdx = entry.indexOf('\t');
+          if (tabIdx > 0) {
+            const meta = entry.slice(0, tabIdx);
+            const gitRel = entry.slice(tabIdx + 1);
+            if (gitRel) {
+              stagedIndexEntries[gitRel] = meta;
+            }
+          }
+        }
+      }
+    }
     const digest = sha256Hex(
       JSON.stringify({
         mode: 'git',
@@ -1990,6 +2014,7 @@ export function captureDeliverySnapshot(
       dirty: dirtyPaths.length > 0,
       dirtyPaths,
       dirtyFileHashes,
+      stagedIndexEntries,
       declaredChangedHashes,
       artifactHashes,
       artifactIssues,

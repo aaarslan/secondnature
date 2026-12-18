@@ -162,26 +162,40 @@ export function resolveSelectedHosts(
   return [...env.detectedHosts];
 }
 
+function quoteShellArg(value: string): string {
+  if (/^[A-Za-z0-9_./:@%+=,-]+$/.test(value)) {
+    return value;
+  }
+  return `'${value.replace(/'/g, "'\\''")}'`;
+}
+
 function buildCodexNextSteps(
   scope: UnifiedScope,
   targetDir: string,
   marketplaceName: string,
-  hasCodexCli: boolean
+  hasCodexCli: boolean,
+  action: 'install' | 'upgrade' | 'doctor' = 'install'
 ): string[] {
+  const quotedTarget = quoteShellArg(targetDir);
+  const pluginRef = quoteShellArg(`secondnature@${marketplaceName}`);
+  const prefix =
+    action === 'upgrade'
+      ? 'Refresh Codex active plugin cache (required for Codex CLI to switch from the previous cached version)'
+      : 'Activate in Codex CLI';
   if (scope === 'personal') {
     return hasCodexCli
       ? [
-          `Activate in Codex CLI: codex plugin add secondnature@${marketplaceName}`,
+          `${prefix}: codex plugin add ${pluginRef}`,
           'Or restart/refresh the ChatGPT / Codex desktop app plugin picker.'
         ]
       : ['Restart or refresh the ChatGPT / Codex desktop app and enable Secondnature in the local plugin picker.'];
   }
   return hasCodexCli
     ? [
-        `Activate in Codex CLI: codex plugin marketplace add ${targetDir} && codex plugin add secondnature@${marketplaceName}`,
-        `Or open ${targetDir} in the ChatGPT / Codex desktop app and enable Secondnature.`
+        `${prefix}: codex plugin marketplace add ${quotedTarget} && codex plugin add ${pluginRef}`,
+        `Or open ${quotedTarget} in the ChatGPT / Codex desktop app and enable Secondnature.`
       ]
-    : [`Open ${targetDir} in the ChatGPT / Codex desktop app and enable Secondnature from its local plugin picker.`];
+    : [`Open ${quotedTarget} in the ChatGPT / Codex desktop app and enable Secondnature from its local plugin picker.`];
 }
 
 function buildAntigravityNextSteps(customizationLink: string): string[] {
@@ -282,7 +296,7 @@ export function executeUnifiedAction(
             scope,
             result: run.parsed,
             doctor: doc,
-            nextSteps: buildCodexNextSteps(scope, targetDir, resolvedMarket, Boolean(env.hosts.codex.binaryPath)),
+            nextSteps: buildCodexNextSteps(scope, targetDir, resolvedMarket, Boolean(env.hosts.codex.binaryPath), action),
             ...(!ok
               ? {
                   error:
@@ -313,7 +327,9 @@ export function executeUnifiedAction(
             scope,
             result: run.parsed,
             nextSteps: env.hosts.codex.binaryPath
-              ? [`Optionally unregister in Codex CLI: codex plugin remove secondnature@${resolvedMarket}`]
+              ? [
+                  `Remove Codex active cache and enabled setting: codex plugin remove ${quoteShellArg(`secondnature@${resolvedMarket}`)}`
+                ]
               : ['Restart or refresh the ChatGPT / Codex desktop app to refresh the local plugin list.']
           });
         } else {
@@ -331,7 +347,8 @@ export function executeUnifiedAction(
                   scope,
                   targetDir,
                   doc?.marketplaceName ?? fallbackMarketplaceName,
-                  Boolean(env.hosts.codex.binaryPath)
+                  Boolean(env.hosts.codex.binaryPath),
+                  'doctor'
                 )
               : ['Run "npx @secondnature/cli install --host codex" to install or repair the Codex plugin.'],
             ...(!ok

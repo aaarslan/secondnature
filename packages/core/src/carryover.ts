@@ -51,12 +51,14 @@ const MONOREPO_CONTAINER_SEGMENTS = new Set<string>(['packages', 'apps', 'servic
 
 export function toSnapshotDiffBase(snapshot: DeliverySnapshot): SnapshotDiffBase {
   return {
+    workspaceDigest: snapshot.digest,
     isGitRepo: snapshot.isGitRepo,
     ...(snapshot.gitWorktreeRoot ? { gitWorktreeRoot: snapshot.gitWorktreeRoot } : {}),
     ...(snapshot.workspaceSubpath !== undefined ? { workspaceSubpath: snapshot.workspaceSubpath } : {}),
     ...(snapshot.gitHead ? { gitHead: snapshot.gitHead } : {}),
     ...(snapshot.headTree ? { headTree: snapshot.headTree } : {}),
     ...(snapshot.dirtyFileHashes ? { dirtyFileHashes: { ...snapshot.dirtyFileHashes } } : {}),
+    ...(snapshot.stagedIndexEntries ? { stagedIndexEntries: { ...snapshot.stagedIndexEntries } } : {}),
     ...(snapshot.workspaceFileHashes ? { workspaceFileHashes: { ...snapshot.workspaceFileHashes } } : {}),
     ...(snapshot.declaredChangedHashes ? { declaredChangedHashes: { ...snapshot.declaredChangedHashes } } : {}),
     artifactHashes: { ...snapshot.artifactHashes }
@@ -184,6 +186,9 @@ export function computeSnapshotDiff(
     for (const p of diffHashMaps(prior.dirtyFileHashes, current.dirtyFileHashes)) {
       gitChanged.add(p);
     }
+    for (const p of diffHashMaps(prior.stagedIndexEntries, current.stagedIndexEntries)) {
+      gitChanged.add(p);
+    }
 
     const subpath = (current.workspaceSubpath ?? '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
     const changedWorkspace = new Set<string>();
@@ -200,11 +205,17 @@ export function computeSnapshotDiff(
         outsideWorkspace.add(norm);
       }
     }
-    for (const [declared, priorHash] of Object.entries(prior.declaredChangedHashes ?? {})) {
-      const currentDeclaredHash = current.declaredChangedHashes?.[declared];
-      const effectiveCurrentHash =
-        currentDeclaredHash ?? hashWorkspacePathForDigest(path.resolve(workspacePath, declared));
-      if (effectiveCurrentHash !== priorHash) {
+    const priorDeclared = prior.declaredChangedHashes ?? {};
+    const currentDeclared = current.declaredChangedHashes ?? {};
+    const allDeclaredPaths = new Set<string>([...Object.keys(priorDeclared), ...Object.keys(currentDeclared)]);
+    for (const declared of allDeclaredPaths) {
+      const hasPrior = Object.prototype.hasOwnProperty.call(priorDeclared, declared);
+      const priorHash = priorDeclared[declared];
+      const currentHash = currentDeclared[declared];
+      const changed = hasPrior
+        ? (currentHash ?? hashWorkspacePathForDigest(path.resolve(workspacePath, declared))) !== priorHash
+        : true;
+      if (changed) {
         const norm = declared.replace(/\\/g, '/').replace(/^\.\//, '');
         if (norm.startsWith('..') || path.posix.isAbsolute(norm)) {
           outsideWorkspace.add(norm);
@@ -214,10 +225,30 @@ export function computeSnapshotDiff(
       }
     }
 
+    const changedWorkspacePaths = [...changedWorkspace].sort();
+    const outsideWorkspacePaths = [...outsideWorkspace].sort();
+    if (
+      prior.workspaceDigest &&
+      current.workspaceDigest &&
+      prior.workspaceDigest !== current.workspaceDigest &&
+      changedWorkspacePaths.length === 0 &&
+      outsideWorkspacePaths.length === 0 &&
+      changedArtifactPaths.length === 0
+    ) {
+      return {
+        computable: false,
+        reason:
+          'Workspace digest changed between manifests without an attributable eligible file diff; targeted carryover revoked.',
+        changedWorkspacePaths: [],
+        outsideWorkspacePaths: [],
+        changedArtifactPaths: []
+      };
+    }
+
     return {
       computable: true,
-      changedWorkspacePaths: [...changedWorkspace].sort(),
-      outsideWorkspacePaths: [...outsideWorkspace].sort(),
+      changedWorkspacePaths,
+      outsideWorkspacePaths,
       changedArtifactPaths
     };
   }
@@ -233,18 +264,41 @@ export function computeSnapshotDiff(
   }
 
   const changedWorkspace = new Set<string>(diffHashMaps(prior.workspaceFileHashes, current.workspaceFileHashes));
-  for (const [declared, priorHash] of Object.entries(prior.declaredChangedHashes ?? {})) {
-    const currentDeclaredHash = current.declaredChangedHashes?.[declared];
-    const effectiveCurrentHash =
-      currentDeclaredHash ?? hashWorkspacePathForDigest(path.resolve(workspacePath, declared));
-    if (effectiveCurrentHash !== priorHash) {
+  const priorDeclaredNonGit = prior.declaredChangedHashes ?? {};
+  const currentDeclaredNonGit = current.declaredChangedHashes ?? {};
+  for (const declared of new Set<string>([...Object.keys(priorDeclaredNonGit), ...Object.keys(currentDeclaredNonGit)])) {
+    const hasPrior = Object.prototype.hasOwnProperty.call(priorDeclaredNonGit, declared);
+    const priorHash = priorDeclaredNonGit[declared];
+    const currentHash = currentDeclaredNonGit[declared];
+    const changed = hasPrior
+      ? (currentHash ?? hashWorkspacePathForDigest(path.resolve(workspacePath, declared))) !== priorHash
+      : true;
+    if (changed) {
       changedWorkspace.add(declared.replace(/\\/g, '/').replace(/^\.\//, ''));
     }
   }
 
+  const changedWorkspacePaths = [...changedWorkspace].sort();
+  if (
+    prior.workspaceDigest &&
+    current.workspaceDigest &&
+    prior.workspaceDigest !== current.workspaceDigest &&
+    changedWorkspacePaths.length === 0 &&
+    changedArtifactPaths.length === 0
+  ) {
+    return {
+      computable: false,
+      reason:
+        'Workspace digest changed between manifests without an attributable eligible file diff; targeted carryover revoked.',
+      changedWorkspacePaths: [],
+      outsideWorkspacePaths: [],
+      changedArtifactPaths: []
+    };
+  }
+
   return {
     computable: true,
-    changedWorkspacePaths: [...changedWorkspace].sort(),
+    changedWorkspacePaths,
     outsideWorkspacePaths: [],
     changedArtifactPaths
   };

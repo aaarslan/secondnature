@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="light dark">
   <script>try{const s=localStorage.getItem('color-scheme');if(s==='light'||s==='dark')document.querySelector('meta[name="color-scheme"]').content=s;}catch{}</script>
   <title>Install &amp; Maintenance — Secondnature</title>
-  <meta name="description" content="Install Secondnature in one command with @secondnature/cli, verify v0.1.5 checksum release archives, build from source, upgrade, recover, or uninstall cleanly.">
+  <meta name="description" content="Install Secondnature in one command with @secondnature/cli, verify v0.1.6 checksum release archives, build from source, upgrade, recover, or uninstall cleanly.">
   <link rel="canonical" href="https://secondnature.dev/install">
   <link rel="icon" type="image/svg+xml" href="/assets/icon.svg">
   <link rel="apple-touch-icon" href="/assets/icon.png">
@@ -57,7 +57,7 @@
     <section class="section section-alt" id="quick-cli" aria-labelledby="quick-cli-heading">
       <div class="container">
         <div class="section-head">
-          <p class="eyebrow">Install &amp; Maintenance · v0.1.5</p>
+          <p class="eyebrow">Install &amp; Maintenance · v0.1.6</p>
           <h1 id="quick-cli-heading" class="install-page-title">One-command CLI, verified ZIPs, or build from source.</h1>
           <p>
             Auto-detect Local Codex and Google Antigravity with zero runtime dependencies, or use the manual SHA-256 verified release archive routes below. Existing plugins, marketplace entries, <code>~/.gemini/config/config.json</code>, <code>SECONDNATURE.md</code>, and private project records are strictly preserved.
@@ -127,6 +127,9 @@
                 </span>
               </div>
               <pre role="region" aria-labelledby="cli-upgrade-label" tabindex="0"><code id="cmd-install-page-upgrade">npx @secondnature/cli upgrade</code></pre>
+              <p class="install-step-note">
+                After upgrading on Codex CLI, run the printed <code>codex plugin add secondnature@&lt;marketplace&gt;</code> command so Codex switches its active plugin cache to the new version.
+              </p>
             </div>
 
             <div class="install-step">
@@ -147,7 +150,7 @@
               </div>
               <pre role="region" aria-labelledby="cli-uninstall-label" tabindex="0"><code id="cmd-install-page-uninstall">npx @secondnature/cli uninstall</code></pre>
               <p class="install-step-note">
-                Preserves unrelated plugins, marketplace entries, <code>~/.gemini/config/config.json</code>, <code>SECONDNATURE.md</code>, and private project records. To remove a project-scoped install, pass both <code>--scope project --target-dir /path/to/repo</code> explicitly.
+                Preserves unrelated plugins, marketplace entries, <code>~/.gemini/config/config.json</code>, <code>SECONDNATURE.md</code>, and private project records. On Codex CLI, follow up with the printed <code>codex plugin remove secondnature@&lt;marketplace&gt;</code> command to clear Codex’s cached plugin and enabled setting. To remove a project-scoped install, pass both <code>--scope project --target-dir /path/to/repo</code> explicitly.
               </p>
             </div>
           </div>
@@ -166,15 +169,15 @@
 
         <div class="release-bar">
           <div>
-            <h3>Download verified v0.1.5 release archives</h3>
+            <h3>Download verified v0.1.6 release archives</h3>
             <p>
-              Each <a href="https://github.com/aaarslan/secondnature/releases/tag/v0.1.5" target="_blank" rel="noopener noreferrer"><code>v0.1.5</code></a> ZIP includes the bundled stdio MCP runtime and standalone <code>cli/cli.js</code> installer and doctor — no source checkout required.
+              Each <a href="https://github.com/aaarslan/secondnature/releases/tag/v0.1.6" target="_blank" rel="noopener noreferrer"><code>v0.1.6</code></a> ZIP includes the bundled stdio MCP runtime and standalone <code>cli/cli.js</code> installer and doctor — no source checkout required.
             </p>
           </div>
           <div class="release-bar-actions">
-            <a class="btn btn-primary btn-sm" href="https://github.com/aaarslan/secondnature/releases/download/v0.1.5/secondnature-codex-v0.1.5.zip" target="_blank" rel="noopener noreferrer">Codex ZIP (v0.1.5)</a>
-            <a class="btn btn-primary btn-sm" href="https://github.com/aaarslan/secondnature/releases/download/v0.1.5/secondnature-antigravity-v0.1.5.zip" target="_blank" rel="noopener noreferrer">Antigravity ZIP (v0.1.5)</a>
-            <a class="btn btn-secondary btn-sm" href="https://github.com/aaarslan/secondnature/releases/download/v0.1.5/SHA256SUMS.txt" target="_blank" rel="noopener noreferrer">SHA256SUMS.txt</a>
+            <a class="btn btn-primary btn-sm" href="https://github.com/aaarslan/secondnature/releases/download/v0.1.6/secondnature-codex-v0.1.6.zip" target="_blank" rel="noopener noreferrer">Codex ZIP (v0.1.6)</a>
+            <a class="btn btn-primary btn-sm" href="https://github.com/aaarslan/secondnature/releases/download/v0.1.6/secondnature-antigravity-v0.1.6.zip" target="_blank" rel="noopener noreferrer">Antigravity ZIP (v0.1.6)</a>
+            <a class="btn btn-secondary btn-sm" href="https://github.com/aaarslan/secondnature/releases/download/v0.1.6/SHA256SUMS.txt" target="_blank" rel="noopener noreferrer">SHA256SUMS.txt</a>
           </div>
         </div>
 
@@ -189,7 +192,7 @@
               <div class="panel-card">
                 <div class="subtabs-shell" data-tabs="codex-route">
                   <div class="tablist" role="tablist" focusgroup="tablist nomemory" aria-label="Codex installation route">
-                    <button type="button" role="tab" id="codex-release-tab" aria-selected="true" focusgroupstart>Install from a release (v0.1.5)</button>
+                    <button type="button" role="tab" id="codex-release-tab" aria-selected="true" focusgroupstart>Install from a release (v0.1.6)</button>
                     <button type="button" role="tab" id="codex-source-tab" aria-selected="false">Build from source</button>
                   </div>
 
@@ -217,8 +220,8 @@
                               <span class="copy-tip" role="status"></span>
                             </span>
                           </div>
-                          <pre role="region" aria-labelledby="codex-rel-verify-label" tabindex="0"><code id="cmd-codex-rel-verify">( FILE="secondnature-codex-v0.1.5.zip" &amp;&amp;
-  DIR="./secondnature-codex-v0.1.5" &amp;&amp;
+                          <pre role="region" aria-labelledby="codex-rel-verify-label" tabindex="0"><code id="cmd-codex-rel-verify">( FILE="secondnature-codex-v0.1.6.zip" &amp;&amp;
+  DIR="./secondnature-codex-v0.1.6" &amp;&amp;
   ENTRY="$(awk -v f="$FILE" '{sub(/\r$/,"")} NF==2 &amp;&amp; length($1)==64 &amp;&amp; $1~/^[0-9a-fA-F]+$/ &amp;&amp; $2==f {c++; line=$0} END {if (c==1) print line; else exit 1}' SHA256SUMS.txt)" &amp;&amp;
   test -f "$FILE" &amp;&amp; test ! -e "$DIR" &amp;&amp; test ! -L "$DIR" &amp;&amp;
   { if command -v shasum &gt;/dev/null 2&gt;&amp;1; then printf '%s\n' "$ENTRY" | shasum -a 256 -c -; elif command -v sha256sum &gt;/dev/null 2&gt;&amp;1; then printf '%s\n' "$ENTRY" | sha256sum -c -; else echo "Missing shasum or sha256sum" &gt;&amp;2; exit 1; fi; } &amp;&amp;
@@ -255,7 +258,7 @@
                                       <span class="copy-tip" role="status"></span>
                                     </span>
                                   </div>
-                                  <pre role="region" aria-labelledby="codex-rel-personal-install-label" tabindex="0"><code id="cmd-codex-rel-personal-install">node ./secondnature-codex-v0.1.5/cli/cli.js install --mode personal --marketplace-name secondnature --with-agents</code></pre>
+                                  <pre role="region" aria-labelledby="codex-rel-personal-install-label" tabindex="0"><code id="cmd-codex-rel-personal-install">node ./secondnature-codex-v0.1.6/cli/cli.js install --mode personal --marketplace-name secondnature --with-agents</code></pre>
                                 </div>
 
                                 <div class="install-step">
@@ -296,7 +299,7 @@
                                       <span class="copy-tip" role="status"></span>
                                     </span>
                                   </div>
-                                  <pre role="region" aria-labelledby="codex-rel-personal-doctor-label" tabindex="0"><code id="cmd-codex-rel-personal-doctor">node ./secondnature-codex-v0.1.5/cli/cli.js doctor --mode personal</code></pre>
+                                  <pre role="region" aria-labelledby="codex-rel-personal-doctor-label" tabindex="0"><code id="cmd-codex-rel-personal-doctor">node ./secondnature-codex-v0.1.6/cli/cli.js doctor --mode personal</code></pre>
                                 </div>
                               </div>
                             </div>
@@ -319,7 +322,7 @@
                                       <span class="copy-tip" role="status"></span>
                                     </span>
                                   </div>
-                                  <pre role="region" aria-labelledby="codex-rel-repo-install-label" tabindex="0"><code id="cmd-codex-rel-repo-install">node ./secondnature-codex-v0.1.5/cli/cli.js install --mode repo --target-dir /path/to/repo --marketplace-name secondnature --with-agents</code></pre>
+                                  <pre role="region" aria-labelledby="codex-rel-repo-install-label" tabindex="0"><code id="cmd-codex-rel-repo-install">node ./secondnature-codex-v0.1.6/cli/cli.js install --mode repo --target-dir /path/to/repo --marketplace-name secondnature --with-agents</code></pre>
                                   <p class="install-step-note">
                                     If you also maintain a personal Codex install, pass a distinct <code>--marketplace-name</code> (for example, <code>--marketplace-name secondnature-repo</code>) so both marketplaces coexist cleanly.
                                   </p>
@@ -363,7 +366,7 @@
                                       <span class="copy-tip" role="status"></span>
                                     </span>
                                   </div>
-                                  <pre role="region" aria-labelledby="codex-rel-repo-doctor-label" tabindex="0"><code id="cmd-codex-rel-repo-doctor">node ./secondnature-codex-v0.1.5/cli/cli.js doctor --mode repo --target-dir /path/to/repo</code></pre>
+                                  <pre role="region" aria-labelledby="codex-rel-repo-doctor-label" tabindex="0"><code id="cmd-codex-rel-repo-doctor">node ./secondnature-codex-v0.1.6/cli/cli.js doctor --mode repo --target-dir /path/to/repo</code></pre>
                                 </div>
                               </div>
                             </div>
@@ -472,7 +475,7 @@
               <div class="panel-card">
                 <div class="subtabs-shell" data-tabs="agy-route">
                   <div class="tablist" role="tablist" focusgroup="tablist nomemory" aria-label="Antigravity installation route">
-                    <button type="button" role="tab" id="agy-release-tab" aria-selected="true" focusgroupstart>Install from a release (v0.1.5)</button>
+                    <button type="button" role="tab" id="agy-release-tab" aria-selected="true" focusgroupstart>Install from a release (v0.1.6)</button>
                     <button type="button" role="tab" id="agy-source-tab" aria-selected="false">Build from source</button>
                   </div>
 
@@ -500,8 +503,8 @@
                               <span class="copy-tip" role="status"></span>
                             </span>
                           </div>
-                          <pre role="region" aria-labelledby="agy-rel-verify-label" tabindex="0"><code id="cmd-agy-rel-verify">( FILE="secondnature-antigravity-v0.1.5.zip" &amp;&amp;
-  DIR="./secondnature-antigravity-v0.1.5" &amp;&amp;
+                          <pre role="region" aria-labelledby="agy-rel-verify-label" tabindex="0"><code id="cmd-agy-rel-verify">( FILE="secondnature-antigravity-v0.1.6.zip" &amp;&amp;
+  DIR="./secondnature-antigravity-v0.1.6" &amp;&amp;
   ENTRY="$(awk -v f="$FILE" '{sub(/\r$/,"")} NF==2 &amp;&amp; length($1)==64 &amp;&amp; $1~/^[0-9a-fA-F]+$/ &amp;&amp; $2==f {c++; line=$0} END {if (c==1) print line; else exit 1}' SHA256SUMS.txt)" &amp;&amp;
   test -f "$FILE" &amp;&amp; test ! -e "$DIR" &amp;&amp; test ! -L "$DIR" &amp;&amp;
   { if command -v shasum &gt;/dev/null 2&gt;&amp;1; then printf '%s\n' "$ENTRY" | shasum -a 256 -c -; elif command -v sha256sum &gt;/dev/null 2&gt;&amp;1; then printf '%s\n' "$ENTRY" | sha256sum -c -; else echo "Missing shasum or sha256sum" &gt;&amp;2; exit 1; fi; } &amp;&amp;
@@ -538,7 +541,7 @@
                                       <span class="copy-tip" role="status"></span>
                                     </span>
                                   </div>
-                                  <pre role="region" aria-labelledby="agy-rel-global-install-label" tabindex="0"><code id="cmd-agy-rel-global-install">node ./secondnature-antigravity-v0.1.5/cli/cli.js install --mode global</code></pre>
+                                  <pre role="region" aria-labelledby="agy-rel-global-install-label" tabindex="0"><code id="cmd-agy-rel-global-install">node ./secondnature-antigravity-v0.1.6/cli/cli.js install --mode global</code></pre>
                                   <p class="install-step-note">
                                     Activate or toggle in Antigravity Customizations (<code>customization://secondnature</code>). Never modifies <code>~/.gemini/config/config.json</code>.
                                   </p>
@@ -560,7 +563,7 @@
                                       <span class="copy-tip" role="status"></span>
                                     </span>
                                   </div>
-                                  <pre role="region" aria-labelledby="agy-rel-global-doctor-label" tabindex="0"><code id="cmd-agy-rel-global-doctor">node ./secondnature-antigravity-v0.1.5/cli/cli.js doctor --mode global</code></pre>
+                                  <pre role="region" aria-labelledby="agy-rel-global-doctor-label" tabindex="0"><code id="cmd-agy-rel-global-doctor">node ./secondnature-antigravity-v0.1.6/cli/cli.js doctor --mode global</code></pre>
                                   <p class="install-step-note">
                                     Automatically runs <code>agy plugin validate --strict --json</code> when the optional <code>agy</code> CLI is installed (pass <code>--no-agy-validate</code> to skip).
                                   </p>
@@ -586,7 +589,7 @@
                                       <span class="copy-tip" role="status"></span>
                                     </span>
                                   </div>
-                                  <pre role="region" aria-labelledby="agy-rel-ws-install-label" tabindex="0"><code id="cmd-agy-rel-ws-install">node ./secondnature-antigravity-v0.1.5/cli/cli.js install --mode workspace --target-dir /path/to/repo</code></pre>
+                                  <pre role="region" aria-labelledby="agy-rel-ws-install-label" tabindex="0"><code id="cmd-agy-rel-ws-install">node ./secondnature-antigravity-v0.1.6/cli/cli.js install --mode workspace --target-dir /path/to/repo</code></pre>
                                   <p class="install-step-note">
                                     Refuses collisions with legacy v0.1.1 Codex repo directories, foreign plugins, or symlinks before mutating anything.
                                   </p>
@@ -608,7 +611,7 @@
                                       <span class="copy-tip" role="status"></span>
                                     </span>
                                   </div>
-                                  <pre role="region" aria-labelledby="agy-rel-ws-doctor-label" tabindex="0"><code id="cmd-agy-rel-ws-doctor">node ./secondnature-antigravity-v0.1.5/cli/cli.js doctor --mode workspace --target-dir /path/to/repo</code></pre>
+                                  <pre role="region" aria-labelledby="agy-rel-ws-doctor-label" tabindex="0"><code id="cmd-agy-rel-ws-doctor">node ./secondnature-antigravity-v0.1.6/cli/cli.js doctor --mode workspace --target-dir /path/to/repo</code></pre>
                                   <p class="install-step-note">
                                     Automatically runs <code>agy plugin validate --strict --json</code> when the optional <code>agy</code> CLI is installed (pass <code>--no-agy-validate</code> to skip).
                                   </p>
@@ -759,7 +762,7 @@
                         <span class="copy-tip" role="status"></span>
                       </span>
                     </div>
-                    <pre role="region" aria-labelledby="maint-codex-personal-upgrade-label" tabindex="0"><code id="cmd-maint-codex-personal-upgrade">node ./secondnature-codex-v0.1.5/cli/cli.js upgrade --mode personal &amp;&amp; if command -v codex &gt;/dev/null 2&gt;&amp;1; then (codex plugin remove secondnature@secondnature || true) &amp;&amp; codex plugin add secondnature@secondnature; fi</code></pre>
+                    <pre role="region" aria-labelledby="maint-codex-personal-upgrade-label" tabindex="0"><code id="cmd-maint-codex-personal-upgrade">node ./secondnature-codex-v0.1.6/cli/cli.js upgrade --mode personal &amp;&amp; if command -v codex &gt;/dev/null 2&gt;&amp;1; then (codex plugin remove secondnature@secondnature || true) &amp;&amp; codex plugin add secondnature@secondnature; fi</code></pre>
                     <p class="install-step-note">
                       Run from your newly verified release folder. Desktop-only users without <code>codex</code> CLI simply restart or refresh the desktop app after <code>upgrade</code>.
                     </p>
@@ -781,7 +784,7 @@
                         <span class="copy-tip" role="status"></span>
                       </span>
                     </div>
-                    <pre role="region" aria-labelledby="maint-codex-personal-recovery-label" tabindex="0"><code id="cmd-maint-codex-personal-recovery">node ./secondnature-codex-v0.1.5/cli/cli.js doctor --mode personal</code></pre>
+                    <pre role="region" aria-labelledby="maint-codex-personal-recovery-label" tabindex="0"><code id="cmd-maint-codex-personal-recovery">node ./secondnature-codex-v0.1.6/cli/cli.js doctor --mode personal</code></pre>
                     <p class="install-step-note">
                       Reports missing runtime modules, isolated MCP startup failures, and nearby <code>.secondnature-staging-*</code> / <code>.secondnature-backup-*</code> recovery directories even if the target folder is absent.
                     </p>
@@ -829,7 +832,7 @@
                         <span class="copy-tip" role="status"></span>
                       </span>
                     </div>
-                    <pre role="region" aria-labelledby="maint-codex-repo-upgrade-label" tabindex="0"><code id="cmd-maint-codex-repo-upgrade">node ./secondnature-codex-v0.1.5/cli/cli.js upgrade --mode repo --target-dir /path/to/repo &amp;&amp; if command -v codex &gt;/dev/null 2&gt;&amp;1; then codex plugin marketplace add /path/to/repo &amp;&amp; (codex plugin remove secondnature@secondnature || true) &amp;&amp; codex plugin add secondnature@secondnature; fi</code></pre>
+                    <pre role="region" aria-labelledby="maint-codex-repo-upgrade-label" tabindex="0"><code id="cmd-maint-codex-repo-upgrade">node ./secondnature-codex-v0.1.6/cli/cli.js upgrade --mode repo --target-dir /path/to/repo &amp;&amp; if command -v codex &gt;/dev/null 2&gt;&amp;1; then codex plugin marketplace add /path/to/repo &amp;&amp; (codex plugin remove secondnature@secondnature || true) &amp;&amp; codex plugin add secondnature@secondnature; fi</code></pre>
                     <p class="install-step-note">
                       Migrates verified <code>v0.1.1</code> repository installs cleanly to <code>.codex/plugins/secondnature</code>. If you used a custom <code>--marketplace-name</code> to coexist with a personal install, replace <code>@secondnature</code> with your chosen name.
                     </p>
@@ -851,7 +854,7 @@
                         <span class="copy-tip" role="status"></span>
                       </span>
                     </div>
-                    <pre role="region" aria-labelledby="maint-codex-repo-recovery-label" tabindex="0"><code id="cmd-maint-codex-repo-recovery">node ./secondnature-codex-v0.1.5/cli/cli.js doctor --mode repo --target-dir /path/to/repo</code></pre>
+                    <pre role="region" aria-labelledby="maint-codex-repo-recovery-label" tabindex="0"><code id="cmd-maint-codex-repo-recovery">node ./secondnature-codex-v0.1.6/cli/cli.js doctor --mode repo --target-dir /path/to/repo</code></pre>
                     <p class="install-step-note">
                       Checks runtime modules, isolated MCP startup health, marketplace entries, and nearby <code>.secondnature-staging-*</code> / <code>.secondnature-backup-*</code> recovery paths even if the target directory is absent.
                     </p>
@@ -899,7 +902,7 @@
                         <span class="copy-tip" role="status"></span>
                       </span>
                     </div>
-                    <pre role="region" aria-labelledby="maint-agy-global-upgrade-label" tabindex="0"><code id="cmd-maint-agy-global-upgrade">node ./secondnature-antigravity-v0.1.5/cli/cli.js upgrade --mode global</code></pre>
+                    <pre role="region" aria-labelledby="maint-agy-global-upgrade-label" tabindex="0"><code id="cmd-maint-agy-global-upgrade">node ./secondnature-antigravity-v0.1.6/cli/cli.js upgrade --mode global</code></pre>
                   </div>
 
                   <div class="install-step">
@@ -918,7 +921,7 @@
                         <span class="copy-tip" role="status"></span>
                       </span>
                     </div>
-                    <pre role="region" aria-labelledby="maint-agy-global-recovery-label" tabindex="0"><code id="cmd-maint-agy-global-recovery">node ./secondnature-antigravity-v0.1.5/cli/cli.js doctor --mode global</code></pre>
+                    <pre role="region" aria-labelledby="maint-agy-global-recovery-label" tabindex="0"><code id="cmd-maint-agy-global-recovery">node ./secondnature-antigravity-v0.1.6/cli/cli.js doctor --mode global</code></pre>
                     <p class="install-step-note">
                       Checks bundled modules, isolated MCP startup, optional <code>agy</code> strict validation when installed, and nearby <code>.secondnature-staging-*</code> / <code>.secondnature-backup-*</code> recovery paths even if the target directory is absent.
                     </p>
@@ -966,7 +969,7 @@
                         <span class="copy-tip" role="status"></span>
                       </span>
                     </div>
-                    <pre role="region" aria-labelledby="maint-agy-ws-upgrade-label" tabindex="0"><code id="cmd-maint-agy-ws-upgrade">node ./secondnature-antigravity-v0.1.5/cli/cli.js upgrade --mode workspace --target-dir /path/to/repo</code></pre>
+                    <pre role="region" aria-labelledby="maint-agy-ws-upgrade-label" tabindex="0"><code id="cmd-maint-agy-ws-upgrade">node ./secondnature-antigravity-v0.1.6/cli/cli.js upgrade --mode workspace --target-dir /path/to/repo</code></pre>
                   </div>
 
                   <div class="install-step">
@@ -985,7 +988,7 @@
                         <span class="copy-tip" role="status"></span>
                       </span>
                     </div>
-                    <pre role="region" aria-labelledby="maint-agy-ws-recovery-label" tabindex="0"><code id="cmd-maint-agy-ws-recovery">node ./secondnature-antigravity-v0.1.5/cli/cli.js doctor --mode workspace --target-dir /path/to/repo</code></pre>
+                    <pre role="region" aria-labelledby="maint-agy-ws-recovery-label" tabindex="0"><code id="cmd-maint-agy-ws-recovery">node ./secondnature-antigravity-v0.1.6/cli/cli.js doctor --mode workspace --target-dir /path/to/repo</code></pre>
                     <p class="install-step-note">
                       Checks bundled modules, isolated MCP startup, optional <code>agy</code> strict validation when installed, and nearby <code>.secondnature-staging-*</code> / <code>.secondnature-backup-*</code> recovery paths even if the target directory is absent.
                     </p>

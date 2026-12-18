@@ -263,6 +263,20 @@ describe('@secondnature/cli unified installer', () => {
       assert.equal(catalogAfter.name, 'dev-tools');
       assert.ok(catalogAfter.plugins.some((p) => p.name === 'other-plugin'));
       assert.ok(catalogAfter.plugins.some((p) => p.name === 'secondnature'));
+
+      const spacedRepo = path.join(tempRoot, 'test work');
+      fs.mkdirSync(spacedRepo, { recursive: true });
+      const spacedInstall = runCliSubprocess(
+        ['install', '--host', 'codex', '--scope', 'project', '--target-dir', spacedRepo, '--json'],
+        homeEnv
+      );
+      assert.equal(spacedInstall.status, 0, spacedInstall.stdout + spacedInstall.stderr);
+      const spacedParsed = JSON.parse(spacedInstall.stdout) as {
+        results: Array<{ nextSteps: string[] }>;
+      };
+      assert.ok(
+        spacedParsed.results[0]?.nextSteps.some((step) => step.includes(`'${spacedRepo}'`))
+      );
     } finally {
       fs.rmSync(tempRoot, { recursive: true, force: true });
     }

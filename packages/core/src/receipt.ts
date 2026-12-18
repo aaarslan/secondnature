@@ -183,6 +183,7 @@ export interface BuildDeliveryReceiptInput {
   hygieneReport: HygieneReport;
   unmetConditions: string[];
   proposalApproved: boolean;
+  previewIntegrityValid: boolean;
   proposalHash: string | null;
   previewHash: string | null;
   testsCurrent: boolean;
@@ -196,6 +197,7 @@ export interface BuildDeliveryReceiptInput {
   visualAccepted: boolean;
   visualCarriedOver: boolean;
   visualEvidenceFilesValid: boolean;
+  visualApplicableSatisfied: boolean;
   visualRubricPassed: boolean;
   visualSurfaceUnverified: boolean;
   tests: EndOfPhaseTestEvidence | undefined;
@@ -221,6 +223,7 @@ export function buildDeliveryReceipt(input: BuildDeliveryReceiptInput): Delivery
     hygieneReport,
     unmetConditions,
     proposalApproved,
+    previewIntegrityValid,
     proposalHash,
     previewHash,
     testsCurrent,
@@ -234,6 +237,7 @@ export function buildDeliveryReceipt(input: BuildDeliveryReceiptInput): Delivery
     visualAccepted,
     visualCarriedOver,
     visualEvidenceFilesValid,
+    visualApplicableSatisfied,
     visualRubricPassed,
     visualSurfaceUnverified,
     tests,
@@ -278,6 +282,7 @@ export function buildDeliveryReceipt(input: BuildDeliveryReceiptInput): Delivery
   const visualValid = Boolean(
     visualAccepted &&
       visualEvidenceFilesValid &&
+      visualApplicableSatisfied &&
       visualQa &&
       visualQa.passed &&
       visualRubricPassed &&
@@ -432,17 +437,27 @@ export function buildDeliveryReceipt(input: BuildDeliveryReceiptInput): Delivery
     checks.push({
       id: 'preview_integrity',
       label: 'Preview integrity',
-      status: state.preview ? 'pass' : state.config.requireVisualPreview ? 'open' : 'not_applicable',
+      status: !state.preview
+        ? state.config.requireVisualPreview
+          ? 'open'
+          : 'not_applicable'
+        : previewIntegrityValid
+          ? 'pass'
+          : 'fail',
       evidenceLevel: !state.preview
         ? state.config.requireVisualPreview
           ? 'unverified'
           : 'not_applicable'
-        : previewMode === 'file_bytes'
-          ? 'engine_verified'
-          : 'agent_reported',
-      summary: state.preview
-        ? `${state.preview.kind} (${previewMode ?? 'verified'}) hash ${state.preview.contentHash}`
-        : 'No preview recorded.'
+        : !previewIntegrityValid
+          ? 'stale'
+          : previewMode === 'file_bytes'
+            ? 'engine_verified'
+            : 'agent_reported',
+      summary: !state.preview
+        ? 'No preview recorded.'
+        : previewIntegrityValid
+          ? `${state.preview.kind} (${previewMode ?? 'verified'}) hash ${state.preview.contentHash}`
+          : `Approved preview content drifted from recorded hash ${state.preview.contentHash}.`
     });
   }
 
@@ -586,15 +601,17 @@ export function buildDeliveryReceipt(input: BuildDeliveryReceiptInput): Delivery
     evidenceLevel: visualEvidenceLevel,
     summary: !visualApplicable
       ? 'Not applicable (hasUi=false).'
-      : visualSurfaceUnverified
-        ? `Explicitly unverified (${visualQa?.surface ?? 'UNVERIFIED_VISUAL'}).`
-        : visualValid && visualQa
-          ? `passed on ${visualQa.surface} by ${visualQa.reviewerWorkerId}`
-          : visualQa && visualAccepted && !visualEvidenceFilesValid
-            ? 'Referenced visual QA evidence file(s) changed or are missing; visual QA is stale.'
-            : visualQa
-              ? `failed or stale on ${visualQa.surface} by ${visualQa.reviewerWorkerId}`
-              : 'Visual UX/UI inspection not yet recorded.'
+      : !visualApplicableSatisfied
+        ? 'Visual QA was marked inapplicable on a UI project (hasUi=true).'
+        : visualSurfaceUnverified
+          ? `Explicitly unverified (${visualQa?.surface ?? 'UNVERIFIED_VISUAL'}).`
+          : visualValid && visualQa
+            ? `passed on ${visualQa.surface} by ${visualQa.reviewerWorkerId}`
+            : visualQa && visualAccepted && !visualEvidenceFilesValid
+              ? 'Referenced visual QA evidence file(s) changed or are missing; visual QA is stale.'
+              : visualQa
+                ? `failed or stale on ${visualQa.surface} by ${visualQa.reviewerWorkerId}`
+                : 'Visual UX/UI inspection not yet recorded.'
   });
 
   const reviewsApproved = (maintainerValid ? 1 : 0) + (edgeCasesValid ? 1 : 0);

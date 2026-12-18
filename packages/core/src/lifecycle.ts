@@ -767,11 +767,52 @@ export function recordResearch(input: RecordResearchInput): Record<string, unkno
   const workspacePath = assertWorkspaceDir(input.workspacePath);
   const paths = getProjectPaths(workspacePath, input.dataRoot);
 
+  if (!input.sources || input.sources.length === 0) {
+    throw new SecondnatureError('MISSING_SOURCES', 'Research findings must cite at least one primary source.');
+  }
+
+  const handling: SensitiveInputHandling = input.sensitiveInputHandling ?? DEFAULT_SENSITIVE_INPUT_HANDLING;
+  const detectedKinds = new Set<string>();
+  let redactedCount = 0;
+
+  const scanText = (raw: string): string => {
+    const res = applySensitiveTextPolicy(raw, handling);
+    for (const kind of res.detectedKinds) {
+      detectedKinds.add(kind);
+    }
+    redactedCount += res.redactedCount;
+    return res.text;
+  };
+
+  const processedTopic = scanText(input.topic);
+  const processedConclusion = scanText(input.conclusion);
+  const processedAlternatives = (input.alternatives ?? []).map((item) => scanText(item));
+  const processedConstraints = (input.constraints ?? []).map((item) => scanText(item));
+  const now = new Date().toISOString();
+  const sources: ResearchSource[] = input.sources.map((s) => ({
+    url: scanText(s.url),
+    ...(s.title !== undefined ? { title: scanText(s.title) } : {}),
+    retrievedAt: s.retrievedAt !== undefined ? scanText(s.retrievedAt) : now
+  }));
+  assertNoSensitiveDataInToolInput(input, 'research metadata', [
+    'topic',
+    'conclusion',
+    'alternatives',
+    'constraints',
+    'sources'
+  ]);
+
+  const sortedKinds = [...detectedKinds].sort();
+  if (handling === 'reject' && sortedKinds.length > 0) {
+    throw new SecondnatureError(
+      'SENSITIVE_INPUT_DETECTED',
+      'Refused to persist research finding containing credential-shaped text under sensitiveInputHandling="reject".',
+      { detectedKinds: sortedKinds }
+    );
+  }
+
   return withProjectLock(paths, () => {
     const state = requireState(paths);
-    if (!input.sources || input.sources.length === 0) {
-      throw new SecondnatureError('MISSING_SOURCES', 'Research findings must cite at least one primary source.');
-    }
 
     const latestProposal = getLatestProposal(state);
     const hasActiveProposal = Boolean(latestProposal && !latestProposal.invalidatedReason);
@@ -786,53 +827,6 @@ export function recordResearch(input: RecordResearchInput): Record<string, unkno
 
     if (effectiveScope === 'brief') {
       assertNotHeld(state, 'record build research', ['CHANGE_REVIEW']);
-    }
-
-    const handling: SensitiveInputHandling = input.sensitiveInputHandling ?? DEFAULT_SENSITIVE_INPUT_HANDLING;
-    const detectedKinds = new Set<string>();
-    let redactedCount = 0;
-
-    const scanText = (raw: string): string => {
-      const res = applySensitiveTextPolicy(raw, handling);
-      for (const kind of res.detectedKinds) {
-        detectedKinds.add(kind);
-      }
-      redactedCount += res.redactedCount;
-      return res.text;
-    };
-
-    const processedTopic = scanText(input.topic);
-    const processedConclusion = scanText(input.conclusion);
-    const processedAlternatives = (input.alternatives ?? []).map((item) => scanText(item));
-    const processedConstraints = (input.constraints ?? []).map((item) => scanText(item));
-    const now = new Date().toISOString();
-    const sources: ResearchSource[] = input.sources.map((s) => ({
-      url: scanText(s.url),
-      ...(s.title !== undefined ? { title: scanText(s.title) } : {}),
-      retrievedAt: s.retrievedAt !== undefined ? scanText(s.retrievedAt) : now
-    }));
-    assertNoSensitiveDataInToolInput(input, 'research metadata', [
-      'topic',
-      'conclusion',
-      'alternatives',
-      'constraints',
-      'sources'
-    ]);
-
-    assertNoSensitiveDataInToolInput(input, 'brief update metadata', [
-      'requirements',
-      'amendment',
-      'decisions',
-      'openQuestions'
-    ]);
-
-    const sortedKinds = [...detectedKinds].sort();
-    if (handling === 'reject' && sortedKinds.length > 0) {
-      throw new SecondnatureError(
-        'SENSITIVE_INPUT_DETECTED',
-        'Refused to persist research finding containing credential-shaped text under sensitiveInputHandling="reject".',
-        { detectedKinds: sortedKinds }
-      );
     }
 
     if (redactedCount > 0) {
@@ -888,6 +882,105 @@ export function updateBrief(input: UpdateBriefInput): Record<string, unknown> {
   const workspacePath = assertWorkspaceDir(input.workspacePath);
   const paths = getProjectPaths(workspacePath, input.dataRoot);
 
+  const handling: SensitiveInputHandling = input.sensitiveInputHandling ?? DEFAULT_SENSITIVE_INPUT_HANDLING;
+  const detectedKinds = new Set<string>();
+  let redactedCount = 0;
+
+  const processedReqs = input.requirements?.map((req) => {
+    const idRes = applySensitiveTextPolicy(req.id, handling);
+    const textRes = applySensitiveTextPolicy(req.text, handling);
+    for (const kind of [...idRes.detectedKinds, ...textRes.detectedKinds]) {
+      detectedKinds.add(kind);
+    }
+    redactedCount += idRes.redactedCount + textRes.redactedCount;
+    const criteria = req.acceptanceCriteria?.map((criterion) => {
+      const critRes = applySensitiveTextPolicy(criterion, handling);
+      for (const kind of critRes.detectedKinds) {
+        detectedKinds.add(kind);
+      }
+      redactedCount += critRes.redactedCount;
+      return critRes.text;
+    });
+    return {
+      ...req,
+      id: idRes.text.trim(),
+      text: textRes.text,
+      ...(criteria !== undefined ? { acceptanceCriteria: criteria } : {})
+    };
+  });
+
+  let processedAmendment = input.amendment;
+  if (input.amendment) {
+    const summaryRes = applySensitiveTextPolicy(input.amendment.summary, handling);
+    const verbatimRes = applySensitiveTextPolicy(input.amendment.verbatimText, handling);
+    for (const kind of [...summaryRes.detectedKinds, ...verbatimRes.detectedKinds]) {
+      detectedKinds.add(kind);
+    }
+    redactedCount += summaryRes.redactedCount + verbatimRes.redactedCount;
+    processedAmendment = {
+      ...input.amendment,
+      summary: summaryRes.text,
+      verbatimText: verbatimRes.text
+    };
+  }
+
+  const processedDecisions = input.decisions?.map((dec) => {
+    const qRes = applySensitiveTextPolicy(dec.question, handling);
+    const rRes = applySensitiveTextPolicy(dec.recommendation, handling);
+    const cRes = applySensitiveTextPolicy(dec.chosen, handling);
+    const consRes = applySensitiveTextPolicy(dec.consequences, handling);
+    for (const kind of [
+      ...qRes.detectedKinds,
+      ...rRes.detectedKinds,
+      ...cRes.detectedKinds,
+      ...consRes.detectedKinds
+    ]) {
+      detectedKinds.add(kind);
+    }
+    redactedCount += qRes.redactedCount + rRes.redactedCount + cRes.redactedCount + consRes.redactedCount;
+    const alts = dec.alternatives?.map((alt) => {
+      const altRes = applySensitiveTextPolicy(alt, handling);
+      for (const kind of altRes.detectedKinds) {
+        detectedKinds.add(kind);
+      }
+      redactedCount += altRes.redactedCount;
+      return altRes.text;
+    });
+    return {
+      ...dec,
+      question: qRes.text,
+      recommendation: rRes.text,
+      chosen: cRes.text,
+      consequences: consRes.text,
+      ...(alts !== undefined ? { alternatives: alts } : {})
+    };
+  });
+
+  const processedOpenQuestions = input.openQuestions?.map((q) => {
+    const qRes = applySensitiveTextPolicy(q, handling);
+    for (const kind of qRes.detectedKinds) {
+      detectedKinds.add(kind);
+    }
+    redactedCount += qRes.redactedCount;
+    return qRes.text;
+  });
+
+  assertNoSensitiveDataInToolInput(input, 'brief update metadata', [
+    'requirements',
+    'amendment',
+    'decisions',
+    'openQuestions'
+  ]);
+
+  const sortedKinds = [...detectedKinds].sort();
+  if (handling === 'reject' && sortedKinds.length > 0) {
+    throw new SecondnatureError(
+      'SENSITIVE_INPUT_DETECTED',
+      'Refused to persist brief update containing credential-shaped text under sensitiveInputHandling="reject".',
+      { detectedKinds: sortedKinds }
+    );
+  }
+
   return withProjectLock(paths, () => {
     const state = requireState(paths);
     assertNotHeld(state, 'update the project brief', ['CHANGE_REVIEW']);
@@ -909,105 +1002,6 @@ export function updateBrief(input: UpdateBriefInput): Record<string, unknown> {
         );
       }
       normalizedAmendmentAffectedIds = [...new Set(rawAffected.map((id) => id.trim()))];
-    }
-
-    const handling: SensitiveInputHandling = input.sensitiveInputHandling ?? DEFAULT_SENSITIVE_INPUT_HANDLING;
-    const detectedKinds = new Set<string>();
-    let redactedCount = 0;
-
-    const processedReqs = input.requirements?.map((req) => {
-      const idRes = applySensitiveTextPolicy(req.id, handling);
-      const textRes = applySensitiveTextPolicy(req.text, handling);
-      for (const kind of [...idRes.detectedKinds, ...textRes.detectedKinds]) {
-        detectedKinds.add(kind);
-      }
-      redactedCount += idRes.redactedCount + textRes.redactedCount;
-      const criteria = req.acceptanceCriteria?.map((criterion) => {
-        const critRes = applySensitiveTextPolicy(criterion, handling);
-        for (const kind of critRes.detectedKinds) {
-          detectedKinds.add(kind);
-        }
-        redactedCount += critRes.redactedCount;
-        return critRes.text;
-      });
-      return {
-        ...req,
-        id: idRes.text.trim(),
-        text: textRes.text,
-        ...(criteria !== undefined ? { acceptanceCriteria: criteria } : {})
-      };
-    });
-
-    let processedAmendment = input.amendment;
-    if (input.amendment) {
-      const summaryRes = applySensitiveTextPolicy(input.amendment.summary, handling);
-      const verbatimRes = applySensitiveTextPolicy(input.amendment.verbatimText, handling);
-      for (const kind of [...summaryRes.detectedKinds, ...verbatimRes.detectedKinds]) {
-        detectedKinds.add(kind);
-      }
-      redactedCount += summaryRes.redactedCount + verbatimRes.redactedCount;
-      processedAmendment = {
-        ...input.amendment,
-        summary: summaryRes.text,
-        verbatimText: verbatimRes.text
-      };
-    }
-
-    const processedDecisions = input.decisions?.map((dec) => {
-      const qRes = applySensitiveTextPolicy(dec.question, handling);
-      const rRes = applySensitiveTextPolicy(dec.recommendation, handling);
-      const cRes = applySensitiveTextPolicy(dec.chosen, handling);
-      const consRes = applySensitiveTextPolicy(dec.consequences, handling);
-      for (const kind of [
-        ...qRes.detectedKinds,
-        ...rRes.detectedKinds,
-        ...cRes.detectedKinds,
-        ...consRes.detectedKinds
-      ]) {
-        detectedKinds.add(kind);
-      }
-      redactedCount += qRes.redactedCount + rRes.redactedCount + cRes.redactedCount + consRes.redactedCount;
-      const alts = dec.alternatives?.map((alt) => {
-        const altRes = applySensitiveTextPolicy(alt, handling);
-        for (const kind of altRes.detectedKinds) {
-          detectedKinds.add(kind);
-        }
-        redactedCount += altRes.redactedCount;
-        return altRes.text;
-      });
-      return {
-        ...dec,
-        question: qRes.text,
-        recommendation: rRes.text,
-        chosen: cRes.text,
-        consequences: consRes.text,
-        ...(alts !== undefined ? { alternatives: alts } : {})
-      };
-    });
-
-    const processedOpenQuestions = input.openQuestions?.map((q) => {
-      const qRes = applySensitiveTextPolicy(q, handling);
-      for (const kind of qRes.detectedKinds) {
-        detectedKinds.add(kind);
-      }
-      redactedCount += qRes.redactedCount;
-      return qRes.text;
-    });
-
-    assertNoSensitiveDataInToolInput(input, 'brief update metadata', [
-      'requirements',
-      'amendment',
-      'decisions',
-      'openQuestions'
-    ]);
-
-    const sortedKinds = [...detectedKinds].sort();
-    if (handling === 'reject' && sortedKinds.length > 0) {
-      throw new SecondnatureError(
-        'SENSITIVE_INPUT_DETECTED',
-        'Refused to persist brief update containing credential-shaped text under sensitiveInputHandling="reject".',
-        { detectedKinds: sortedKinds }
-      );
     }
 
     const reconciledRenames: Array<{ index: number; oldId: string; newId: string }> = [];
