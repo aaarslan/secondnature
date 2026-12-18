@@ -2,6 +2,16 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  assessRequirementCoverage,
+  assessWorkerIndependence,
+  canonicalWorkerId,
+  collectCodeContributorWorkerIds,
+  collectTicketQaWorkerIds,
+  IndependenceAssessment,
+  reviewApproved,
+  testReferenceError
+} from './evidence.js';
 import { loadProjectConfig, mergeStructuralLimits } from './config.js';
 import {
   captureDeliverySnapshot,
@@ -21,6 +31,7 @@ import {
   HoldReason,
   HygieneReport,
   PlanReview,
+  PreviewArtifact,
   PreviewVerificationMode,
   ProjectConfig,
   ProjectHoldState,
@@ -40,6 +51,8 @@ import {
   VisualRubric
 } from './types.js';
 
+export { canonicalWorkerId, collectCodeContributorWorkerIds, collectTicketQaWorkerIds } from './evidence.js';
+
 export function canonicalHash(value: unknown): string {
   return sha256Hex(JSON.stringify(value));
 }
@@ -50,10 +63,6 @@ export function normalizeWorkerId(raw: string, fieldName = 'workerId'): string {
     throw new SecondnatureError('INVALID_WORKER_ID', `${fieldName} must be a non-empty, non-whitespace string.`);
   }
   return trimmed;
-}
-
-export function canonicalWorkerId(raw: string): string {
-  return raw.trim().toLowerCase();
 }
 
 export function canonicalRequirementId(raw: string): string {
@@ -714,43 +723,127 @@ export function buildUniqueIncomingRequirements(
   return created;
 }
 
+export interface PreviewLocationCandidate {
+  fsPath: string;
+  isExplicitPath: boolean;
+  isUrl: boolean;
+  isForeignWindowsDrivePath: boolean;
+  isInvalidFileUrl: boolean;
+}
+
 export function resolvePreviewLocationCandidate(
   workspacePath: string,
-  location: string
-): { fsPath: string; isExplicitPath: boolean; isUrl: boolean } {
+  location: string,
+  kind?: PreviewArtifact['kind']
+): PreviewLocationCandidate {
   const trimmed = location.trim();
-  if (/^https?:\/\//i.test(trimmed)) {
-    return { fsPath: trimmed, isExplicitPath: false, isUrl: true };
+  const isWindowsDrivePath = /^[A-Za-z]:[\\/]/.test(trimmed);
+  const isForeignWindowsDrivePath = isWindowsDrivePath && process.platform !== 'win32';
+  if (isForeignWindowsDrivePath) {
+    return {
+      fsPath: trimmed,
+      isExplicitPath: true,
+      isUrl: false,
+      isForeignWindowsDrivePath: true,
+      isInvalidFileUrl: false
+    };
   }
-  if (/^file:\/\//i.test(trimmed)) {
-    try {
-      return { fsPath: fileURLToPath(trimmed), isExplicitPath: true, isUrl: false };
-    } catch {
-      return { fsPath: trimmed, isExplicitPath: true, isUrl: false };
+  const isNativeAbsolute = path.isAbsolute(trimmed);
+  if (!isWindowsDrivePath && !isNativeAbsolute) {
+    if (/^https?:\/\//i.test(trimmed)) {
+      return {
+        fsPath: trimmed,
+        isExplicitPath: false,
+        isUrl: true,
+        isForeignWindowsDrivePath: false,
+        isInvalidFileUrl: false
+      };
+    }
+    if (/^file:\/\//i.test(trimmed)) {
+      try {
+        return {
+          fsPath: fileURLToPath(trimmed),
+          isExplicitPath: true,
+          isUrl: false,
+          isForeignWindowsDrivePath: false,
+          isInvalidFileUrl: false
+        };
+      } catch {
+        return {
+          fsPath: trimmed,
+          isExplicitPath: true,
+          isUrl: false,
+          isForeignWindowsDrivePath: false,
+          isInvalidFileUrl: true
+        };
+      }
+    }
+    if (/^(?:inline|chat):\/\//i.test(trimmed)) {
+      return {
+        fsPath: trimmed,
+        isExplicitPath: false,
+        isUrl: false,
+        isForeignWindowsDrivePath: false,
+        isInvalidFileUrl: false
+      };
     }
   }
-  const candidate = path.isAbsolute(trimmed)
-    ? path.resolve(trimmed)
-    : path.resolve(workspacePath, trimmed);
+  const candidate = isNativeAbsolute ? path.resolve(trimmed) : path.resolve(workspacePath, trimmed);
   let exists = false;
   try {
     fs.lstatSync(candidate);
     exists = true;
   } catch {}
+  const extension = path.extname(trimmed);
+  const mayBeDemoText = kind === 'nonvisual_demo' && /\s/.test(trimmed);
+  const looksLikeBareFilename = mayBeDemoText
+    ? /^\.html?$/i.test(extension)
+    : /^\.[A-Za-z0-9_-]{1,12}$/.test(extension);
   const looksLikePath =
-    path.isAbsolute(trimmed) ||
+    isWindowsDrivePath ||
+    isNativeAbsolute ||
     trimmed === '.' ||
     trimmed.startsWith('./') ||
     trimmed.startsWith('../') ||
     trimmed.includes('/') ||
     trimmed.includes('\\') ||
-    path.extname(trimmed).length > 0;
-  return { fsPath: candidate, isExplicitPath: exists || looksLikePath, isUrl: false };
+    looksLikeBareFilename;
+  return {
+    fsPath: candidate,
+    isExplicitPath: exists || looksLikePath,
+    isUrl: false,
+    isForeignWindowsDrivePath: false,
+    isInvalidFileUrl: false
+  };
+}
+
+export function assertValidPreviewLocationCandidate(
+  location: string,
+  candidate: PreviewLocationCandidate,
+  missingCode: 'PREVIEW_NOT_FOUND' | 'PREVIEW_CHANGED'
+): void {
+  if (candidate.isForeignWindowsDrivePath) {
+    throw new SecondnatureError(
+      'PREVIEW_NOT_ISOLATED',
+      'Windows drive preview paths are not valid local filesystem paths on this non-Windows host; provide a native local preview path inside previewsDir.',
+      {
+        location,
+        platform: process.platform
+      }
+    );
+  }
+  if (candidate.isInvalidFileUrl) {
+    throw new SecondnatureError(
+      missingCode,
+      'Preview file:// URI is not a valid local file path on this host.',
+      { location }
+    );
+  }
 }
 
 export function computeLivePreviewHash(
   workspacePath: string,
-  preview: { location: string; summary: string },
+  preview: { location: string; summary: string; kind?: PreviewArtifact['kind'] },
   maxPreviewMb: number,
   missingCode: 'PREVIEW_NOT_FOUND' | 'PREVIEW_CHANGED',
   isolationCheck?: PreviewIsolationCheck
@@ -761,7 +854,8 @@ export function computeLivePreviewHash(
   verificationNote?: string;
   resolvedPath?: string;
 } {
-  const candidate = resolvePreviewLocationCandidate(workspacePath, preview.location);
+  const candidate = resolvePreviewLocationCandidate(workspacePath, preview.location, preview.kind);
+  assertValidPreviewLocationCandidate(preview.location, candidate, missingCode);
   if (candidate.isExplicitPath) {
     const checked = hashFileOrDirectory(candidate.fsPath, maxPreviewMb, missingCode, isolationCheck);
     return {
@@ -1398,6 +1492,10 @@ export function getFailedVisualRubricDimensions(rubric: VisualRubric): string[] 
 
 export interface DeliveryEligibilityAssessment {
   eligible: boolean;
+  workerIndependence: IndependenceAssessment;
+  testsBound: boolean;
+  testsEvidenceFilesValid: boolean;
+  testsPassed: boolean;
   unmetConditions: string[];
   workspaceMatchesManifest: boolean | null;
   currentWorkspace: Record<string, unknown> | null;
@@ -1475,6 +1573,13 @@ export function assessDeliveryEligibility(
   let currentWorkspace: Record<string, unknown> | null = null;
   let workspaceMatchesManifest: boolean | null = null;
   let snapshotError: string | undefined;
+
+  const acceptedReviews: ProjectState['finalReviews'] = {};
+  let acceptedVisual: VisualQaEvidence | undefined;
+  let acceptedTests: ProjectState['endOfPhaseTests'];
+  let testsBound = false;
+  let testsEvidenceFilesValid = true;
+  let testsPassed = false;
 
   if (!manifest) {
     unmetConditions.push('Delivery manifest has not been recorded.');
@@ -1569,10 +1674,7 @@ export function assessDeliveryEligibility(
       }
     }
 
-    const contributors = collectCodeContributorWorkerIds(state);
-    const qaWorkers = collectTicketQaWorkerIds(state);
     const tests = state.endOfPhaseTests;
-    let acceptedTesterId: string | undefined;
     if (
       !tests ||
       !manifest.manifestToken ||
@@ -1584,46 +1686,31 @@ export function assessDeliveryEligibility(
     ) {
       unmetConditions.push('End-of-phase high-value tests have not been recorded for the delivered revision.');
     } else {
-      const testerKey = canonicalWorkerId(tests.testerWorkerId);
-      if (!testerKey) {
-        unmetConditions.push('End-of-phase tester workerId is blank or invalid.');
-      } else {
-        acceptedTesterId = testerKey;
-        if (contributors.has(testerKey)) {
-          unmetConditions.push(
-            'End-of-phase tester cannot be a code-writing author or integrator from this build.'
-          );
-        }
-        if (qaWorkers.has(testerKey)) {
-          unmetConditions.push(
-            'End-of-phase tester must be distinct from Ticket QA reviewers on this build.'
-          );
-        }
-      }
-      if (!tests.passed) {
-        unmetConditions.push('End-of-phase tests did not pass.');
+      acceptedTests = tests;
+      const referenceError = testReferenceError(activeReqs, tests.suites);
+      testsBound = !referenceError;
+      if (referenceError) {
+        unmetConditions.push(referenceError.message);
       }
       const driftedTestEvidence = findDriftedEvidenceFiles(workspacePath, tests.evidenceFileHashes);
+      testsEvidenceFilesValid = driftedTestEvidence.length === 0;
       if (driftedTestEvidence.length > 0) {
         unmetConditions.push(
           `Referenced end-of-phase test evidence file(s) changed or are missing: ${driftedTestEvidence.join(', ')}.`
         );
       }
-      const testedReqs = new Set<string>();
-      for (const s of tests.suites) {
-        if (s.passed) {
-          for (const reqId of s.requirementIds) {
-            testedReqs.add(reqId);
-          }
-        }
+      const coverage = assessRequirementCoverage(activeReqs, tests.suites);
+      const untestedReqs = coverage.filter(row => row.testStatus !== 'passed').map(row => row.id);
+      const failed = tests.suites.some(suite => !suite.passed) || (!tests.passed && !untestedReqs.length);
+      testsPassed = testsBound && testsEvidenceFilesValid && !failed && !untestedReqs.length;
+      if (failed) {
+        unmetConditions.push('End-of-phase tests did not pass.');
       }
-      const untestedReqs = activeReqs.filter((r) => !testedReqs.has(r.id)).map((r) => r.id);
       if (untestedReqs.length > 0) {
         unmetConditions.push(`Requirements lacking passing end-of-phase test evidence: ${untestedReqs.join(', ')}.`);
       }
     }
 
-    const acceptedReviews: Partial<Record<'maintainer' | 'edge_cases', FinalReviewEvidence>> = {};
     for (const reviewKey of ['maintainer', 'edge_cases'] as const) {
       const review = state.finalReviews[reviewKey];
       const accepted = isReviewAcceptedForRevision(
@@ -1642,26 +1729,6 @@ export function assessDeliveryEligibility(
         );
       } else {
         acceptedReviews[reviewKey] = review;
-        const revKey = canonicalWorkerId(review.reviewerWorkerId);
-        if (!revKey) {
-          unmetConditions.push(`Independent final review (${reviewKey}) has a blank or invalid reviewerWorkerId.`);
-        } else {
-          if (contributors.has(revKey)) {
-            unmetConditions.push(
-              `Independent final review (${reviewKey}) cannot be performed by a code-writing author or integrator.`
-            );
-          }
-          if (qaWorkers.has(revKey)) {
-            unmetConditions.push(
-              `Independent final review (${reviewKey}) must be distinct from Ticket QA reviewers on this build.`
-            );
-          }
-          if (acceptedTesterId && revKey === acceptedTesterId) {
-            unmetConditions.push(
-              `Independent final review (${reviewKey}) must be distinct from the end-of-phase tester.`
-            );
-          }
-        }
         if (review.verdict !== 'approve') {
           unmetConditions.push(`Independent final review (${reviewKey}) returned block verdict.`);
         }
@@ -1684,18 +1751,6 @@ export function assessDeliveryEligibility(
         }
       }
     }
-    if (
-      acceptedReviews.maintainer &&
-      acceptedReviews.edge_cases &&
-      canonicalWorkerId(acceptedReviews.maintainer.reviewerWorkerId) ===
-        canonicalWorkerId(acceptedReviews.edge_cases.reviewerWorkerId)
-    ) {
-      unmetConditions.push(
-        'Maintainer review and edge-case discovery review must be performed by two distinct independent reviewers.'
-      );
-    }
-
-    let acceptedVisual: VisualQaEvidence | undefined;
     if (state.hasUi) {
       const visual = state.visualQa;
       const visualAccepted = isVisualQaAcceptedForRevision(
@@ -1736,31 +1791,11 @@ export function assessDeliveryEligibility(
     }
 
     if (acceptedVisual && (state.hasUi || acceptedVisual.applicable)) {
-      const visKey = canonicalWorkerId(acceptedVisual.reviewerWorkerId);
       const driftedVisualEvidence = findDriftedEvidenceFiles(workspacePath, acceptedVisual.evidenceFileHashes);
       if (driftedVisualEvidence.length > 0) {
         unmetConditions.push(
           `Referenced visual QA evidence file(s) changed or are missing: ${driftedVisualEvidence.join(', ')}.`
         );
-      }
-      if (!visKey) {
-        unmetConditions.push('Visual UX/UI inspection has a blank or invalid reviewerWorkerId.');
-      } else {
-        if (contributors.has(visKey)) {
-          unmetConditions.push(
-            'Visual UX/UI reviewer cannot be a code-writing author or integrator from this build.'
-          );
-        }
-        if (qaWorkers.has(visKey)) {
-          unmetConditions.push(
-            'Visual UX/UI reviewer must be distinct from Ticket QA reviewers on this build.'
-          );
-        }
-        if (acceptedTesterId && visKey === acceptedTesterId) {
-          unmetConditions.push(
-            'Visual UX/UI reviewer must be distinct from the end-of-phase tester.'
-          );
-        }
       }
       if (acceptedVisual.applicable) {
         if (isUnverifiedVisualSurface(acceptedVisual.surface)) {
@@ -1776,28 +1811,18 @@ export function assessDeliveryEligibility(
               : 'Visual UX/UI inspection did not pass.'
           );
         }
-        if (
-          acceptedReviews.maintainer &&
-          canonicalWorkerId(acceptedReviews.maintainer.reviewerWorkerId) === visKey
-        ) {
-          unmetConditions.push(
-            'Visual UX/UI reviewer must be distinct from the independent maintainer reviewer.'
-          );
-        }
-        if (
-          acceptedReviews.edge_cases &&
-          canonicalWorkerId(acceptedReviews.edge_cases.reviewerWorkerId) === visKey
-        ) {
-          unmetConditions.push(
-            'Visual UX/UI reviewer must be distinct from the independent edge-case discovery reviewer.'
-          );
-        }
       }
     }
   }
 
+  const workerIndependence = assessWorkerIndependence(state, 'build', acceptedTests, acceptedReviews, acceptedVisual);
+  unmetConditions.push(...workerIndependence.conflicts);
   return {
     eligible: unmetConditions.length === 0,
+    workerIndependence,
+    testsBound,
+    testsEvidenceFilesValid,
+    testsPassed,
     unmetConditions,
     workspaceMatchesManifest,
     currentWorkspace,
@@ -1839,6 +1864,7 @@ export interface EvaluatedBuildSnapshot {
 }
 
 export interface EvaluatedStandaloneSnapshot {
+  workerIndependence: IndependenceAssessment;
   activeHold: ProjectHoldState | null;
   manifest: DeliveryManifest | undefined;
   currentWorkspace: Record<string, unknown> | null;
@@ -1961,24 +1987,16 @@ export function evaluateBuildSnapshot(
       ? 'UNVERIFIED'
       : state.phase;
 
-  const tests = state.endOfPhaseTests;
-  const testsCurrent = Boolean(
-    manifest?.manifestToken &&
-      tests &&
-      tests.manifestToken === manifest.manifestToken &&
-      tests.revisionId === manifest.revisionId &&
-      manifest.workspaceDigest &&
-      tests.workspaceDigest === manifest.workspaceDigest &&
-      (!proposalRequired || (tests.proposalHash && tests.proposalHash === activeProposalHash))
-  );
-  const testsEvidenceFilesValid = findDriftedEvidenceFiles(workspacePath, tests?.evidenceFileHashes).length === 0;
+  const live = assessment.workspaceMatchesManifest && (!proposalRequired || proposalApproved);
+  const testsCurrent = Boolean(live && assessment.testsBound);
+  const testsEvidenceFilesValid = assessment.testsEvidenceFilesValid;
 
   const maint = state.finalReviews.maintainer;
   const edge = state.finalReviews.edge_cases;
   const vis = state.visualQa;
 
   const maintainerAccepted = Boolean(
-    manifest?.manifestToken &&
+    live && manifest?.manifestToken &&
       isReviewAcceptedForRevision(
         state,
         'maintainer',
@@ -1994,7 +2012,7 @@ export function evaluateBuildSnapshot(
   const maintainerEvidenceFilesValid = findDriftedEvidenceFiles(workspacePath, maint?.evidenceFileHashes).length === 0;
 
   const edgeCasesAccepted = Boolean(
-    manifest?.manifestToken &&
+    live && manifest?.manifestToken &&
       isReviewAcceptedForRevision(
         state,
         'edge_cases',
@@ -2010,7 +2028,7 @@ export function evaluateBuildSnapshot(
   const edgeCasesEvidenceFilesValid = findDriftedEvidenceFiles(workspacePath, edge?.evidenceFileHashes).length === 0;
 
   const visualAccepted = Boolean(
-    manifest?.manifestToken &&
+    live && manifest?.manifestToken &&
       isVisualQaAcceptedForRevision(
         state,
         manifest.revisionId,
@@ -2084,12 +2102,17 @@ export function evaluateStandaloneSnapshot(
     );
   }
 
-  const maint = standalone?.finalReviews.maintainer;
-  const edge = standalone?.finalReviews.edge_cases;
-  const vis = standalone?.visualQa;
-  const maintEvidenceFilesValid = findDriftedEvidenceFiles(workspacePath, maint?.evidenceFileHashes).length === 0;
-  const edgeEvidenceFilesValid = findDriftedEvidenceFiles(workspacePath, edge?.evidenceFileHashes).length === 0;
-  const visEvidenceFilesValid = findDriftedEvidenceFiles(workspacePath, vis?.evidenceFileHashes).length === 0;
+  const token = manifest?.manifestToken;
+  const maint = token && standalone?.finalReviews.maintainer?.manifestToken === token
+    ? standalone.finalReviews.maintainer : undefined;
+  const edge = token && standalone?.finalReviews.edge_cases?.manifestToken === token
+    ? standalone.finalReviews.edge_cases : undefined;
+  const vis = token && standalone?.visualQa?.manifestToken === token ? standalone.visualQa : undefined;
+  const workerIndependence = assessWorkerIndependence(state, 'standalone', undefined, { maintainer: maint, edge_cases: edge }, vis);
+  unmetConditions.push(...workerIndependence.conflicts);
+  const maintEvidenceDrift = findDriftedEvidenceFiles(workspacePath, maint?.evidenceFileHashes);
+  const edgeEvidenceDrift = findDriftedEvidenceFiles(workspacePath, edge?.evidenceFileHashes);
+  const visEvidenceDrift = findDriftedEvidenceFiles(workspacePath, vis?.evidenceFileHashes);
 
   if (!manifest || !manifest.manifestToken) {
     unmetConditions.push('Standalone review manifest has not been recorded.');
@@ -2119,13 +2142,10 @@ export function evaluateStandaloneSnapshot(
     }
 
     for (const reviewKey of ['maintainer', 'edge_cases'] as const) {
-      const rev = standalone?.finalReviews[reviewKey];
-      if (!rev || rev.manifestToken !== manifest.manifestToken) {
+      const rev = reviewKey === 'maintainer' ? maint : edge;
+      if (!rev) {
         unmetConditions.push(`Standalone review (${reviewKey}) missing for current standalone manifest.`);
       } else {
-        if (!canonicalWorkerId(rev.reviewerWorkerId)) {
-          unmetConditions.push(`Standalone review (${reviewKey}) has a blank or invalid reviewerWorkerId.`);
-        }
         if (rev.verdict !== 'approve') {
           unmetConditions.push(`Standalone review (${reviewKey}) returned block verdict.`);
         }
@@ -2135,7 +2155,7 @@ export function evaluateStandaloneSnapshot(
         if (!rev.productFidelityChecked || !rev.engineeringEconomyChecked || !rev.usabilityChecked) {
           unmetConditions.push(`Standalone review (${reviewKey}) did not complete fidelity/economy/usability checks.`);
         }
-        const driftedRevEvidence = findDriftedEvidenceFiles(workspacePath, rev.evidenceFileHashes);
+        const driftedRevEvidence = reviewKey === 'maintainer' ? maintEvidenceDrift : edgeEvidenceDrift;
         if (driftedRevEvidence.length > 0) {
           unmetConditions.push(
             `Referenced standalone ${reviewKey} review evidence file(s) changed or are missing: ${driftedRevEvidence.join(', ')}.`
@@ -2144,41 +2164,20 @@ export function evaluateStandaloneSnapshot(
       }
     }
 
-    if (
-      maint &&
-      edge &&
-      maint.manifestToken === manifest.manifestToken &&
-      edge.manifestToken === manifest.manifestToken &&
-      canonicalWorkerId(maint.reviewerWorkerId) === canonicalWorkerId(edge.reviewerWorkerId)
-    ) {
-      unmetConditions.push('Standalone maintainer and edge-case reviews must use distinct reviewers.');
-    }
-
-    if (state.hasUi && (!vis || vis.manifestToken !== manifest.manifestToken)) {
+    if (state.hasUi && !vis) {
       unmetConditions.push('Standalone visual QA missing for UI review (hasUi=true).');
-    } else if (state.hasUi && vis && vis.manifestToken === manifest.manifestToken && !vis.applicable) {
+    } else if (state.hasUi && vis && !vis.applicable) {
       unmetConditions.push('Standalone visual QA was marked inapplicable on a UI project (hasUi=true).');
     }
 
-    if (vis && vis.manifestToken === manifest.manifestToken && vis.applicable) {
-      const visKey = canonicalWorkerId(vis.reviewerWorkerId);
-      if (!visKey) {
-        unmetConditions.push('Standalone visual QA has a blank or invalid reviewerWorkerId.');
-      }
+    if (vis?.applicable) {
       if (!vis.passed || isUnverifiedVisualSurface(vis.surface) || getFailedVisualRubricDimensions(vis.rubric).length > 0) {
         unmetConditions.push('Standalone visual QA did not pass.');
       }
-      const driftedStandaloneVisual = findDriftedEvidenceFiles(workspacePath, vis.evidenceFileHashes);
-      if (driftedStandaloneVisual.length > 0) {
+      if (visEvidenceDrift.length > 0) {
         unmetConditions.push(
-          `Referenced standalone visual QA evidence file(s) changed or are missing: ${driftedStandaloneVisual.join(', ')}.`
+          `Referenced standalone visual QA evidence file(s) changed or are missing: ${visEvidenceDrift.join(', ')}.`
         );
-      }
-      if (maint && maint.manifestToken === manifest.manifestToken && canonicalWorkerId(maint.reviewerWorkerId) === visKey) {
-        unmetConditions.push('Standalone visual QA reviewer must be distinct from maintainer reviewer.');
-      }
-      if (edge && edge.manifestToken === manifest.manifestToken && canonicalWorkerId(edge.reviewerWorkerId) === visKey) {
-        unmetConditions.push('Standalone visual QA reviewer must be distinct from edge-case reviewer.');
       }
     }
   }
@@ -2234,12 +2233,13 @@ export function evaluateStandaloneSnapshot(
     unmetConditions,
     readyToEvaluate,
     currentlyVerified,
-    maintainerAccepted: Boolean(manifest?.manifestToken && maint && maint.manifestToken === manifest.manifestToken),
-    maintainerEvidenceFilesValid: maintEvidenceFilesValid,
-    edgeCasesAccepted: Boolean(manifest?.manifestToken && edge && edge.manifestToken === manifest.manifestToken),
-    edgeCasesEvidenceFilesValid: edgeEvidenceFilesValid,
-    visualAccepted: Boolean(manifest?.manifestToken && vis && vis.manifestToken === manifest.manifestToken),
-    visualEvidenceFilesValid: visEvidenceFilesValid,
+    workerIndependence,
+    maintainerAccepted: Boolean(workspaceMatchesManifest && maint),
+    maintainerEvidenceFilesValid: !maintEvidenceDrift.length,
+    edgeCasesAccepted: Boolean(workspaceMatchesManifest && edge),
+    edgeCasesEvidenceFilesValid: !edgeEvidenceDrift.length,
+    visualAccepted: Boolean(workspaceMatchesManifest && vis),
+    visualEvidenceFilesValid: !visEvidenceDrift.length,
     visualApplicableSatisfied,
     visualRubricPassed: Boolean(vis && getFailedVisualRubricDimensions(vis.rubric).length === 0),
     visualSurfaceUnverified: Boolean(vis && isUnverifiedVisualSurface(vis.surface))
@@ -2279,7 +2279,7 @@ export function buildCompactStatus(state: ProjectState, paths: ProjectPaths): Re
       : [];
 
   const currentTestsRecorded = evaluated.testsCurrent && evaluated.testsEvidenceFilesValid;
-  const currentTestsPassed = currentTestsRecorded && Boolean(state.endOfPhaseTests?.passed);
+  const currentTestsPassed = currentTestsRecorded && assessment.testsPassed;
   const pendingCarryover =
     !manifest &&
     state.targetedReopen &&
@@ -2303,6 +2303,7 @@ export function buildCompactStatus(state: ProjectState, paths: ProjectPaths): Re
       );
   const currentVisualQaPassed = manifest
     ? evaluated.visualAccepted &&
+      evaluated.visualApplicableSatisfied &&
       evaluated.visualEvidenceFilesValid &&
       evaluated.visualRubricPassed &&
       !evaluated.visualSurfaceUnverified &&
@@ -2462,44 +2463,6 @@ export function roleMayWrite(role: string): boolean {
   return role === 'specialist' || role === 'integrator';
 }
 
-export function collectCodeContributorWorkerIds(state: ProjectState): Set<string> {
-  const contributors = new Set<string>();
-  for (const ticket of state.tickets) {
-    for (const author of ticket.authorWorkerIds) {
-      const key = canonicalWorkerId(author);
-      if (key) {
-        contributors.add(key);
-      }
-    }
-    for (const integrator of ticket.integratorWorkerIds ?? []) {
-      const key = canonicalWorkerId(integrator);
-      if (key) {
-        contributors.add(key);
-      }
-    }
-  }
-  return contributors;
-}
-
-export function collectTicketQaWorkerIds(state: ProjectState): Set<string> {
-  const qaWorkers = new Set<string>();
-  for (const ticket of state.tickets) {
-    for (const qaId of ticket.qaWorkerIds ?? []) {
-      const key = canonicalWorkerId(qaId);
-      if (key) {
-        qaWorkers.add(key);
-      }
-    }
-    if (ticket.lastQaWorkerId) {
-      const key = canonicalWorkerId(ticket.lastQaWorkerId);
-      if (key) {
-        qaWorkers.add(key);
-      }
-    }
-  }
-  return qaWorkers;
-}
-
 export function formatTargetedReopen(
   targeted: TargetedReopenState | undefined
 ): {
@@ -2552,17 +2515,7 @@ export function isFinalReviewPassing(
   if (collectCodeContributorWorkerIds(state).has(revKey) || collectTicketQaWorkerIds(state).has(revKey)) {
     return false;
   }
-  if (review.verdict !== 'approve') {
-    return false;
-  }
-  if (review.findings.some((f) => f.severity === 'blocking' && !f.resolved)) {
-    return false;
-  }
-  return (
-    review.productFidelityChecked &&
-    review.engineeringEconomyChecked &&
-    review.usabilityChecked
-  );
+  return reviewApproved(review);
 }
 
 export function isVisualQaPassing(

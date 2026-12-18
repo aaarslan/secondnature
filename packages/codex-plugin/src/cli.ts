@@ -423,6 +423,9 @@ function main(): void {
         ...(report.version ? [`  Version: ${report.version}`] : []),
         `  Skills (${report.skills.length}): ${report.skills.join(', ') || '(none)'}`,
         `  Installed optional agents: ${report.installedAgents.length}`,
+        ...(report.runtimePermission
+          ? [`  Runtime permissions: not verified by doctor (${report.runtimePermission.state})`]
+          : []),
         ...(report.recoveryPaths && report.recoveryPaths.length > 0
           ? [`  Recovery paths found: ${report.recoveryPaths.join(', ')}`]
           : []),
@@ -430,6 +433,12 @@ function main(): void {
       ];
       for (const check of report.checks) {
         lines.push(`  [${check.passed ? 'PASS' : 'FAIL'}] ${check.name}: ${check.detail}`);
+      }
+      if (report.warnings && report.warnings.length > 0) {
+        lines.push('Warnings:');
+        for (const warning of report.warnings) {
+          lines.push(`  - ${warning}`);
+        }
       }
       if (report.issues.length > 0) {
         lines.push('Issues:');

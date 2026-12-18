@@ -72,6 +72,32 @@ function fileExists(filePath: string): boolean {
   }
 }
 
+function sharedPluginMode(rootDir: string): 'personal' | 'repo' | 'workspace' | undefined {
+  const recordPath = path.join(rootDir, '.agents', 'plugins', 'secondnature', '.secondnature-install.json');
+  try {
+    const stat = fs.lstatSync(recordPath);
+    if (!stat.isFile() || stat.size > 1024 * 1024) {
+      return undefined;
+    }
+    const record = JSON.parse(fs.readFileSync(recordPath, 'utf8'));
+    if (record?.pluginName !== 'secondnature') {
+      return undefined;
+    }
+    if (record.mode === 'repo' || record.mode === 'personal') {
+      const legacy = record.host === undefined && typeof record.marketplaceName === 'string' && record.marketplaceName.trim();
+      if (record.host === 'codex' || legacy) {
+        return record.mode;
+      }
+    } else if (record.mode === 'workspace') {
+      const legacy = record.host === undefined && typeof record.pluginsDir === 'string' && record.pluginsDir.trim();
+      if (record.host === 'antigravity' || legacy) {
+        return record.mode;
+      }
+    }
+  } catch {}
+  return undefined;
+}
+
 export function detectEnvironment(options: {
   homeDir?: string;
   targetDir?: string;
@@ -83,6 +109,8 @@ export function detectEnvironment(options: {
   const nodeVersion = process.versions.node;
   const nodeMajor = Number.parseInt(nodeVersion.split('.')[0] ?? '0', 10) || 0;
   const checkMacApps = options.checkMacApps ?? (process.platform === 'darwin' && options.homeDir === undefined);
+  const homePluginMode = sharedPluginMode(homeDir);
+  const targetPluginMode = targetDir === homeDir ? homePluginMode : sharedPluginMode(targetDir);
 
   const codexBin = findBinaryOnPath('codex', options.envPath);
   const codexReasons: string[] = [];
@@ -92,16 +120,14 @@ export function detectEnvironment(options: {
   if (directoryExists(path.join(homeDir, '.codex'))) {
     codexReasons.push('~/.codex directory found');
   }
-  if (directoryExists(path.join(homeDir, '.agents', 'plugins'))) {
+  if (homePluginMode !== 'workspace' && directoryExists(path.join(homeDir, '.agents', 'plugins'))) {
     codexReasons.push('~/.agents/plugins directory found');
   }
   if (checkMacApps && directoryExists('/Applications/Codex.app')) {
     codexReasons.push('/Applications/Codex.app found');
   }
-  const codexPersonalInstalled = fileExists(
-    path.join(homeDir, '.agents', 'plugins', 'secondnature', '.secondnature-install.json')
-  );
-  const codexProjectInstalled = fileExists(
+  const codexPersonalInstalled = homePluginMode === 'personal';
+  const codexProjectInstalled = targetPluginMode === 'repo' || fileExists(
     path.join(targetDir, '.codex', 'plugins', 'secondnature', '.secondnature-install.json')
   );
 
@@ -122,9 +148,7 @@ export function detectEnvironment(options: {
   const agyPersonalInstalled = fileExists(
     path.join(homeDir, '.gemini', 'config', 'plugins', 'secondnature', '.secondnature-install.json')
   );
-  const agyProjectInstalled = fileExists(
-    path.join(targetDir, '.agents', 'plugins', 'secondnature', '.secondnature-install.json')
-  );
+  const agyProjectInstalled = targetPluginMode === 'workspace';
 
   const hosts: Record<SupportedHost, HostDetectionEntry> = {
     codex: {

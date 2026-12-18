@@ -4,6 +4,7 @@ import {
   ReopenScope,
   SensitiveInputHandling,
   StructuralLimits,
+  TestSuiteEvidence,
   VerificationGate,
   VisualRubric,
   WorkflowMode
@@ -209,13 +210,7 @@ export interface VerifyDeliveryInput {
     manifestToken: string;
     revisionId: string;
     summary: string;
-    suites: Array<{
-      name: string;
-      kind: 'e2e' | 'integration' | 'regression';
-      requirementIds: string[];
-      passed: boolean;
-      details: string;
-    }>;
+    suites: TestSuiteEvidence[];
     evidenceFiles?: string[];
   };
   review?: {

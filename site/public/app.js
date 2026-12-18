@@ -2,15 +2,6 @@ const STORAGE_KEY = 'color-scheme';
 const colorSchemeMeta = document.querySelector('meta[name="color-scheme"]');
 const darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
 
-function readStoredScheme() {
-  try {
-    const value = localStorage.getItem(STORAGE_KEY);
-    return value === 'light' || value === 'dark' ? value : null;
-  } catch {
-    return null;
-  }
-}
-
 function getSystemScheme() {
   return darkQuery.matches ? 'dark' : 'light';
 }
@@ -25,7 +16,8 @@ function applyScheme(stored) {
 const themeToggle = document.getElementById('theme-toggle');
 if (themeToggle) {
   themeToggle.addEventListener('click', () => {
-    const currentRendered = readStoredScheme() ?? getSystemScheme();
+    const selected = colorSchemeMeta?.content;
+    const currentRendered = selected === 'dark' || selected === 'light' ? selected : getSystemScheme();
     const target = currentRendered === 'dark' ? 'light' : 'dark';
     const nextStored = target === getSystemScheme() ? null : target;
     try {
@@ -45,6 +37,16 @@ window.addEventListener('storage', (event) => {
     applyScheme(val);
   }
 });
+
+function openLinkedDetails() {
+  const target = document.getElementById(location.hash.slice(1));
+  if (target instanceof HTMLDetailsElement) {
+    target.open = true;
+  }
+}
+
+openLinkedDetails();
+window.addEventListener('hashchange', openLinkedDetails);
 
 function setupTabs(shell) {
   const tablist = shell.querySelector(':scope > [role="tablist"]');
@@ -70,7 +72,7 @@ function setupTabs(shell) {
     }
   }
 
-  function activateTab(selectedTab, shouldFocus) {
+  function activateTab(selectedTab, { focus = false, scroll = true } = {}) {
     const activeIndex = tabs.indexOf(selectedTab);
     for (const tab of tabs) {
       const isSelected = tab === selectedTab;
@@ -89,8 +91,10 @@ function setupTabs(shell) {
       }
     }
     syncStepper(activeIndex >= 0 ? activeIndex : 0);
-    selectedTab.scrollIntoView({ block: 'nearest', inline: 'nearest', container: 'nearest' });
-    if (shouldFocus) {
+    if (scroll) {
+      selectedTab.scrollIntoView({ block: 'nearest', inline: 'nearest', container: 'nearest' });
+    }
+    if (focus) {
       selectedTab.focus({ preventScroll: true });
     }
   }
@@ -103,7 +107,8 @@ function setupTabs(shell) {
       initialIndex = i;
     }
     tab.tabIndex = isInitial ? 0 : -1;
-    tab.addEventListener('click', () => activateTab(tab, false));
+    tab.addEventListener('click', () => activateTab(tab));
+    tab.addEventListener('select-tab', () => activateTab(tab, { scroll: false }));
     tab.addEventListener('keydown', (event) => {
       const index = tabs.indexOf(tab);
       let nextIndex = -1;
@@ -120,7 +125,7 @@ function setupTabs(shell) {
         event.preventDefault();
         const nextTab = tabs[nextIndex];
         if (nextTab) {
-          activateTab(nextTab, true);
+          activateTab(nextTab, { focus: true });
         }
       }
     });
@@ -131,7 +136,7 @@ function setupTabs(shell) {
     prevBtn.addEventListener('click', () => {
       const current = tabs.findIndex((item) => item.getAttribute('aria-selected') === 'true');
       if (current > 0) {
-        activateTab(tabs[current - 1], false);
+        activateTab(tabs[current - 1]);
       }
     });
   }
@@ -139,7 +144,7 @@ function setupTabs(shell) {
     nextBtn.addEventListener('click', () => {
       const current = tabs.findIndex((item) => item.getAttribute('aria-selected') === 'true');
       if (current >= 0 && current < tabs.length - 1) {
-        activateTab(tabs[current + 1], false);
+        activateTab(tabs[current + 1]);
       }
     });
   }
@@ -149,7 +154,7 @@ function setupTabs(shell) {
       const tabId = panel.getAttribute('aria-labelledby');
       const ownerTab = tabs.find((item) => item.id === tabId);
       if (ownerTab) {
-        activateTab(ownerTab, false);
+        activateTab(ownerTab);
       }
     });
   }

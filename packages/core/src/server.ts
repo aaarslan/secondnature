@@ -23,14 +23,14 @@ import {
 import { SecondnatureError } from './types.js';
 
 export const SERVER_NAME = 'secondnature-core';
-export const SERVER_VERSION = '0.1.6';
+export const SERVER_VERSION = '0.2.0';
 
 function okResult(payload: Record<string, unknown>): CallToolResult {
   return {
     content: [
       {
         type: 'text',
-        text: JSON.stringify({ ok: true, ...payload }, null, 2)
+        text: JSON.stringify({ ok: true, ...payload })
       }
     ]
   };
@@ -53,7 +53,7 @@ function errorResult(error: unknown): CallToolResult {
     content: [
       {
         type: 'text',
-        text: JSON.stringify({ ok: false, error: payload }, null, 2)
+        text: JSON.stringify({ ok: false, error: payload })
       }
     ]
   };
@@ -94,6 +94,8 @@ const LOCAL_STATE_DESTRUCTIVE_IDEMPOTENT_ANNOTATIONS: ToolAnnotations = {
   idempotentHint: true,
   openWorldHint: false
 };
+
+const acceptanceCriterionSchema = z.string().regex(/\S/, 'An acceptance criterion cannot be blank.');
 
 const structuralLimitsOverrideSchema = z
   .object({
@@ -214,7 +216,7 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
             z.object({
               id: z.string().min(1).optional(),
               text: z.string().min(1),
-              acceptanceCriteria: z.array(z.string()).optional()
+              acceptanceCriteria: z.array(acceptanceCriterionSchema).optional()
             })
           )
           .optional(),
@@ -325,7 +327,7 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
               id: z.string().min(1),
               text: z.string().min(1),
               status: z.enum(['active', 'amended', 'removed']).optional(),
-              acceptanceCriteria: z.array(z.string()).optional()
+              acceptanceCriteria: z.array(acceptanceCriterionSchema).optional()
             })
           )
           .optional(),
@@ -522,7 +524,7 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
         workerId: z.string().min(1),
         targetStatus: z.enum(['IN_QA', 'ACCEPTED', 'REJECTED', 'INTEGRATED', 'REOPENED']),
         summary: z.string().optional(),
-        evidence: z.string().optional(),
+        evidence: z.union([z.string(), z.array(z.string())]).optional(),
         issueId: z.string().min(1).optional(),
         failureSignature: z.string().optional(),
         reopenScope: z.enum(['full', 'targeted']).optional(),
@@ -530,7 +532,15 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
         dataRoot: z.string().optional()
       }
     },
-    async (args) => runSafely(() => ticketTransition(withDefaultRoot(args)))
+    async (args) =>
+      runSafely(() =>
+        ticketTransition(
+          withDefaultRoot({
+            ...args,
+            evidence: Array.isArray(args.evidence) ? args.evidence.join('\n') : args.evidence
+          })
+        )
+      )
   );
 
   server.registerTool(
@@ -572,6 +582,10 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
                 name: z.string().min(1),
                 kind: z.enum(['e2e', 'integration', 'regression']),
                 requirementIds: z.array(z.string().min(1)),
+                criteria: z.array(z.object({
+                  requirementId: z.string().min(1),
+                  criterion: acceptanceCriterionSchema
+                })).min(1).optional().describe('Map to exact approved acceptance criteria. Cover every criterion for each mapped requirement across suites.'),
                 passed: z.boolean(),
                 details: z.string().min(1)
               })

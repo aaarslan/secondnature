@@ -6,6 +6,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { computeLivePreviewHash, resolvePreviewLocationCandidate } from '../src/engine-state.js';
 import {
   captureGitBaseline,
   deliveryReceipt,
@@ -141,6 +142,12 @@ describe('secondnature-core integration & behavioral verification', () => {
         parseToolResponse(await client.callTool({ name, arguments: args }));
 
       const originalRequest = 'Build a beautiful, local-first bookmark manager with folders, tags, and search.';
+      const invalidCriteria = [{ id: 'REQ-01', text: 'Save bookmarks', acceptanceCriteria: ['Save', ''] }];
+      const invalidInit = await client.callTool({
+        name: 'sn_project_init',
+        arguments: { workspacePath: workspace, originalRequest, initialRequirements: invalidCriteria }
+      });
+      assert.equal(invalidInit.isError, true);
       const initRes = await call('sn_project_init', {
         workspacePath: workspace,
         originalRequest,
@@ -162,6 +169,14 @@ describe('secondnature-core integration & behavioral verification', () => {
       assert.ok(initStatus.recordPaths.previewsDir.endsWith(`${path.sep}previews`));
       assert.ok(fs.existsSync(initStatus.recordPaths.previewsDir));
       assert.deepEqual(initStatus.deliveryManifestChangedFiles, []);
+      const initialReceipt = await call('sn_delivery_receipt', { workspacePath: workspace });
+      const initialChecks = (initialReceipt.data.receipt as { checks: Array<{ id: string; summary: string }> }).checks;
+      assert.match(initialChecks.find(check => check.id === 'visual_qa')?.summary ?? '', /not yet recorded/);
+      const invalidBrief = await client.callTool({
+        name: 'sn_update_brief',
+        arguments: { workspacePath: workspace, mode: 'clarify', requirements: invalidCriteria }
+      });
+      assert.equal(invalidBrief.isError, true);
 
       const resFinding = await call('sn_record_research', {
         workspacePath: workspace,
@@ -342,22 +357,24 @@ describe('secondnature-core integration & behavioral verification', () => {
       assert.equal(preApprovalClaim.isError, true);
       assert.equal((preApprovalClaim.data.error as { code: string }).code, 'APPROVAL_REQUIRED');
 
-      const unisolatedProposal = await call('sn_proposal_create', {
-        workspacePath: workspace,
-        scopeSummary: 'Should reject workspace preview',
-        exclusions: [],
-        risks: [],
-        preview: {
-          kind: 'interactive_ui',
-          location: path.join(workspace, 'src', 'preview.html'),
-          summary: 'Inside workspace tree',
-          journeys: ['Add bookmark'],
-          simulationsLabeled: true,
-          isolatedFromProduction: true
-        }
-      });
-      assert.equal(unisolatedProposal.isError, true);
-      assert.equal((unisolatedProposal.data.error as { code: string }).code, 'PREVIEW_NOT_ISOLATED');
+      for (const location of [path.join(workspace, 'src', 'preview.html'), 'My Preview.html']) {
+        const unisolatedProposal = await call('sn_proposal_create', {
+          workspacePath: workspace,
+          scopeSummary: 'Should reject workspace preview',
+          exclusions: [],
+          risks: [],
+          preview: {
+            kind: 'interactive_ui',
+            location,
+            summary: 'Inside workspace tree',
+            journeys: ['Add bookmark'],
+            simulationsLabeled: true,
+            isolatedFromProduction: true
+          }
+        });
+        assert.equal(unisolatedProposal.isError, true, location);
+        assert.equal((unisolatedProposal.data.error as { code: string }).code, 'PREVIEW_NOT_ISOLATED');
+      }
 
       const proposalRes = await call('sn_proposal_create', {
         workspacePath: workspace,
@@ -566,6 +583,10 @@ describe('secondnature-core integration & behavioral verification', () => {
               name: 'Bookmark persistence and search E2E',
               kind: 'e2e',
               requirementIds: ['REQ-01', 'REQ-02'],
+              criteria: [
+                { requirementId: 'REQ-01', criterion: 'Bookmarks survive restart' },
+                { requirementId: 'REQ-01', criterion: 'Folder and tag filtering work' }
+              ],
               passed: true,
               details: 'Verified create, tag, reload persistence, search, and error recovery.'
             }
@@ -660,6 +681,9 @@ describe('secondnature-core integration & behavioral verification', () => {
       assert.equal(finalEval.isError, false);
       assert.equal(finalEval.data.verdict, 'VERIFIED');
       assert.deepEqual(finalEval.data.unmetConditions, []);
+      const receipt = await call('sn_delivery_receipt', { workspacePath: workspace });
+      const rows = (receipt.data.receipt as { requirements: Array<{ traceability: string }> }).requirements;
+      assert.deepEqual(rows.map(row => row.traceability), ['criteria', 'requirement']);
 
       assert.ok(fs.existsSync(paths.briefPath));
       assert.ok(fs.existsSync(paths.decisionsPath));
@@ -5556,7 +5580,7 @@ describe('secondnature-core integration & behavioral verification', () => {
         args: [path.resolve(import.meta.dirname, '../../dist/cli.js'), '--data-dir', dataRoot],
         stderr: 'pipe'
       });
-      const client = new Client({ name: 'v01-restart-client', version: '0.1.6' });
+      const client = new Client({ name: 'v01-restart-client', version: '0.2.0' });
       await client.connect(transport);
       try {
         const staleRestartRes = await client.callTool({
@@ -6305,7 +6329,7 @@ describe('secondnature-core integration & behavioral verification', () => {
         args: [path.resolve(import.meta.dirname, '../../dist/cli.js'), '--data-dir', dataRoot],
         stderr: 'pipe'
       });
-      const client = new Client({ name: 'p02-annotations-client', version: '0.1.6' });
+      const client = new Client({ name: 'p02-annotations-client', version: '0.2.0' });
       await client.connect(transport);
       try {
         const listed = await client.listTools();
@@ -9408,6 +9432,694 @@ describe('secondnature-core integration & behavioral verification', () => {
       assert.equal(suRec.checks.find((c) => c.id === 'visual_qa')?.status, 'fail');
     } finally {
       fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('allows single_plan without criteriaAssessment and prose nonvisual_demo locations containing dots while still isolating real workspace files', () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-focused-fixes-'));
+    const ws = path.join(tempRoot, 'workspace');
+    const dataRoot = path.join(tempRoot, 'data');
+    fs.mkdirSync(ws, { recursive: true });
+    fs.writeFileSync(path.join(ws, 'notes.mjs'), 'export function visibleNotes(n){return n;}\n', 'utf8');
+    fs.writeFileSync(path.join(ws, 'my preview.html'), '<h1>local</h1>\n', 'utf8');
+
+    try {
+      const init = projectInit({
+        workspacePath: ws,
+        originalRequest: 'Fix visibleNotes filter combining pinnedOnly and query.',
+        assignmentType: 'full_build',
+        workflowMode: 'focused',
+        hasUi: false,
+        initialRequirements: [
+          {
+            id: 'REQ-1',
+            text: 'Apply pinnedOnly and query together',
+            acceptanceCriteria: ['Combining pinnedOnly and query excludes unpinned matches']
+          }
+        ],
+        dataRoot
+      });
+      const briefHash = (init.status as { briefHash: string }).briefHash;
+
+      const finalized = planFinalize({
+        workspacePath: ws,
+        action: 'record_review',
+        reviewerWorkerId: 'orchestrator',
+        decision: 'single_plan',
+        expectedBriefHash: briefHash,
+        selectedTitle: 'Single filter predicate',
+        selectedArchitecture: 'Combine pin and title checks in one filter pass.',
+        rationale: 'Preserves order without early return bypass.',
+        dataRoot
+      });
+      assert.equal(finalized.decision, 'single_plan');
+      assert.equal(finalized.planningMode, 'single_plan');
+      const tasksPath = (init.status as { recordPaths: { tasks: string } }).recordPaths.tasks;
+      const savedState = JSON.parse(fs.readFileSync(tasksPath, 'utf8')) as {
+        planReview: { decision: string; criteriaAssessment: Record<string, string> };
+      };
+      assert.equal(savedState.planReview.decision, 'single_plan');
+      assert.deepEqual(savedState.planReview.criteriaAssessment, {});
+
+      ticketUpsert({
+        workspacePath: ws,
+        tickets: [
+          {
+            id: 'T-01',
+            title: 'Fix visibleNotes',
+            description: 'Apply both filters in one pass',
+            discipline: 'backend',
+            requirementIds: ['REQ-1'],
+            ownedPaths: ['notes.mjs'],
+            acceptanceCriteria: ['Combining pinnedOnly and query excludes unpinned matches']
+          }
+        ],
+        dataRoot
+      });
+
+      assert.throws(
+        () =>
+          proposalCreate({
+            workspacePath: ws,
+            scopeSummary: 'Reject bare workspace filename',
+            exclusions: [],
+            risks: [],
+            preview: {
+              kind: 'nonvisual_demo',
+              location: 'notes.mjs',
+              summary: 'Workspace source file must remain isolated',
+              journeys: ['Filter check'],
+              simulationsLabeled: true,
+              isolatedFromProduction: true
+            },
+            dataRoot
+          }),
+        (error: unknown) => error instanceof SecondnatureError && error.code === 'PREVIEW_NOT_ISOLATED'
+      );
+
+      assert.throws(
+        () =>
+          proposalCreate({
+            workspacePath: ws,
+            scopeSummary: 'Reject existing workspace file with spaces',
+            exclusions: [],
+            risks: [],
+            preview: {
+              kind: 'nonvisual_demo',
+              location: 'my preview.html',
+              summary: 'Existing workspace file with spaces must remain isolated',
+              journeys: ['Filter check'],
+              simulationsLabeled: true,
+              isolatedFromProduction: true
+            },
+            dataRoot
+          }),
+        (error: unknown) => error instanceof SecondnatureError && error.code === 'PREVIEW_NOT_ISOLATED'
+      );
+
+      for (const location of ['Inline Node.js 22 assertion in chat.', 'Inline assertion in Node.js', 'In chat, see section 2.1']) {
+        const created = proposalCreate({
+          workspacePath: ws,
+          scopeSummary: 'Combine filters in visibleNotes',
+          exclusions: ['No API changes'],
+          risks: ['Blank queries still respect pinnedOnly'],
+          preview: {
+            kind: 'nonvisual_demo',
+            location,
+            summary: 'Query GREEN with pinnedOnly true returns only pinned matching notes.',
+            journeys: ['Combined filter excludes unpinned matches'],
+            simulationsLabeled: true,
+            isolatedFromProduction: true
+          },
+          dataRoot
+        });
+        assert.ok(typeof created.proposalHash === 'string' && created.proposalHash.length > 0);
+        assert.equal(created.previewVerificationMode, 'inline_metadata_only');
+        const savedAfterProposal = JSON.parse(fs.readFileSync(tasksPath, 'utf8')) as {
+          preview: { verificationMode: string; location: string };
+        };
+        assert.equal(savedAfterProposal.preview.verificationMode, 'inline_metadata_only');
+        assert.equal(savedAfterProposal.preview.location, location);
+      }
+
+      const fullWs = path.join(tempRoot, 'full-ws');
+      fs.mkdirSync(fullWs, { recursive: true });
+      const fullInit = projectInit({
+        workspacePath: fullWs,
+        originalRequest: 'Full dual-plan check',
+        assignmentType: 'full_build',
+        workflowMode: 'full',
+        hasUi: false,
+        initialRequirements: [{ id: 'REQ-1', text: 'Deliver feature' }],
+        dataRoot
+      });
+      const fullHash = (fullInit.status as { briefHash: string }).briefHash;
+      planSubmit({
+        workspacePath: fullWs,
+        slot: 'A',
+        workerId: 'pa',
+        title: 'Plan A',
+        summary: 'A',
+        architecture: 'Arch A',
+        tradeOffs: ['Simple'],
+        risks: ['None'],
+        dependencies: [],
+        dataRoot
+      });
+      planSubmit({
+        workspacePath: fullWs,
+        slot: 'B',
+        workerId: 'pb',
+        title: 'Plan B',
+        summary: 'B',
+        architecture: 'Arch B',
+        tradeOffs: ['Extensible'],
+        risks: ['None'],
+        dependencies: [],
+        dataRoot
+      });
+      assert.throws(
+        () =>
+          planFinalize({
+            workspacePath: fullWs,
+            action: 'record_review',
+            reviewerWorkerId: 'pc',
+            decision: 'select_A',
+            expectedBriefHash: fullHash,
+            selectedTitle: 'Plan A',
+            selectedArchitecture: 'Arch A',
+            rationale: 'Missing criteriaAssessment must still fail for dual-plan decisions.',
+            dataRoot
+          }),
+        (error: unknown) => error instanceof SecondnatureError && error.code === 'INCOMPLETE_PLAN_REVIEW'
+      );
+    } finally {
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('validates documented MCP schemas over stdio including string[] evidence coercion and non-file inline URI preview isolation', async () => {
+    const { workspace, dataRoot, cleanup } = makeTempDirs();
+    const cliPath = path.resolve(import.meta.dirname, '../../dist/cli.js');
+    fs.writeFileSync(path.join(workspace, 'notes.mjs'), 'export function visibleNotes(n){return n;}\n', 'utf8');
+
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [cliPath, '--data-dir', dataRoot],
+      stderr: 'pipe'
+    });
+    const client = new Client({ name: 'secondnature-schema-test', version: '0.2.0' });
+
+    try {
+      await client.connect(transport);
+
+      const call = async (name: string, args: Record<string, unknown>) =>
+        parseToolResponse(
+          (await client.callTool({ name, arguments: args })) as unknown as Record<string, unknown>
+        );
+
+      const initRes = await call('sn_project_init', {
+        workspacePath: workspace,
+        originalRequest: 'Fix visibleNotes filter in notes.mjs.',
+        assignmentType: 'full_build',
+        workflowMode: 'focused',
+        hasUi: false,
+        initialRequirements: [
+          {
+            id: 'REQ-1',
+            text: 'Combine pinnedOnly and query filters',
+            acceptanceCriteria: ['Pinned and query combine without dropping matches']
+          }
+        ]
+      });
+      assert.equal(initRes.isError, false);
+      assert.equal(initRes.data.ok, true);
+
+      const resRes = await call('sn_record_research', {
+        workspacePath: workspace,
+        topic: 'Workspace inspection',
+        conclusion: 'Single module notes.mjs with Node 22 built-in test runner.',
+        sources: [{ url: `file://${workspace}`, title: 'Workspace inspection' }]
+      });
+      assert.equal(resRes.isError, false);
+
+      const briefRes = await call('sn_update_brief', {
+        workspacePath: workspace,
+        mode: 'clarify',
+        requirements: [
+          {
+            id: 'REQ-1',
+            text: 'Combine pinnedOnly and query filters',
+            status: 'active',
+            acceptanceCriteria: ['Pinned and query combine without dropping matches']
+          }
+        ]
+      });
+      assert.equal(briefRes.isError, false);
+      const briefHash = briefRes.data.briefHash as string;
+
+      const planRes = await call('sn_plan_finalize', {
+        workspacePath: workspace,
+        action: 'record_review',
+        reviewerWorkerId: 'orchestrator',
+        decision: 'single_plan',
+        expectedBriefHash: briefHash,
+        selectedTitle: 'Combine filters in one pass',
+        selectedArchitecture: 'Filter notes with both predicates together.',
+        rationale: 'Minimal fix preserving order.'
+      });
+      assert.equal(planRes.isError, false);
+
+      const ticketRes = await call('sn_ticket_upsert', {
+        workspacePath: workspace,
+        tickets: [
+          {
+            id: 'T-01',
+            title: 'Fix visibleNotes',
+            description: 'Apply pinnedOnly and query together',
+            discipline: 'backend',
+            requirementIds: ['REQ-1'],
+            ownedPaths: ['notes.mjs'],
+            acceptanceCriteria: ['Pinned and query combine without dropping matches']
+          }
+        ]
+      });
+      assert.equal(ticketRes.isError, false);
+
+      const windowsDriveCases = [
+        'C:/app/preview.html',
+        'C://app/preview.html',
+        'C:\\app\\preview.html',
+        'ftp://example.com/preview.html'
+      ];
+      for (const candidatePath of windowsDriveCases) {
+        const classified = resolvePreviewLocationCandidate(workspace, candidatePath);
+        assert.equal(
+          classified.isExplicitPath,
+          true,
+          `Expected ${candidatePath} to be classified as an explicit file path`
+        );
+        assert.equal(classified.isUrl, false);
+        const rejectedPreview = await call('sn_proposal_create', {
+          workspacePath: workspace,
+          scopeSummary: `Reject non-inline preview path ${candidatePath}`,
+          exclusions: [],
+          risks: [],
+          preview: {
+            kind: 'nonvisual_demo',
+            location: candidatePath,
+            summary: 'Must never bypass file isolation as inline metadata',
+            journeys: ['Isolation check'],
+            simulationsLabeled: true,
+            isolatedFromProduction: true
+          }
+        });
+        assert.equal(rejectedPreview.isError, true, `Expected ${candidatePath} to fail preview validation`);
+      }
+
+      const inlineClassified = resolvePreviewLocationCandidate(workspace, 'inline://chat');
+      assert.equal(inlineClassified.isExplicitPath, false);
+      assert.equal(inlineClassified.isUrl, false);
+      const chatClassified = resolvePreviewLocationCandidate(workspace, 'chat://notes/case');
+      assert.equal(chatClassified.isExplicitPath, false);
+      assert.equal(chatClassified.isUrl, false);
+
+      const badFileUri = await call('sn_proposal_create', {
+        workspacePath: workspace,
+        scopeSummary: 'Reject file URI inside workspace',
+        exclusions: [],
+        risks: [],
+        preview: {
+          kind: 'nonvisual_demo',
+          location: `file://${path.join(workspace, 'notes.mjs')}`,
+          summary: 'Must fail workspace isolation',
+          journeys: ['Filter check'],
+          simulationsLabeled: true,
+          isolatedFromProduction: true
+        }
+      });
+      assert.equal(badFileUri.isError, true);
+      assert.equal((badFileUri.data.error as { code: string }).code, 'PREVIEW_NOT_ISOLATED');
+
+      const chatUri = await call('sn_proposal_create', {
+        workspacePath: workspace,
+        scopeSummary: 'Accept chat URI inline preview',
+        exclusions: ['No UI'],
+        risks: ['None'],
+        preview: {
+          kind: 'nonvisual_demo',
+          location: 'chat://notes/combined-search',
+          summary: 'Combined query and pinnedOnly returns only pinned matches.',
+          journeys: ['Combined filter check'],
+          simulationsLabeled: true,
+          isolatedFromProduction: true
+        }
+      });
+      assert.equal(chatUri.isError, false);
+      assert.equal(chatUri.data.previewVerificationMode, 'inline_metadata_only');
+
+      const inlineUri = await call('sn_proposal_create', {
+        workspacePath: workspace,
+        scopeSummary: 'Accept canonical inline://chat preview',
+        exclusions: ['No UI'],
+        risks: ['None'],
+        preview: {
+          kind: 'nonvisual_demo',
+          location: 'inline://chat',
+          summary: 'Combined query and pinnedOnly returns only pinned matches.',
+          journeys: ['Combined filter check'],
+          simulationsLabeled: true,
+          isolatedFromProduction: true
+        }
+      });
+      assert.equal(inlineUri.isError, false);
+      assert.equal(inlineUri.data.previewVerificationMode, 'inline_metadata_only');
+      const proposalHash = inlineUri.data.proposalHash as string;
+
+      const approveRes = await call('sn_proposal_approve', {
+        workspacePath: workspace,
+        proposalHash,
+        approved: true
+      });
+      assert.equal(approveRes.isError, false);
+
+      const specClaim = await call('sn_ticket_claim', {
+        workspacePath: workspace,
+        ticketId: 'T-01',
+        workerId: 'spec-1',
+        role: 'specialist'
+      });
+      assert.equal(specClaim.isError, false);
+
+      const specTrans = await call('sn_ticket_transition', {
+        workspacePath: workspace,
+        ticketId: 'T-01',
+        leaseId: (specClaim.data.lease as { leaseId: string }).leaseId,
+        workerId: 'spec-1',
+        targetStatus: 'IN_QA',
+        summary: 'Applied filter fix',
+        evidence: ['node --check notes.mjs: ok', 'manual probe passed']
+      });
+      assert.equal(specTrans.isError, false);
+      assert.equal(specTrans.data.status, 'IN_QA');
+
+      const qaClaim = await call('sn_ticket_claim', {
+        workspacePath: workspace,
+        ticketId: 'T-01',
+        workerId: 'qa-1',
+        role: 'qa'
+      });
+      assert.equal(qaClaim.isError, false);
+      const qaLeaseId = (qaClaim.data.lease as { leaseId: string }).leaseId;
+
+      const emptyArrayReject = await call('sn_ticket_transition', {
+        workspacePath: workspace,
+        ticketId: 'T-01',
+        leaseId: qaLeaseId,
+        workerId: 'qa-1',
+        targetStatus: 'REJECTED',
+        summary: 'Missing evidence array',
+        evidence: []
+      });
+      assert.equal(emptyArrayReject.isError, true);
+      assert.equal((emptyArrayReject.data.error as { code: string }).code, 'MISSING_EVIDENCE');
+
+      const blankArrayReject = await call('sn_ticket_transition', {
+        workspacePath: workspace,
+        ticketId: 'T-01',
+        leaseId: qaLeaseId,
+        workerId: 'qa-1',
+        targetStatus: 'REJECTED',
+        summary: 'Whitespace-only evidence array',
+        evidence: ['   ', '\t']
+      });
+      assert.equal(blankArrayReject.isError, true);
+      assert.equal((blankArrayReject.data.error as { code: string }).code, 'MISSING_EVIDENCE');
+
+      const arrayReject = await call('sn_ticket_transition', {
+        workspacePath: workspace,
+        ticketId: 'T-01',
+        leaseId: qaLeaseId,
+        workerId: 'qa-1',
+        targetStatus: 'REJECTED',
+        summary: 'Filter order failed under combined query',
+        evidence: ['first finding line: order mismatch', 'second finding line: dropped pinned item'],
+        issueId: 'notes-order-regression',
+        failureSignature: 'order-mismatch-v1'
+      });
+      assert.equal(arrayReject.isError, false);
+      assert.equal(arrayReject.data.status, 'REJECTED');
+
+      const stateAfterReject = loadProjectState(getProjectPaths(workspace, dataRoot));
+      assert.ok(stateAfterReject);
+      const rejectedTicket = stateAfterReject.tickets.find((t) => t.id === 'T-01');
+      assert.ok(rejectedTicket);
+      assert.equal(rejectedTicket.findings.length, 1);
+      assert.equal(
+        rejectedTicket.findings[0]?.evidence,
+        'first finding line: order mismatch\nsecond finding line: dropped pinned item'
+      );
+
+      const specReclaim = await call('sn_ticket_claim', {
+        workspacePath: workspace,
+        ticketId: 'T-01',
+        workerId: 'spec-1',
+        role: 'specialist'
+      });
+      assert.equal(specReclaim.isError, false);
+
+      const specResubmit = await call('sn_ticket_transition', {
+        workspacePath: workspace,
+        ticketId: 'T-01',
+        leaseId: (specReclaim.data.lease as { leaseId: string }).leaseId,
+        workerId: 'spec-1',
+        targetStatus: 'IN_QA',
+        summary: 'Fixed combined ordering',
+        evidence: ['node --check notes.mjs: ok']
+      });
+      assert.equal(specResubmit.isError, false);
+      assert.equal(specResubmit.data.status, 'IN_QA');
+
+      const qaReclaim = await call('sn_ticket_claim', {
+        workspacePath: workspace,
+        ticketId: 'T-01',
+        workerId: 'qa-1',
+        role: 'qa'
+      });
+      assert.equal(qaReclaim.isError, false);
+
+      const qaAccept = await call('sn_ticket_transition', {
+        workspacePath: workspace,
+        ticketId: 'T-01',
+        leaseId: (qaReclaim.data.lease as { leaseId: string }).leaseId,
+        workerId: 'qa-1',
+        targetStatus: 'ACCEPTED',
+        summary: 'Verified filter fix',
+        evidence: 'Single string evidence accepted'
+      });
+      assert.equal(qaAccept.isError, false);
+      assert.equal(qaAccept.data.status, 'ACCEPTED');
+
+      const emptyReopen = await call('sn_ticket_transition', {
+        workspacePath: workspace,
+        ticketId: 'T-01',
+        workerId: 'reviewer-1',
+        targetStatus: 'REOPENED',
+        summary: 'Missing reopen evidence',
+        evidence: '   '
+      });
+      assert.equal(emptyReopen.isError, true);
+      assert.equal((emptyReopen.data.error as { code: string }).code, 'MISSING_EVIDENCE');
+
+      const stringReopen = await call('sn_ticket_transition', {
+        workspacePath: workspace,
+        ticketId: 'T-01',
+        workerId: 'reviewer-1',
+        targetStatus: 'REOPENED',
+        summary: 'Found edge case on frozen input',
+        evidence: 'Single string evidence preserved verbatim',
+        issueId: 'notes-frozen-input',
+        failureSignature: 'frozen-input-v1'
+      });
+      assert.equal(stringReopen.isError, false);
+      assert.equal(stringReopen.data.status, 'REOPENED');
+
+      const stateAfterReopen = loadProjectState(getProjectPaths(workspace, dataRoot));
+      assert.ok(stateAfterReopen);
+      const reopenedTicket = stateAfterReopen.tickets.find((t) => t.id === 'T-01');
+      assert.ok(reopenedTicket);
+      assert.equal(reopenedTicket.findings.length, 2);
+      assert.equal(reopenedTicket.findings[1]?.evidence, 'Single string evidence preserved verbatim');
+    } finally {
+      await client.close();
+      cleanup();
+    }
+  });
+
+  it('never resolves foreign Windows drive preview paths against cwd or workspace on POSIX', async () => {
+    if (process.platform === 'win32') {
+      return;
+    }
+    const { workspace, dataRoot, cleanup } = makeTempDirs();
+    const fakeCwd = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-foreign-drive-cwd-'));
+    const cliPath = path.resolve(import.meta.dirname, '../../dist/cli.js');
+    const originalCwd = process.cwd();
+
+    fs.writeFileSync(path.join(workspace, 'app.mjs'), 'export const ok = true;\n', 'utf8');
+    for (const root of [fakeCwd, workspace]) {
+      const nestedDir = path.join(root, 'C:', 'app');
+      fs.mkdirSync(nestedDir, { recursive: true });
+      fs.writeFileSync(path.join(nestedDir, 'preview.html'), '<h1>decoy slash preview</h1>\n', 'utf8');
+      fs.writeFileSync(path.join(root, 'C:\\app\\preview.html'), '<h1>decoy backslash preview</h1>\n', 'utf8');
+    }
+
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [cliPath, '--data-dir', dataRoot],
+      cwd: fakeCwd,
+      stderr: 'pipe'
+    });
+    const client = new Client({ name: 'secondnature-foreign-drive-test', version: '0.2.0' });
+
+    try {
+      projectInit({
+        workspacePath: workspace,
+        dataRoot,
+        originalRequest: 'Verify foreign Windows drive preview paths fail closed on POSIX.',
+        assignmentType: 'full_build',
+        workflowMode: 'focused',
+        hasUi: false,
+        initialRequirements: [
+          {
+            id: 'REQ-1',
+            text: 'Reject foreign Windows drive preview paths without probing cwd',
+            acceptanceCriteria: ['Foreign drive preview paths fail closed']
+          }
+        ]
+      });
+      recordResearch({
+        workspacePath: workspace,
+        dataRoot,
+        topic: 'Workspace check',
+        conclusion: 'Single module workspace.',
+        sources: [{ url: `file://${workspace}`, title: 'Workspace check' }]
+      });
+      const brief = updateBrief({
+        workspacePath: workspace,
+        dataRoot,
+        mode: 'clarify',
+        requirements: [
+          {
+            id: 'REQ-1',
+            text: 'Reject foreign Windows drive preview paths without probing cwd',
+            status: 'active',
+            acceptanceCriteria: ['Foreign drive preview paths fail closed']
+          }
+        ]
+      });
+      planFinalize({
+        workspacePath: workspace,
+        dataRoot,
+        action: 'record_review',
+        reviewerWorkerId: 'orchestrator',
+        decision: 'single_plan',
+        expectedBriefHash: brief.briefHash as string,
+        selectedTitle: 'Keep app.mjs minimal',
+        selectedArchitecture: 'Single exported flag.',
+        rationale: 'Minimal fixture.'
+      });
+      ticketUpsert({
+        workspacePath: workspace,
+        dataRoot,
+        tickets: [
+          {
+            id: 'T-01',
+            title: 'Update app.mjs',
+            description: 'Keep app.mjs intact',
+            discipline: 'backend',
+            requirementIds: ['REQ-1'],
+            ownedPaths: ['app.mjs'],
+            acceptanceCriteria: ['Foreign drive preview paths fail closed']
+          }
+        ]
+      });
+
+      const foreignPaths = ['C:/app/preview.html', 'C://app/preview.html', 'C:\\app\\preview.html'];
+      process.chdir(fakeCwd);
+      try {
+        for (const candidatePath of foreignPaths) {
+          const classified = resolvePreviewLocationCandidate(workspace, candidatePath);
+          assert.equal(classified.isExplicitPath, true);
+          assert.equal(classified.isUrl, false);
+          assert.equal(classified.isForeignWindowsDrivePath, true);
+          assert.throws(
+            () =>
+              computeLivePreviewHash(
+                workspace,
+                { location: candidatePath, summary: 'Foreign Windows drive decoy' },
+                25,
+                'PREVIEW_NOT_FOUND'
+              ),
+            (err: unknown) => err instanceof SecondnatureError && err.code === 'PREVIEW_NOT_ISOLATED',
+            `Expected computeLivePreviewHash to reject ${candidatePath} even when decoy exists in cwd`
+          );
+
+          for (const isolatedFromProduction of [true, false]) {
+            assert.throws(
+              () =>
+                proposalCreate({
+                  workspacePath: workspace,
+                  dataRoot,
+                  scopeSummary: `Direct proposal reject ${candidatePath}`,
+                  exclusions: [],
+                  risks: [],
+                  preview: {
+                    kind: 'nonvisual_demo',
+                    location: candidatePath,
+                    summary: 'Decoy must never be hashed from cwd',
+                    journeys: ['Foreign drive rejection'],
+                    simulationsLabeled: true,
+                    isolatedFromProduction
+                  }
+                }),
+              (err: unknown) => err instanceof SecondnatureError && err.code === 'PREVIEW_NOT_ISOLATED',
+              `Expected proposalCreate (isolated=${isolatedFromProduction}) to reject ${candidatePath}`
+            );
+          }
+        }
+      } finally {
+        process.chdir(originalCwd);
+      }
+
+      await client.connect(transport);
+      for (const candidatePath of foreignPaths) {
+        const res = parseToolResponse(
+          (await client.callTool({
+            name: 'sn_proposal_create',
+            arguments: {
+              workspacePath: workspace,
+              scopeSummary: `Stdio proposal reject ${candidatePath}`,
+              exclusions: [],
+              risks: [],
+              preview: {
+                kind: 'nonvisual_demo',
+                location: candidatePath,
+                summary: 'Decoy exists in MCP server cwd outside workspace',
+                journeys: ['Foreign drive rejection over stdio'],
+                simulationsLabeled: true,
+                isolatedFromProduction: true
+              }
+            }
+          })) as unknown as Record<string, unknown>
+        );
+        assert.equal(res.isError, true, `Expected stdio sn_proposal_create to reject ${candidatePath}`);
+        assert.equal((res.data.error as { code: string }).code, 'PREVIEW_NOT_ISOLATED');
+      }
+    } finally {
+      await client.close();
+      process.chdir(originalCwd);
+      fs.rmSync(fakeCwd, { recursive: true, force: true });
+      cleanup();
     }
   });
 });

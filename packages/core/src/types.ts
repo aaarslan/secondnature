@@ -367,6 +367,7 @@ export interface TestSuiteEvidence {
   name: string;
   kind: 'e2e' | 'integration' | 'regression';
   requirementIds: string[];
+  criteria?: Array<{ requirementId: string; criterion: string }>;
   passed: boolean;
   details: string;
 }

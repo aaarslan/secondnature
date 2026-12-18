@@ -42,6 +42,7 @@ const REQUIRED_SERVER_DIST_MODULES = [
   'planning.js',
   'execution.js',
   'verification.js',
+  'evidence.js',
   'carryover.js',
   'privacy.js',
   'receipt.js',
@@ -774,7 +775,11 @@ export function validatePluginBundle(pluginDir: string): BundleValidationResult 
       checkTrustedRegularFile(scriptArg, `MCP server entrypoint ${path.relative(resolvedPluginDir, scriptArg)}`);
     }
     const serverDistDir = path.join(resolvedPluginDir, 'server', 'dist');
-    for (const modName of REQUIRED_SERVER_DIST_MODULES) {
+    const legacyBundle = /^0\.1\.[4-6]$/.test(version ?? '');
+    const serverModules = legacyBundle && !fs.lstatSync(path.join(serverDistDir, 'evidence.js'), { throwIfNoEntry: false })
+      ? REQUIRED_SERVER_DIST_MODULES.filter((name) => name !== 'evidence.js')
+      : REQUIRED_SERVER_DIST_MODULES;
+    for (const modName of serverModules) {
       checkTrustedRegularFile(path.join(serverDistDir, modName), `compiled MCP server module server/dist/${modName}`);
     }
     checkTrustedRegularFile(path.join(resolvedPluginDir, 'server', 'package.json'), 'bundled server/package.json');
@@ -786,7 +791,7 @@ export function validatePluginBundle(pluginDir: string): BundleValidationResult 
       recordCheck(
         'mcp-server-runtime',
         true,
-        `Bundled stdio MCP runtime verified (${REQUIRED_SERVER_DIST_MODULES.length} compiled modules and ${REQUIRED_SERVER_DEP_PACKAGES.length} dependency roots at ${path.relative(resolvedPluginDir, scriptArg!)})`
+        `Bundled stdio MCP runtime verified (${serverModules.length} compiled modules and ${REQUIRED_SERVER_DEP_PACKAGES.length} dependency roots at ${path.relative(resolvedPluginDir, scriptArg!)})`
       );
     } else {
       recordCheck('mcp-server-runtime', false, runtimeErrors.join('; '));
@@ -996,6 +1001,14 @@ export function runMcpServerStartupCheck(
   pluginDir: string,
   mcpServerCommand: ResolvedMcpServerCommand
 ): DoctorCheck {
+  return probeMcpServer(pluginDir, mcpServerCommand).check;
+}
+
+export function probeMcpServer(
+  pluginDir: string,
+  mcpServerCommand: ResolvedMcpServerCommand
+): { check: DoctorCheck; destructiveTools?: string[] } {
+  const failure = (detail: string) => ({ check: { name: 'mcp-server-startup', passed: false, detail } });
   const resolvedPluginDir = path.resolve(pluginDir);
   const expectedScriptArg = path.join(resolvedPluginDir, 'server', 'dist', 'cli.js');
   if (
@@ -1004,52 +1017,28 @@ export function runMcpServerStartupCheck(
     mcpServerCommand.rawArgs[0] !== '${PLUGIN_ROOT}/server/dist/cli.js' ||
     mcpServerCommand.rawCwd !== '${PLUGIN_ROOT}'
   ) {
-    return {
-      name: 'mcp-server-startup',
-      passed: false,
-      detail: 'Refused to execute MCP startup probe: mcp.json command/args/cwd do not match strict bundled server contract'
-    };
+    return failure('Refused to execute MCP startup probe: mcp.json command/args/cwd do not match strict bundled server contract');
   }
   const scriptArg = mcpServerCommand.args[0];
   if (!scriptArg || path.resolve(scriptArg) !== expectedScriptArg || !isPathInside(resolvedPluginDir, scriptArg)) {
-    return {
-      name: 'mcp-server-startup',
-      passed: false,
-      detail: 'Refused to execute MCP startup probe outside verified plugin directory'
-    };
+    return failure('Refused to execute MCP startup probe outside verified plugin directory');
   }
   const treeErrors = scanBundleTreeForUntrustedEntries(resolvedPluginDir);
   if (treeErrors.length > 0) {
-    return {
-      name: 'mcp-server-startup',
-      passed: false,
-      detail: `Refused to execute MCP startup probe: ${treeErrors[0]}`
-    };
+    return failure(`Refused to execute MCP startup probe: ${treeErrors[0]}`);
   }
   try {
     const scriptLstat = fs.lstatSync(scriptArg);
     if (scriptLstat.isSymbolicLink() || !scriptLstat.isFile()) {
-      return {
-        name: 'mcp-server-startup',
-        passed: false,
-        detail: 'Refused to execute MCP startup probe: server entrypoint is a symbolic link or not a regular file'
-      };
+      return failure('Refused to execute MCP startup probe: server entrypoint is a symbolic link or not a regular file');
     }
     const realPluginDir = fs.realpathSync(resolvedPluginDir);
     const realScript = fs.realpathSync(scriptArg);
     if (!isPathInside(realPluginDir, realScript)) {
-      return {
-        name: 'mcp-server-startup',
-        passed: false,
-        detail: 'Refused to execute MCP startup probe: resolved server entrypoint escapes verified plugin directory'
-      };
+      return failure('Refused to execute MCP startup probe: resolved server entrypoint escapes verified plugin directory');
     }
   } catch (error) {
-    return {
-      name: 'mcp-server-startup',
-      passed: false,
-      detail: `Refused to execute MCP startup probe: ${error instanceof Error ? error.message : String(error)}`
-    };
+    return failure(`Refused to execute MCP startup probe: ${error instanceof Error ? error.message : String(error)}`);
   }
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-doctor-probe-'));
   const tempData = path.join(tempRoot, 'data');
@@ -1062,7 +1051,7 @@ export function runMcpServerStartupCheck(
       params: {
         protocolVersion: '2024-11-05',
         capabilities: {},
-        clientInfo: { name: 'secondnature-codex-doctor', version: '0.1.6' }
+        clientInfo: { name: 'secondnature-codex-doctor', version: '0.2.0' }
       }
     }),
     JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
@@ -1086,11 +1075,7 @@ export function runMcpServerStartupCheck(
       }
     });
     if (res.error) {
-      return {
-        name: 'mcp-server-startup',
-        passed: false,
-        detail: `Isolated stdio MCP startup probe failed to launch: ${res.error.message}`
-      };
+      return failure(`Isolated stdio MCP startup probe failed to launch: ${res.error.message}`);
     }
     const lines = (res.stdout ?? '')
       .split(/\r?\n/)
@@ -1106,7 +1091,9 @@ export function runMcpServerStartupCheck(
       } catch {}
     }
     const initRes = byId.get(1) as { serverInfo?: { name?: string; version?: string } } | undefined;
-    const toolsRes = byId.get(2) as { tools?: unknown[] } | undefined;
+    const toolsRes = byId.get(2) as {
+      tools?: { name: string; annotations?: { destructiveHint?: boolean } }[];
+    } | undefined;
     const resourcesRes = byId.get(3) as { resources?: unknown[] } | undefined;
     const resourceCount = Array.isArray(resourcesRes?.resources) ? resourcesRes.resources.length : 0;
     if (
@@ -1117,16 +1104,20 @@ export function runMcpServerStartupCheck(
       resourceCount !== 3
     ) {
       const stderrSummary = (res.stderr ?? '').trim().split(/\r?\n/).slice(0, 3).join(' | ');
-      return {
-        name: 'mcp-server-startup',
-        passed: false,
-        detail: `Isolated stdio MCP startup probe failed (exit=${String(res.status)}, tools=${toolsRes?.tools?.length ?? 0}, resources=${resourceCount}${stderrSummary ? `, stderr=${stderrSummary}` : ''})`
-      };
+      return failure(
+        `Isolated stdio MCP startup probe failed (exit=${String(res.status)}, tools=${toolsRes?.tools?.length ?? 0}, resources=${resourceCount}${stderrSummary ? `, stderr=${stderrSummary}` : ''})`
+      );
     }
+    const destructiveTools = toolsRes.tools.every((tool) => typeof tool?.name === 'string' && tool.name)
+      ? toolsRes.tools.filter((tool) => tool.annotations?.destructiveHint !== false).map((tool) => tool.name)
+      : undefined;
     return {
-      name: 'mcp-server-startup',
-      passed: true,
-      detail: `Isolated stdio MCP startup verified (${initRes.serverInfo.name}@${initRes.serverInfo.version ?? 'unknown'}, ${toolsRes.tools.length} tools, ${resourceCount} resources)`
+      destructiveTools,
+      check: {
+        name: 'mcp-server-startup',
+        passed: true,
+        detail: `Isolated stdio MCP startup and tool discovery verified (${initRes.serverInfo.name}@${initRes.serverInfo.version ?? 'unknown'}, ${toolsRes.tools.length} tools, ${resourceCount} resources; local probe only — does not verify Codex runtime MCP approval policy)`
+      }
     };
   } finally {
     fs.rmSync(tempRoot, { recursive: true, force: true });

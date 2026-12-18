@@ -64,6 +64,13 @@ import {
   WorkflowMode
 } from './types.js';
 
+function processAcceptanceCriterion(criterion: string, handling: SensitiveInputHandling) {
+  if (!criterion.trim()) {
+    throw new SecondnatureError('EMPTY_ACCEPTANCE_CRITERION', 'An acceptance criterion cannot be blank.');
+  }
+  return applySensitiveTextPolicy(criterion, handling);
+}
+
 function processSensitiveProjectInitInputs(input: ProjectInitInput): {
   originalRequest: string;
   initialRequirements: Array<{ id?: string; text: string; acceptanceCriteria?: string[] }>;
@@ -96,7 +103,7 @@ function processSensitiveProjectInitInputs(input: ProjectInitInput): {
     redactedCount += textResult.redactedCount;
 
     const processedCriteria = item.acceptanceCriteria?.map((criterion) => {
-      const critResult = applySensitiveTextPolicy(criterion, handling);
+      const critResult = processAcceptanceCriterion(criterion, handling);
       for (const kind of critResult.detectedKinds) {
         detectedKinds.add(kind);
       }
@@ -894,7 +901,7 @@ export function updateBrief(input: UpdateBriefInput): Record<string, unknown> {
     }
     redactedCount += idRes.redactedCount + textRes.redactedCount;
     const criteria = req.acceptanceCriteria?.map((criterion) => {
-      const critRes = applySensitiveTextPolicy(criterion, handling);
+      const critRes = processAcceptanceCriterion(criterion, handling);
       for (const kind of critRes.detectedKinds) {
         detectedKinds.add(kind);
       }

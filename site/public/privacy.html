@@ -19,15 +19,14 @@
   <header class="site-header">
     <div class="container header-inner">
       <a class="brand" href="/">
-        <img class="brand-icon" src="/assets/icon.svg" alt="" width="28" height="28">
+        <img class="brand-icon" src="/assets/icon.svg" alt="" width="35" height="35">
         <span class="brand-name">Secondnature</span>
       </a>
 
       <nav class="site-nav" aria-label="Primary">
-        <a href="/#demo">Demo</a>
-        <a href="/#guardrails">Guardrails</a>
-        <a href="/install">Install</a>
-        <a href="/#customize">Customize</a>
+        <a href="/#how">How it works</a>
+        <a href="/engineering">Engineering</a>
+        <a href="/#faq">FAQ</a>
         <a href="/support">Support</a>
       </nav>
 
@@ -48,7 +47,13 @@
           </span>
         </button>
 
-        <a class="btn btn-secondary btn-sm" href="https://github.com/aaarslan/secondnature" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a class="gh" aria-label="GitHub repository" href="https://github.com/aaarslan/secondnature" target="_blank" rel="noopener noreferrer">
+          <svg viewBox="0 0 20 20" width="16" height="16" fill="currentColor" aria-hidden="true">
+            <path fill-rule="evenodd" clip-rule="evenodd" d="M10 1.8a8.2 8.2 0 0 0-2.59 15.98c.41.08.56-.18.56-.39v-1.5c-2.28.5-2.76-.97-2.76-.97-.37-.95-.91-1.2-.91-1.2-.75-.51.06-.5.06-.5.83.06 1.26.85 1.26.85.74 1.26 1.93.9 2.4.69.07-.53.29-.9.52-1.1-1.82-.21-3.73-.91-3.73-4.05 0-.89.32-1.63.84-2.2-.08-.21-.36-1.04.08-2.17 0 0 .69-.22 2.26.84a7.84 7.84 0 0 1 4.1 0c1.57-1.06 2.25-.84 2.25-.84.45 1.13.17 1.96.09 2.17.52.57.84 1.31.84 2.2 0 3.15-1.92 3.84-3.74 4.04.3.26.56.76.56 1.54v2.28c0 .22.15.48.57.39A8.2 8.2 0 0 0 10 1.8Z"/>
+          </svg>
+          <span>GitHub</span>
+        </a>
+        <a class="btn btn-primary btn-sm" href="/install">Get started <span aria-hidden="true">↗</span></a>
       </div>
     </div>
   </header>
@@ -79,13 +84,14 @@
             <li><code>decisions.md</code> — dated primary-source research conclusions and recorded product or engineering decisions.</li>
             <li><code>plan.md</code> — independent plan comparison verdicts, chosen architecture, and preview metadata.</li>
             <li><code>tasks.json</code> — workflow phase, proposal hashes, ticket graph, worker leases, retry counters, delivery manifest digests, and verification evidence.</li>
+            <li><code>receipt.md</code> and <code>standalone-receipt.md</code> — point-in-time Markdown exports of build and standalone review evaluations.</li>
             <li><code>previews/</code> and <code>runs/</code> — isolated temporary previews and archived prior runs created on your machine.</li>
           </ul>
           <p>
             Records resolve from explicit <code>dataRoot</code>, <code>$SECONDNATURE_DATA_DIR</code>, <code>$PLUGIN_DATA</code>, or <code>~/.local/share/secondnature/projects/&lt;repo-hash&gt;/</code>. Before creating any directory, lock, preview, archive, or record, <code>secondnature-core</code> validates that the resolved path (including across symlinks and non-existing descendants) does not reside inside your workspace, containing Git worktree, or <code>.git</code> directory — returning <code>UNSAFE_DATA_ROOT</code> rather than writing there, and never deleting or silently moving legacy files.
           </p>
           <p>
-            <strong>Sensitive input notice:</strong> Because <code>brief.md</code>, <code>decisions.md</code>, <code>plan.md</code>, <code>tasks.json</code>, and <code>receipt.md</code> persist project records locally, avoid pasting passwords, API keys, or private tokens into prompts. By default (<code>sensitiveInputHandling: "reject"</code>), <code>secondnature-core</code> rejects detected credential-shaped patterns (including private keys, prefixed env vars, JSON-quoted secrets, Bearer tokens, provider tokens, and credentialed URIs) <strong>before writing anything to disk</strong> across all persisted tool inputs. On <code>sn_project_init</code>, <code>sn_update_brief</code>, and <code>sn_record_research</code>, you can pass explicit <code>sensitiveInputHandling: "redact"</code> to mask detected values with deterministic placeholders while recording a redaction notice, or <code>"warn"</code> only for verified non-secret placeholders.
+            <strong>Sensitive input notice:</strong> Because <code>brief.md</code>, <code>decisions.md</code>, <code>plan.md</code>, <code>tasks.json</code>, <code>receipt.md</code>, and <code>standalone-receipt.md</code> persist project records locally, avoid pasting passwords, API keys, or private tokens into prompts. By default (<code>sensitiveInputHandling: "reject"</code>), <code>secondnature-core</code> rejects detected credential-shaped patterns (including private keys, prefixed env vars, JSON-quoted secrets, Bearer tokens, provider tokens, and credentialed URIs) <strong>before writing anything to disk</strong> across all persisted tool inputs. On <code>sn_project_init</code>, <code>sn_update_brief</code>, and <code>sn_record_research</code>, you can pass explicit <code>sensitiveInputHandling: "redact"</code> to mask detected values with deterministic placeholders while recording a redaction notice, or <code>"warn"</code> only for verified non-secret placeholders.
           </p>
         </section>
 

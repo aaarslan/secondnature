@@ -2,12 +2,12 @@ export const PLUGIN_NAME = 'secondnature';
 export const PLUGIN_DISPLAY_NAME = 'Secondnature';
 export const PLUGIN_SHORT_DESCRIPTION = 'Preview, build, and verify';
 export const PLUGIN_LONG_DESCRIPTION = [
-  'Secondnature brings structured software engineering workflows to your local coding assistant. Compare independent architecture plans, review an interactive preview locked to an approval hash before implementation starts, coordinate scoped development tasks, and evaluate completed work with end-of-phase testing, independent reviews, and live workspace and artifact digest checks.',
-  'Use the complete build workflow or invoke standalone research, design, review, and optimization skills. Project records are stored locally outside your repository and containing Git worktree.',
-  'Open source and MIT-licensed. Runs locally via a bundled stdio MCP server and requires Node.js 22 or later in a local execution environment.'
+  'Describe what you want to build. Secondnature compares approaches, shows you a preview and waits for your approval before changing project code. Independent reviewers check the result. A delivery receipt explains what passed and what still needs attention.',
+  'For a small fix you can choose a focused plan with the same testing and review requirements. You can also ask for research, design, review or optimization on its own.',
+  'Requires Node.js 22 or later. The MIT-licensed local engine keeps your request and project records outside your repository and checks that the files still match the reviewed version. Your coding assistant runs the tests and reviews using your account.'
 ].join('\n\n');
 export const PLUGIN_DESCRIPTION =
-  'Structured software engineering workflow with blind competing plans, interactive preview approval, independent QA, and workspace-digest verification for local coding assistants.';
+  'Turn an idea into software. Preview the experience, approve the plan and see what independent tests and reviews found.';
 export const PLUGIN_DEVELOPER_NAME = 'Secondnature';
 export const PLUGIN_CATEGORY = 'Developer Tools';
 export const PLUGIN_CAPABILITIES = ['Read', 'Write'] as const;
@@ -18,9 +18,9 @@ export const PLUGIN_SUPPORT_URL = 'https://secondnature.dev/support';
 export const PLUGIN_PRIVACY_POLICY_URL = 'https://secondnature.dev/privacy';
 export const PLUGIN_TERMS_OF_SERVICE_URL = 'https://secondnature.dev/terms';
 export const PLUGIN_DEFAULT_PROMPTS = [
-  'Build a new feature end-to-end with Secondnature',
-  'Compare two independent architectures and preview the UI',
-  'Run an independent maintainer and edge-case code review'
+  'Use Secondnature to build a personal task board. Let me add tasks, mark them done and keep them after I refresh. Show me a preview before you write project code.',
+  'Use Secondnature to design a personal portfolio. Show me a working preview before I decide whether to build it.',
+  'Use Secondnature to review this project without editing it. Show me what could go wrong for a real user.'
 ] as const;
 export const PLUGIN_AUTHOR = {
   name: PLUGIN_DEVELOPER_NAME,
@@ -324,6 +324,18 @@ export interface DoctorOptions {
   marketplaceName?: string;
 }
 
+export type RuntimePermissionState =
+  | 'unverified_host_runtime'
+  | 'blocked_by_config_never'
+  | 'configured_in_toml';
+
+export interface RuntimePermissionInfo {
+  verifiedByDoctor: false;
+  state: RuntimePermissionState;
+  configPath?: string;
+  detail: string;
+}
+
 export interface DoctorReport {
   status: DoctorStatus;
   mode?: InstallMode;
@@ -337,6 +349,8 @@ export interface DoctorReport {
   installedAgents: string[];
   mcpServerCommand?: ResolvedMcpServerCommand;
   recoveryPaths?: string[];
+  runtimePermission?: RuntimePermissionInfo;
+  warnings?: string[];
   checks: DoctorCheck[];
   issues: string[];
 }

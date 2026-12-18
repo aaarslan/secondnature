@@ -23,6 +23,8 @@ Before authorizing **any** code edit, establish and record all 6 contract elemen
 
 ## Workflow
 
+- **Context & permission discipline:** Use fresh independent `secondnature-<role>` agents without parent history. If named agents are unavailable, resolve `../secondnature/references/roles/<role>.md` from this skill. Give each fresh generic worker the absolute path to read and follow. Preserve isolation or stop. Never read child role files into the root thread. If the host denies any `sn_*` MCP call due to approval policy, stop retrying immediately, do not probe plugin cache files, explain how to enable approval for the whole Secondnature server, disclose unavailable recording, approval-lock, digest/hygiene, and receipt guarantees, and end by asking whether to stop and enable permissions or explicitly continue with a plain local analysis without Secondnature state.
+
 1. **Initialize & Record Contract (`sn_project_init`, `sn_record_research`, `sn_update_brief`):**
    - Call `sn_project_init` with `workspacePath`, verbatim `originalRequest`, `assignmentType: "optimize"`, and `hasUi`.
    - Record baseline measurements and call-graph/profiling findings via `sn_record_research`.

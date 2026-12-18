@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" shape-rendering="crispEdges">
+  <symbol id="research" viewBox="0 0 20 20">
+    <path fill="#15432f" d="M5 1h7v1h2v2h1v2h1v5h-1v2h1v1h1v1h1v1h1v2h-1v1h-2v-1h-1v-1h-1v-1h-1v-1h-2v1H6v-1H4v-1H3v-1H2v-2H1V6h1V4h1V3h2Z"/>
+    <path fill="#58bb8a" d="M5 3h7v1h1v2h1v5h-1v1h-1v1h-2v1H6v-1H4v-2H3V6h1V4h1Z"/>
+    <path fill="#bcf4d2" d="M5 4h6v1h1v1h1v3h-1v2h-2v1H6v-1H4V6h1Z"/>
+    <path fill="white" d="M5 6h1V5h3v1H7v1H6v2H5Z"/>
+    <path fill="#f2ba60" d="M14 13h1v1h1v1h1v1h1v1h-2v-1h-1v-1h-1Z"/>
+  </symbol>
+  <symbol id="plans" viewBox="0 0 20 20">
+    <path fill="#24503d" d="M6 1h12v15h-4v3H2V4h4Z"/>
+    <path fill="#7aca94" d="M7 2h10v13h-3V4H7Z"/>
+    <path fill="#ffe8a3" d="M3 5h10v13H3Z"/>
+    <path fill="#fff6de" d="M3 5h9v11H3Z"/>
+    <path fill="#3c785d" d="M5 7h4v2H5Zm0 4h6v1H5Zm0 2h5v1H5Zm0 2h3v1H5Z"/>
+  </symbol>
+  <symbol id="preview" viewBox="0 0 20 20">
+    <path fill="#1e4630" d="M1 2h18v14h-7v1h3v2H5v-2h3v-1H1Z"/>
+    <path fill="#c8ab74" d="M2 3h16v12H2Z"/>
+    <path fill="#ffe8ae" d="M2 3h15v11H2Z"/>
+    <path fill="#186143" d="M3 4h13v9H3Z"/>
+    <path fill="#bafa7d" d="M5 6h9v1H5Zm0 2h3v3H5Zm4 0h4v1H9Zm0 2h3v1H9Z"/>
+  </symbol>
+  <symbol id="build" viewBox="0 0 20 20">
+    <path fill="#163d2b" d="M2 2h16v1h1v14h-1v1H2v-1H1V3h1Z"/>
+    <path fill="#8ddbb1" d="M2 3h16v3H2Z"/>
+    <path fill="#286448" d="M2 7h16v10H2Z"/>
+    <path fill="#15432f" d="M3 4h1v1H3Zm2 0h1v1H5Zm2 0h1v1H7Z"/>
+    <path fill="#c4fa88" d="M5 9h2v1h1v1h1v1H8v1H7v1H5v-2h1v-1H5Zm5 4h5v1h-5Z"/>
+  </symbol>
+  <symbol id="verified" viewBox="0 0 20 20">
+    <path fill="#184731" d="M9 1h2v1h3v1h4v9h-1v2h-2v2h-2v1h-2v2H9v-2H7v-1H5v-2H3v-2H2V3h4V2h3Z"/>
+    <path fill="#55ad68" d="M9 2h2v1h3v1h3v7h-1v2h-2v2h-2v1h-2v1H9v-1H8v-1H6v-2H4v-2H3V4h3V3h3Z"/>
+    <path fill="#8ddf76" d="M9 2h1v14H8v-1H6v-2H4v-2H3V4h3V3h3Z"/>
+    <path fill="#fff" d="M5 8h2v1h1v1h1V9h1V8h1V7h1V6h1V5h2v3h-1v1h-1v1h-1v1h-1v1h-1v1H8v-1H7v-1H6v-1H5Z"/>
+  </symbol>
+</svg>

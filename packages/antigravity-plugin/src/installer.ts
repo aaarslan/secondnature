@@ -528,7 +528,7 @@ function formatOwnershipRejection(
   if (inspection.kind === 'secondnature_codex') {
     const guidance =
       mode === 'workspace'
-        ? 'Upgrade Codex to v0.1.6 (which moves Codex repo installs to .codex/plugins/secondnature), or install Antigravity globally (--mode global) or into a separate --plugins-dir.'
+        ? 'Upgrade the Secondnature plugin for Codex to move its repository install to .codex/plugins/secondnature, or install Antigravity globally (--mode global) or into a separate --plugins-dir.'
         : 'Choose a separate --plugins-dir or inspect/move the existing Codex installation manually.';
     return `Refusing to ${action} Secondnature for Antigravity at ${inspection.path}: that directory is owned by Secondnature for Codex. ${guidance}`;
   }

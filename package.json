@@ -1,6 +1,6 @@
 {
   "name": "secondnature",
-  "version": "0.1.6",
+  "version": "0.2.0",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -17,6 +17,7 @@
     "package:antigravity": "npm --workspace=@secondnature/core run build && npm --workspace=@secondnature/antigravity-plugin run package",
     "release:zips": "node scripts/release-zips.mjs",
     "typecheck": "npm --workspace=@secondnature/core run typecheck && npm --workspace=@secondnature/codex-plugin run typecheck && npm --workspace=@secondnature/antigravity-plugin run typecheck && npm --workspace=@secondnature/cli run typecheck",
-    "test": "npm --workspace=@secondnature/core run test && npm --workspace=@secondnature/codex-plugin run test && npm --workspace=@secondnature/antigravity-plugin run test && npm --workspace=@secondnature/cli run test"
+    "test:site": "node --test site/test/*.test.mjs",
+    "test": "npm --workspace=@secondnature/core run test && npm --workspace=@secondnature/codex-plugin run test && npm --workspace=@secondnature/antigravity-plugin run test && npm --workspace=@secondnature/cli run test && npm run test:site"
   }
 }

@@ -19,6 +19,7 @@ import {
   assertNotHeld,
   assertPlanReviewFresh,
   assertProposalInputsFresh,
+  assertValidPreviewLocationCandidate,
   assertWorkspaceDir,
   canonicalHash,
   canonicalWorkerId,
@@ -370,17 +371,19 @@ export function planFinalize(input: PlanFinalizeInput): Record<string, unknown> 
       }
     }
 
+    const requiresCriteria = input.decision !== 'single_plan';
     if (
       !input.decision ||
       !input.selectedTitle ||
       !input.selectedArchitecture ||
       !input.rationale ||
-      !input.criteriaAssessment ||
-      Object.keys(input.criteriaAssessment).length === 0
+      (requiresCriteria && (!input.criteriaAssessment || Object.keys(input.criteriaAssessment).length === 0))
     ) {
       throw new SecondnatureError(
         'INCOMPLETE_PLAN_REVIEW',
-        'record_review requires decision, selectedTitle, selectedArchitecture, rationale, and criteriaAssessment.'
+        requiresCriteria
+          ? 'record_review requires decision, selectedTitle, selectedArchitecture, rationale, and criteriaAssessment.'
+          : 'record_review for single_plan requires decision, selectedTitle, selectedArchitecture, and rationale.'
       );
     }
 
@@ -396,7 +399,7 @@ export function planFinalize(input: PlanFinalizeInput): Record<string, unknown> 
       selectedTitle: input.selectedTitle,
       selectedArchitecture: input.selectedArchitecture,
       rationale: input.rationale,
-      criteriaAssessment: input.criteriaAssessment,
+      criteriaAssessment: input.criteriaAssessment ?? {},
       tradeOffs: input.tradeOffs ?? [],
       reviewedAt: reviewNow
     };
@@ -818,7 +821,8 @@ export function proposalCreate(input: ProposalCreateInput): Record<string, unkno
       }
     }
 
-    const previewCandidate = resolvePreviewLocationCandidate(workspacePath, input.preview.location);
+    const previewCandidate = resolvePreviewLocationCandidate(workspacePath, input.preview.location, input.preview.kind);
+    assertValidPreviewLocationCandidate(input.preview.location, previewCandidate, 'PREVIEW_NOT_FOUND');
     const gitRoots = findContainingGitRoots(workspacePath);
     const realPreviewsDir = resolveRealOrNormalized(paths.previewsDir);
     if (input.preview.isolatedFromProduction && previewCandidate.isExplicitPath) {

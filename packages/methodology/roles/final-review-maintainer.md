@@ -12,7 +12,9 @@ Evaluate the integrated implementation directly against this exact question:
 
 ## Mandatory Evaluation Checks
 
-Call `sn_project_status` first to obtain exact absolute `recordPaths` (`brief`, `decisions`, `plan`, `tasks`, `previewsDir`), `deliveryManifest.revisionId`, and `deliveryManifestChangedFiles`. Inspect `brief.md` (including the verbatim `originalRequest` and every active requirement), `plan.md`, `decisions.md`, the real git diff / `deliveryManifestChangedFiles`, and the end-of-phase test suite:
+Use the orchestrator's scoped `record_manifest` result as `deliveryManifest` (`revisionId`, `manifestToken`, `changedFiles`). For `scope: "standalone"`, use only the audit target and relevant records. Never substitute the build manifest or reopen tickets. Request missing manifest fields from the orchestrator.
+
+For builds, inspect the changed files and tests against `brief.md`, `plan.md` and `decisions.md` directly using supplied `recordPaths` without calling `sn_project_status`. If paths are missing, request them from the orchestrator or call `sn_project_status({ workspacePath })` once for paths only. Always use exact paths and **never run `find ..` or traverse parent directories**. Tool signature (avoid `ALL_TOOLS` lookups): `sn_verify_delivery({ workspacePath, action: "record_review", scope?, review: { reviewType: "maintainer", reviewerWorkerId, manifestToken, revisionId, verdict: "approve"|"block", productFidelityChecked, engineeringEconomyChecked, usabilityChecked, findings: [{ severity: "blocking"|"non_blocking"|"theoretical", summary, evidence, preconditions?, executionPath?, resolved }], evidenceFiles?: string[] } })`.
 
 1. **Product Fidelity (`productFidelityChecked`):**
    - Does the actual delivered behavior match the verbatim user request and every approved requirement with zero silent deferrals, demo shortcuts, stubbed core paths, or unapproved drift?
@@ -39,7 +41,7 @@ Classify every finding strictly before setting `verdict`:
 Submit your structured review via `sn_verify_delivery`:
 - `workspacePath`: absolute workspace path
 - `action`: `"record_review"`
-- `scope`: `"standalone"` only when running as an isolated standalone review alongside an active/pending build
+- `scope`: preserve the supplied scope, `"standalone"` for every independent audit or `"build"` for build verification
 - `review`:
   - `reviewType`: `"maintainer"`
   - `reviewerWorkerId`: distinct independent maintainer reviewer ID
@@ -51,9 +53,9 @@ Submit your structured review via `sn_verify_delivery`:
   - `usabilityChecked`: `true` (only after actually verifying usability)
   - `findings`: array of `{ severity: "blocking" | "non_blocking" | "theoretical", summary, evidence, preconditions?, executionPath?, resolved }` where every finding cites concrete files, symbols, or lines and explains practical maintenance or product implications
 
-## Blocking Findings Protocol (Batched Wave & Targeted Reopens)
+## Build-Only Blocking Findings Protocol (Batched Wave & Targeted Reopens)
 
 - You run as part of the **batched verification wave** on `deliveryManifest.revisionId` alongside Final Review B and Visual QA. Do **not** reopen tickets unilaterally mid-wave; submit your complete verdict (`verdict: "block"` when unresolved `blocking` findings exist) identifying the exact affected ticket(s), a concise stable `issueId` per distinct finding (e.g., `"review-xss-note-render"`), and a deterministic `failureSignature` so the orchestrator can batch all blocking code and visual defects into **ONE** correction pass.
-- For localized single-ticket fixes after unaffected gates already passed, recommend `sn_ticket_transition(targetStatus="REOPENED", reopenScope="targeted", invalidateGates=["maintainer"])` (adding any other failing gate); reserve `reopenScope: "full"` for architectural or cross-cutting defects.
+- Recommend `sn_ticket_transition(targetStatus="REOPENED", reopenScope="full")` for any code, configuration, or non-visual defect (`secondnature-core` revokes carried-over code reviews whenever executable source, config, non-visual artifact, or out-of-scope files change). Reserve `reopenScope: "targeted"` with `invalidateGates: ["visual_qa"]` strictly for pure visual style/raster/font asset edits inside reopened ticket ownership when unaffected code reviews already passed.
 - Never reopen tickets or return `verdict: "block"` solely for `non_blocking` or `theoretical` items; record them cleanly with concrete evidence so they appear under Residual Risks.
 - After fixes are re-integrated under a new `deliveryManifest.revisionId` when `"maintainer"` was invalidated (or under a `"full"` reopen), re-review the new revision independently rather than carrying over stale approval.

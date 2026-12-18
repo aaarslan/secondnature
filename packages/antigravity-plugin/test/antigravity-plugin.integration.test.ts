@@ -134,7 +134,7 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
     const temp = makeTempRoot('sn-agy-bundle-');
     try {
       const result = buildAntigravityBundle({ outputDir: temp.dir });
-      assert.equal(result.version, '0.1.6');
+      assert.equal(result.version, '0.2.0');
       assert.deepEqual(result.skills, [...EXPECTED_SKILL_NAMES]);
       assert.deepEqual(result.agents, EXPECTED_AGENTS);
       assert.equal(result.agents.length, 14);
@@ -153,11 +153,12 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
       assert.equal(pluginJson.$schema, PLUGIN_SCHEMA_URL);
       assert.equal(pluginJson.name, PLUGIN_NAME);
       assert.equal(pluginJson.displayName, 'Secondnature');
-      assert.equal(pluginJson.version, '0.1.6');
+      assert.equal(pluginJson.version, '0.2.0');
       assert.equal(pluginJson.logo, PLUGIN_LOGO);
       assert.equal(pluginJson.license, 'MIT');
       assert.equal(pluginJson.homepage, 'https://secondnature.dev');
       assert.ok(Array.isArray(pluginJson.suggestedPrompts) && pluginJson.suggestedPrompts.length === 3);
+      assert.equal(pluginJson.suggestedPrompts[0], 'Use Secondnature to build a personal task board. Let me add tasks, mark them done and keep them after I refresh. Show me a preview before you write project code.');
 
       const stagedLogoPath = path.join(result.pluginDir, PLUGIN_LOGO);
       const sourceLogoBytes = fs.readFileSync(path.join(REPO_ROOT, 'assets', 'secondnature-icon.svg'));
@@ -186,6 +187,11 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
       assert.ok(rulesRaw.includes('ordinary non-Secondnature conversations'));
       assert.ok(rulesRaw.includes('[Secondnature](customization://secondnature)'));
       assert.ok(rulesRaw.includes('~/.gemini/config/config.json'));
+      assert.ok(rulesRaw.includes('never retry the same denied call'));
+      assert.ok(rulesRaw.includes('maxConcurrentWorkers'));
+      assert.ok(rulesRaw.includes('in parallel when `maxConcurrentWorkers >= 2`, or sequentially when capped at `1`'));
+      assert.ok(rulesRaw.includes('queuing any remainder across waves on the same `revisionId` + `manifestToken`'));
+      assert.equal(rulesRaw.includes('run blind Planner A and Planner B in parallel'), false);
 
       const validation = validateAntigravityBundle(result.pluginDir);
       assert.equal(validation.valid, true, `Bundle validation issues: ${validation.issues.join('; ')}`);
@@ -389,6 +395,50 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
         assert.ok(fs.readFileSync(projectPaths.briefPath, 'utf8').includes(originalRequest));
         assert.equal(fs.readdirSync(workspaceDir).length, 0);
         assert.equal(fs.existsSync(path.join(fakeHome, '.local', 'share', 'secondnature')), false);
+
+        fs.writeFileSync(path.join(workspaceDir, 'index.html'), '<title>Bookmarks</title>');
+        const manifest = parseToolResponse(await client.callTool({
+          name: 'sn_verify_delivery',
+          arguments: {
+            workspacePath: workspaceDir,
+            action: 'record_manifest',
+            scope: 'standalone',
+            manifest: { revisionId: 'audit', changedFiles: ['index.html'], environment: 'local' }
+          }
+        }));
+        assert.equal(manifest.isError, false);
+        const { scope, revisionId, manifestToken, changedFiles } = manifest.data;
+        assert.equal(scope, 'standalone');
+        assert.equal(revisionId, 'audit');
+        assert.deepEqual(changedFiles, ['index.html']);
+        const inspection = parseToolResponse(await client.callTool({
+          name: 'sn_verify_delivery',
+          arguments: {
+            workspacePath: workspaceDir,
+            action: 'record_visual_qa',
+            scope,
+            visualQa: {
+              reviewerWorkerId: 'visual-inspector',
+              revisionId,
+              manifestToken,
+              surface: 'UNVERIFIED_VISUAL',
+              applicable: true,
+              rubric: {
+                previewFidelity: false,
+                visualHierarchyLayout: false,
+                typographyContrast: false,
+                realisticContentEdgeLengths: false,
+                completeUiStates: false,
+                responsiveKeyboardAccess: false,
+                responsivenessPlatformFit: false
+              },
+              findings: ['No browser in this stdio test']
+            }
+          }
+        }));
+        assert.equal(inspection.isError, false);
+        assert.equal(inspection.data.isolatedFromBuild, true);
+        assert.equal(inspection.data.passed, false);
 
         const statusRaw = await client.callTool({
           name: 'sn_project_status',
@@ -800,12 +850,15 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
       assert.equal(previewDesignerFm.tools.includes('invoke_subagent'), false);
       assert.equal(previewDesignerFm.tools.includes('manage_subagents'), false);
       assert.ok(previewDesignerRaw.includes('Antigravity Preview Execution'));
+      assert.match(previewDesignerRaw, /nonvisual_demo.*inputs.*outputs.*failure.*recovery/);
       assert.ok(previewDesignerRaw.includes('main orchestrator'));
       assert.ok(previewDesignerRaw.includes('invoke_subagent(TypeName="browser", Model="flash")'));
       assert.ok(previewDesignerRaw.includes('run_command(IsDaemon: true)'));
       assert.ok(previewDesignerRaw.includes('manage_task(Action="kill")'));
       assert.ok(previewDesignerRaw.includes('secondnature://references/preview-shell'));
       assert.ok(previewDesignerRaw.includes('secondnature://references/visual-ux-rubric'));
+      assert.ok(previewDesignerRaw.includes('Only when launching a local headless browser yourself to verify the preview'));
+      assert.ok(previewDesignerRaw.includes('skip this when browser verification is handled by the orchestrator or no local browser is launched'));
 
       const visualInspectorRaw = fs.readFileSync(
         path.join(built.pluginDir, 'agents', 'secondnature-visual-ux-inspector.md'),
@@ -820,18 +873,43 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
       assert.equal(visualInspectorFm.tools.includes('write_file'), false);
       assert.equal(visualInspectorFm.tools.includes('edit_file'), false);
       assert.ok(visualInspectorRaw.includes('Antigravity Live Browser QA (Orchestrator-Driven Capture)'));
+      const captureNotes = visualInspectorRaw.slice(visualInspectorRaw.indexOf('## Antigravity Live Browser QA'));
+      assert.doesNotMatch(captureNotes, /sn_project_status|deliveryManifestChangedFiles/);
+      assert.match(captureNotes, /record_manifest.*revisionId.*manifestToken.*changedFiles/);
+      assert.match(captureNotes, /record_visual_qa.*scope/);
       assert.ok(visualInspectorRaw.includes('main orchestrator'));
       assert.ok(visualInspectorRaw.includes('BROWSER_HOST_FACTS'));
       assert.ok(visualInspectorRaw.includes('invoke_subagent(TypeName="browser", Model="flash")'));
       assert.ok(visualInspectorRaw.includes('run_command(IsDaemon: true)'));
       assert.ok(visualInspectorRaw.includes('manage_task(Action="kill")'));
       assert.ok(visualInspectorRaw.includes('secondnature://references/visual-ux-rubric'));
+      assert.ok(visualInspectorRaw.includes('When launching a local browser process yourself'));
+      assert.ok(
+        visualInspectorRaw.includes(
+          'skip temp-profile creation when inspecting host-captured screenshots or running read-only without launching a local browser'
+        )
+      );
+      assert.equal(visualInspectorRaw.includes('Always create temporary browser profiles via'), false);
+
+      const integratorAgentRaw = fs.readFileSync(
+        path.join(built.pluginDir, 'agents', 'secondnature-integrator.md'),
+        'utf8'
+      );
+      assert.ok(integratorAgentRaw.includes('up to active `maxConcurrentWorkers` ready `ACCEPTED` tickets'));
+      assert.ok(integratorAgentRaw.includes('maxConcurrentWorkers === 1'));
+      assert.equal(integratorAgentRaw.includes('all at once for Small <= 2-ticket projects'), false);
 
       for (const skillName of ['secondnature', 'secondnature-design', 'secondnature-review']) {
         const skillText = fs.readFileSync(
           path.join(built.pluginDir, 'skills', skillName, 'SKILL.md'),
           'utf8'
         );
+        const sourceSkill = path.join(REPO_ROOT, 'packages', 'methodology', 'skills', skillName, 'SKILL.md');
+        assert.ok(skillText.startsWith(fs.readFileSync(sourceSkill, 'utf8').trimEnd()));
+        if (skillName === 'secondnature') {
+          assert.match(skillText, /sn_project_control\(pausePhase="PAUSED_USER"\).*BLOCKED_PERMISSION.*STOPPED_LIMIT/);
+          assert.match(skillText, /non-UI.*requireVisualPreview: false.*nonvisual_demo.*inputs.*outputs.*failure.*recovery/);
+        }
         assert.ok(skillText.includes('main orchestrator'), `${skillName} missing main orchestrator browser note`);
         assert.ok(
           skillText.includes('invoke_subagent(TypeName="browser", Model="flash")'),
@@ -839,13 +917,25 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
         );
         assert.ok(skillText.includes('run_command(IsDaemon: true)'), `${skillName} missing daemon start note`);
         assert.ok(skillText.includes('manage_task(Action="kill")'), `${skillName} missing daemon kill note`);
+        assert.ok(skillText.includes('maxConcurrentWorkers'), `${skillName} missing maxConcurrentWorkers guidance`);
       }
+      const designSkillText = fs.readFileSync(
+        path.join(built.pluginDir, 'skills', 'secondnature-design', 'SKILL.md'),
+        'utf8'
+      );
+      assert.ok(
+        designSkillText.includes('in parallel when `maxConcurrentWorkers >= 2`, or sequentially when capped at `1`')
+      );
+      assert.equal(designSkillText.includes('`secondnature-planner-b` in parallel'), false);
       const reviewSkillText = fs.readFileSync(
         path.join(built.pluginDir, 'skills', 'secondnature-review', 'SKILL.md'),
         'utf8'
       );
       assert.ok(reviewSkillText.includes('BROWSER_HOST_FACTS'));
+      assert.match(reviewSkillText, /scope: "standalone".*record_manifest.*revisionId.*manifestToken.*changedFiles/);
       assert.ok(reviewSkillText.includes('ONE batched verification wave'));
+      assert.ok(reviewSkillText.includes('Launch Independent Reviewers (Within `maxConcurrentWorkers`)'));
+      assert.equal(reviewSkillText.includes('Launch Two Independent Reviewers in Parallel'), false);
 
       const { maintainerPrompt, edgeCasesPrompt } = readProductReviewPrompts();
       const maintainerFiles = [
@@ -1383,9 +1473,11 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
       assert.ok(healthyDoc.checks.some((c) => c.name === 'mcp-server-startup' && c.passed));
 
       fs.unlinkSync(path.join(wsDir, '.agents', 'plugins', 'secondnature', 'server', 'dist', 'engine.js'));
+      fs.unlinkSync(path.join(wsDir, '.agents', 'plugins', 'secondnature', 'server', 'dist', 'evidence.js'));
       const brokenDoc = runDoctor({ mode: 'workspace', targetDir: wsDir, runAgyValidate: false });
       assert.equal(brokenDoc.status, 'issues');
       assert.ok(brokenDoc.issues.some((i) => i.includes('server/dist/engine.js')));
+      assert.ok(brokenDoc.issues.some((i) => i.includes('server/dist/evidence.js')));
 
       const recoveryTarget = path.join(temp.dir, 'recovery-agy');
       const recoveryBackup = path.join(recoveryTarget, '.agents', 'plugins', '.secondnature-backup-8888-fedcba');
@@ -1421,7 +1513,7 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
       });
       const bundleV2 = buildAntigravityBundle({
         outputDir: path.join(temp.dir, 'b-v2'),
-        version: '0.1.6',
+        version: '0.2.0',
         runAgyValidate: false
       });
 
@@ -1525,7 +1617,7 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
         bundleDir: bundleV2.pluginDir,
         runAgyValidate: false
       });
-      assert.equal(symHomeInstall.version, '0.1.6');
+      assert.equal(symHomeInstall.version, '0.2.0');
       assert.equal(runDoctor({ mode: 'global', targetDir: symlinkedHome, runAgyValidate: false }).status, 'available');
 
       const symSegHost = path.join(temp.dir, 'sym-seg-host');
@@ -1602,11 +1694,11 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
             bundleDir: bundleV2.pluginDir,
             runAgyValidate: false
           });
-          assert.equal(upgraded.version, '0.1.6');
+          assert.equal(upgraded.version, '0.2.0');
           const installedManifest = JSON.parse(
             fs.readFileSync(path.join(upgraded.pluginDir, 'plugin.json'), 'utf8')
           ) as { version: string };
-          assert.equal(installedManifest.version, '0.1.6');
+          assert.equal(installedManifest.version, '0.2.0');
         } finally {
           const pluginsParent = path.dirname(v1Installed.pluginDir);
           for (const entry of fs.readdirSync(pluginsParent)) {

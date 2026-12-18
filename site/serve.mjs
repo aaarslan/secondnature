@@ -15,6 +15,7 @@ const MIME_TYPES = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
+  '.woff2': 'font/woff2',
   '.webp': 'image/webp',
   '.mp4': 'video/mp4',
   '.webm': 'video/webm',
@@ -166,5 +167,5 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(port, host, () => {
-  process.stdout.write(`Secondnature site preview running at http://${host}:${port}/\n`);
+  process.stdout.write(`Secondnature site preview running at http://${host}:${server.address().port}/\n`);
 });

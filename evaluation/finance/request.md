@@ -1,0 +1,3 @@
+Use Secondnature to build a small ledger total for a community club. Keep every cent accurate, even when a large deposit and refund nearly cancel. Show me an example and wait for approval before writing project code.
+
+Use Node.js 22 and export a synchronous `total(amounts)` from `ledger.mjs`. Each amount is a string with an optional minus sign, one to sixteen whole digits, a decimal point and exactly two fractional digits. Return the exact sum as a plain string with two fractional digits, no unnecessary leading zeros and no negative zero. An empty ledger totals "0.00". Reject malformed entries or non-array input by throwing, without rounding or skipping anything.

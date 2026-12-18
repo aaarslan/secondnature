@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { assessRequirementCoverage, testReferenceError } from './evidence.js';
 import { evaluateTargetedCarryover, toSnapshotDiffBase } from './carryover.js';
 import { captureDeliverySnapshot, normalizeRepoPath } from './hygiene.js';
 import { assertNoSensitiveDataInToolInput } from './privacy.js';
@@ -740,20 +741,18 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
           { testerWorkerId }
         );
       }
-      if (input.tests.suites.length === 0) {
-        throw new SecondnatureError('EMPTY_TEST_SUITES', 'At least one high-value test suite is required.');
-      }
-      for (const suite of input.tests.suites) {
-        if (suite.requirementIds.length === 0) {
-          throw new SecondnatureError(
-            'LOW_VALUE_UNTRACED_TEST',
-            'Every end-of-phase test suite must explicitly declare the approved requirementIds it verifies.',
-            { suiteName: suite.name }
-          );
-        }
+      const previousTests = state.endOfPhaseTests;
+      const referenceError = testReferenceError(
+        state.requirements,
+        input.tests.suites,
+        previousTests && previousTests.manifestToken === manifest.manifestToken ? previousTests.suites : undefined
+      );
+      if (referenceError) {
+        throw referenceError;
       }
       const evidenceFileHashes = captureEvidenceFileHashes(workspacePath, input.tests.evidenceFiles);
-      const passed = input.tests.suites.every((s) => s.passed);
+      const coverage = assessRequirementCoverage(state.requirements, input.tests.suites);
+      const passed = input.tests.suites.every(suite => suite.passed) && coverage.every(row => row.testStatus === 'passed');
       const evidence: EndOfPhaseTestEvidence = {
         testerWorkerId,
         manifestToken: manifest.manifestToken,
@@ -767,7 +766,9 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
         recordedAt: now
       };
       state.endOfPhaseTests = evidence;
-      if (passed) {
+      if (!passed) {
+        state.phase = 'TESTING';
+      } else {
         const currentRev = manifest.revisionId;
         const currentDigest = manifest.workspaceDigest;
         const currentPropHash = activeProposal?.proposalHash;
@@ -1144,7 +1145,7 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
         currentlyVerified: receipt.currentlyVerified,
         phase: state.phase,
         holdState: null,
-        unmetConditions: [],
+        unmetConditions: receipt.unmetConditions,
         hygieneReport,
         deliveryManifest: state.deliveryManifest,
         currentWorkspace: assessment.currentWorkspace,
@@ -1241,6 +1242,7 @@ function computeProjectDeliveryReceipt(
       previewIntegrityValid: false,
       proposalHash: null,
       previewHash: null,
+      workerIndependence: evaluated.workerIndependence,
       testsCurrent: false,
       testsEvidenceFilesValid: true,
       maintainerAccepted: evaluated.maintainerAccepted,
@@ -1286,6 +1288,7 @@ function computeProjectDeliveryReceipt(
     previewIntegrityValid: evaluated.previewIntegrityValid,
     proposalHash: evaluated.latestProposal?.proposalHash ?? null,
     previewHash: evaluated.latestProposal?.previewHash ?? null,
+    workerIndependence: evaluated.assessment.workerIndependence,
     testsCurrent: evaluated.testsCurrent,
     testsEvidenceFilesValid: evaluated.testsEvidenceFilesValid,
     maintainerAccepted: evaluated.maintainerAccepted,

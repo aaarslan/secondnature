@@ -5,9 +5,14 @@ import { fileURLToPath } from 'node:url';
 import { detectEnvironment, EnvironmentDetection, HostSelector, SupportedHost, UnifiedScope } from './detect.js';
 
 export const FIRST_USE_PROMPT =
-  'Use Secondnature to build a tiny CLI calculator in Node.js with add and multiply commands. Pause at the preview and approval gate before writing code.';
+  'Use Secondnature to build a personal task board. Let me add tasks, mark them done and keep them after I refresh. Show me a preview before you write project code.';
 
 const DEFAULT_MARKETPLACE_NAME = 'secondnature';
+const HOST_SETUP = {
+  codex: 'Sign in with ChatGPT in Codex on your computer. Get started at https://developers.openai.com/codex/quickstart/',
+  antigravity: 'Open Google Antigravity and sign in with your Google account. Get the app at https://antigravity.google/download/'
+};
+const NODE_SETUP = 'Install Node.js 22 or newer from https://nodejs.org/en/download and reopen your terminal. Check with node --version.';
 
 export interface UnifiedCommandOptions {
   host?: HostSelector;
@@ -28,11 +33,20 @@ export interface DoctorCheckSummary {
   detail: string;
 }
 
+export interface DoctorRuntimePermissionSummary {
+  verifiedByDoctor: boolean;
+  state: string;
+  configPath?: string;
+  detail: string;
+}
+
 export interface DoctorReportSummary {
   status: string;
   pluginDir: string;
   marketplaceName?: string;
   customizationLink?: string;
+  runtimePermission?: DoctorRuntimePermissionSummary;
+  warnings?: string[];
   checks: DoctorCheckSummary[];
   issues: string[];
   [key: string]: unknown;
@@ -56,6 +70,7 @@ export interface UnifiedActionReport {
   selectedHosts: SupportedHost[];
   environment: EnvironmentDetection;
   results: HostExecutionOutcome[];
+  nextSteps?: string[];
   firstUsePrompt?: string;
 }
 
@@ -162,11 +177,66 @@ export function resolveSelectedHosts(
   return [...env.detectedHosts];
 }
 
-function quoteShellArg(value: string): string {
+function quoteShellArg(value: string, platform = process.platform): string {
   if (/^[A-Za-z0-9_./:@%+=,-]+$/.test(value)) {
     return value;
   }
-  return `'${value.replace(/'/g, "'\\''")}'`;
+  const escaped = platform === 'win32' ? value.replace(/'/g, "''") : value.replace(/'/g, "'\\''");
+  return `'${escaped}'`;
+}
+
+function nextCommand(
+  action: 'doctor' | 'install',
+  host: SupportedHost,
+  env: Pick<EnvironmentDetection, 'targetDir' | 'platform'>,
+  options: UnifiedCommandOptions
+): string {
+  const args = [env.platform === 'win32' ? 'npx.cmd' : 'npx', '@secondnature/cli', action, '--host', host];
+  if (options.scope === 'project') {
+    args.push('--scope', 'project', '--target-dir', env.targetDir);
+  }
+  if (host === 'codex') {
+    if (options.marketplaceName?.trim()) {
+      args.push('--marketplace-name', options.marketplaceName.trim());
+    }
+    if (action === 'install' && options.withAgents === false) {
+      args.push('--no-agents');
+    }
+  } else if (options.agyBinary) {
+    args.push('--agy-bin', options.agyBinary);
+  }
+  return args.map((arg) => quoteShellArg(arg, env.platform)).join(' ');
+}
+
+export function setupGuidance(
+  env: Pick<EnvironmentDetection, 'nodeSupported' | 'detectedHosts' | 'platform' | 'targetDir'>,
+  action: UnifiedActionReport['action'] | 'detect',
+  options: UnifiedCommandOptions = {}
+): string[] {
+  if (!env.nodeSupported) {
+    return [NODE_SETUP];
+  }
+  if (env.detectedHosts.length > 0) {
+    return [];
+  }
+  const message = 'No local Codex or Google Antigravity app was detected.';
+  if (action === 'uninstall' || action === 'upgrade') {
+    return [
+      message,
+      'Check the original scope and project folder before retrying. You can check either location with doctor.',
+      nextCommand('doctor', 'codex', env, options),
+      nextCommand('doctor', 'antigravity', env, options)
+    ];
+  }
+  const next = action === 'install' ? 'install' : 'doctor';
+  return [
+    message,
+    'Choose one setup path. Then run the command for that app.',
+    HOST_SETUP.codex,
+    nextCommand(next, 'codex', env, options),
+    HOST_SETUP.antigravity,
+    nextCommand(next, 'antigravity', env, options)
+  ];
 }
 
 function buildCodexNextSteps(
@@ -186,13 +256,14 @@ function buildCodexNextSteps(
     return hasCodexCli
       ? [
           `${prefix}: codex plugin add ${pluginRef}`,
-          'Or restart/refresh the ChatGPT / Codex desktop app plugin picker.'
+          'Or refresh the ChatGPT desktop app plugin picker in Codex and enable Secondnature.'
         ]
       : ['Restart or refresh the ChatGPT / Codex desktop app and enable Secondnature in the local plugin picker.'];
   }
   return hasCodexCli
     ? [
-        `${prefix}: codex plugin marketplace add ${quotedTarget} && codex plugin add ${pluginRef}`,
+        `${prefix}: codex plugin marketplace add ${quotedTarget}`,
+        `After registration succeeds, run: codex plugin add ${pluginRef}`,
         `Or open ${quotedTarget} in the ChatGPT / Codex desktop app and enable Secondnature.`
       ]
     : [`Open ${quotedTarget} in the ChatGPT / Codex desktop app and enable Secondnature from its local plugin picker.`];
@@ -200,9 +271,54 @@ function buildCodexNextSteps(
 
 function buildAntigravityNextSteps(customizationLink: string): string[] {
   return [
-    `Open Google Antigravity Customizations and toggle ${customizationLink}.`,
+    `In Google Antigravity, open Customizations > Installed and make sure ${customizationLink} is enabled.`,
     'Secondnature never reads or modifies ~/.gemini/config/config.json.'
   ];
+}
+
+function bundledArgs(
+  host: SupportedHost,
+  action: UnifiedActionReport['action'],
+  targetDir: string,
+  options: UnifiedCommandOptions
+): string[] {
+  const project = options.scope === 'project';
+  const mode = host === 'codex' ? (project ? 'repo' : 'personal') : (project ? 'workspace' : 'global');
+  const args = [action, '--mode', mode];
+  if (project) {
+    args.push('--target-dir', targetDir);
+  }
+  if (host === 'codex') {
+    if (options.marketplaceName?.trim()) {
+      args.push('--marketplace-name', options.marketplaceName.trim());
+    }
+    if (action !== 'doctor') {
+      args.push(options.withAgents === false ? '--with-agents=false' : '--with-agents');
+      if (options.force) {
+        args.push('--force');
+      }
+    }
+  } else if (action !== 'uninstall') {
+    if (options.noAgyValidate) {
+      args.push('--no-agy-validate');
+    } else if (options.agyBinary) {
+      args.push('--agy-bin', options.agyBinary);
+    }
+  }
+  return args;
+}
+
+function uninstallNextSteps(
+  host: SupportedHost,
+  marketplaceName: string,
+  hasCodexCli: boolean
+): string[] {
+  if (host === 'antigravity') {
+    return ['Existing unrelated plugins, ~/.gemini/config/config.json, SECONDNATURE.md, and private project records were preserved.'];
+  }
+  return hasCodexCli
+    ? [`Remove Codex active cache and enabled setting: codex plugin remove ${quoteShellArg(`secondnature@${marketplaceName}`)}`]
+    : ['Restart or refresh the ChatGPT / Codex desktop app to refresh the local plugin list.'];
 }
 
 export function executeUnifiedAction(
@@ -218,240 +334,82 @@ export function executeUnifiedAction(
   }
   const scope: UnifiedScope = options.scope ?? 'personal';
   const targetDir = path.resolve(options.targetDir ?? process.cwd());
-  const explicitMarketplaceName = options.marketplaceName?.trim() || undefined;
-  const fallbackMarketplaceName = explicitMarketplaceName ?? DEFAULT_MARKETPLACE_NAME;
   const env = detectEnvironment({ targetDir });
-  const selector: HostSelector = options.host ?? 'auto';
-  const selectedHosts = resolveSelectedHosts(selector, env, action, scope);
-
-  if (!env.nodeSupported) {
-    return {
-      action,
-      ok: false,
-      scope,
-      selectedHosts,
-      environment: env,
-      results: [
-        {
-          host: selectedHosts[0] ?? 'codex',
-          ok: false,
-          action,
-          scope,
-          nextSteps: ['Install Node.js >= 22.0.0 and retry.'],
-          error: `Node.js >= 22.0.0 is required (detected v${env.nodeVersion}).`
-        }
-      ]
-    };
-  }
-
-  if (selectedHosts.length === 0) {
-    return {
-      action,
-      ok: false,
-      scope,
-      selectedHosts: [],
-      environment: env,
-      results: [],
-      ...(action === 'install' ? { firstUsePrompt: FIRST_USE_PROMPT } : {})
-    };
-  }
-
+  const selectedHosts = resolveSelectedHosts(options.host ?? 'auto', env, action, scope);
   const results: HostExecutionOutcome[] = [];
+  const report = { action, scope, selectedHosts, environment: env, results };
+  if (!env.nodeSupported || selectedHosts.length === 0) {
+    return { ...report, ok: false, nextSteps: setupGuidance(env, action, options) };
+  }
 
   for (const host of selectedHosts) {
+    const outcome = { host, action, scope };
+    const recheck = nextCommand('doctor', host, env, options);
     try {
       const bundleDir = resolveHostBundleDir(
         host,
         host === 'codex' ? options.codexBundleDir : options.antigravityBundleDir
       );
-
-      if (host === 'codex') {
-        const codexMode = scope === 'personal' ? 'personal' : 'repo';
-        const baseModeArgs = ['--mode', codexMode, ...(codexMode === 'repo' ? ['--target-dir', targetDir] : [])];
-        const marketArgs = explicitMarketplaceName ? ['--marketplace-name', explicitMarketplaceName] : [];
-
-        if (action === 'install' || action === 'upgrade') {
-          const actionArgs = [
-            action,
-            ...baseModeArgs,
-            ...marketArgs,
-            ...(options.withAgents ?? true ? ['--with-agents'] : []),
-            ...(options.force ? ['--force'] : [])
-          ];
-          const run = runBundledCli(bundleDir, actionArgs);
-          if (run.status !== 0 || !run.parsed) {
-            throw new Error((run.stderr || run.stdout || `Codex ${action} failed`).trim());
-          }
-          const docRun = runBundledCli(bundleDir, ['doctor', ...baseModeArgs, ...marketArgs]);
-          const doc = docRun.parsed as DoctorReportSummary | undefined;
-          const ok = docRun.status === 0 && doc?.status === 'available';
-          const resolvedMarket =
-            typeof run.parsed.marketplaceName === 'string'
-              ? run.parsed.marketplaceName
-              : doc?.marketplaceName ?? fallbackMarketplaceName;
-          results.push({
-            host,
-            ok,
-            action,
-            scope,
-            result: run.parsed,
-            doctor: doc,
-            nextSteps: buildCodexNextSteps(scope, targetDir, resolvedMarket, Boolean(env.hosts.codex.binaryPath), action),
-            ...(!ok
-              ? {
-                  error:
-                    (doc?.issues && doc.issues.length > 0 ? doc.issues.join('; ') : run.stderr || docRun.stderr).trim()
-                }
-              : {})
-          });
-        } else if (action === 'uninstall') {
-          const actionArgs = [
-            'uninstall',
-            ...baseModeArgs,
-            ...marketArgs,
-            ...(options.withAgents ?? true ? ['--with-agents'] : []),
-            ...(options.force ? ['--force'] : [])
-          ];
-          const run = runBundledCli(bundleDir, actionArgs);
-          if (run.status !== 0 || !run.parsed) {
-            throw new Error((run.stderr || run.stdout || 'Codex uninstall failed').trim());
-          }
-          const resolvedMarket =
-            typeof run.parsed.marketplaceName === 'string'
-              ? run.parsed.marketplaceName
-              : fallbackMarketplaceName;
-          results.push({
-            host,
-            ok: true,
-            action,
-            scope,
-            result: run.parsed,
-            nextSteps: env.hosts.codex.binaryPath
-              ? [
-                  `Remove Codex active cache and enabled setting: codex plugin remove ${quoteShellArg(`secondnature@${resolvedMarket}`)}`
-                ]
-              : ['Restart or refresh the ChatGPT / Codex desktop app to refresh the local plugin list.']
-          });
-        } else {
-          const docRun = runBundledCli(bundleDir, ['doctor', ...baseModeArgs, ...marketArgs]);
-          const doc = docRun.parsed as DoctorReportSummary | undefined;
-          const ok = docRun.status === 0 && doc?.status === 'available';
-          results.push({
-            host,
-            ok,
-            action,
-            scope,
-            doctor: doc,
-            nextSteps: ok
-              ? buildCodexNextSteps(
-                  scope,
-                  targetDir,
-                  doc?.marketplaceName ?? fallbackMarketplaceName,
-                  Boolean(env.hosts.codex.binaryPath),
-                  'doctor'
-                )
-              : ['Run "npx @secondnature/cli install --host codex" to install or repair the Codex plugin.'],
-            ...(!ok
-              ? {
-                  error:
-                    (doc?.issues && doc.issues.length > 0 ? doc.issues.join('; ') : docRun.stderr || 'Doctor failed').trim()
-                }
-              : {})
-          });
+      const hasCodexCli = Boolean(env.hosts.codex.binaryPath);
+      let marketplaceName = options.marketplaceName?.trim() || DEFAULT_MARKETPLACE_NAME;
+      let result: Record<string, unknown> | undefined;
+      if (action !== 'doctor') {
+        const run = runBundledCli(bundleDir, bundledArgs(host, action, targetDir, options));
+        if (run.status !== 0 || !run.parsed) {
+          throw new Error((run.stderr || run.stdout || `${host} ${action} failed`).trim());
         }
-      } else {
-        const agyMode = scope === 'personal' ? 'global' : 'workspace';
-        const baseModeArgs = ['--mode', agyMode, ...(agyMode === 'workspace' ? ['--target-dir', targetDir] : [])];
-        const agyValidationArgs = options.noAgyValidate
-          ? ['--no-agy-validate']
-          : options.agyBinary
-            ? ['--agy-bin', options.agyBinary]
-            : [];
-
-        if (action === 'install' || action === 'upgrade') {
-          const run = runBundledCli(bundleDir, [action, ...baseModeArgs, ...agyValidationArgs]);
-          if (run.status !== 0 || !run.parsed) {
-            throw new Error((run.stderr || run.stdout || `Antigravity ${action} failed`).trim());
-          }
-          const docRun = runBundledCli(bundleDir, ['doctor', ...baseModeArgs, ...agyValidationArgs]);
-          const doc = docRun.parsed as DoctorReportSummary | undefined;
-          const ok = docRun.status === 0 && doc?.status === 'available';
-          const link =
-            typeof run.parsed.customizationLink === 'string'
-              ? run.parsed.customizationLink
-              : '[Secondnature](customization://secondnature)';
-          results.push({
-            host,
-            ok,
-            action,
-            scope,
-            result: run.parsed,
-            doctor: doc,
-            nextSteps: buildAntigravityNextSteps(link),
-            ...(!ok
-              ? {
-                  error:
-                    (doc?.issues && doc.issues.length > 0 ? doc.issues.join('; ') : run.stderr || docRun.stderr).trim()
-                }
-              : {})
-          });
-        } else if (action === 'uninstall') {
-          const run = runBundledCli(bundleDir, ['uninstall', ...baseModeArgs]);
-          if (run.status !== 0 || !run.parsed) {
-            throw new Error((run.stderr || run.stdout || 'Antigravity uninstall failed').trim());
-          }
-          results.push({
-            host,
-            ok: true,
-            action,
-            scope,
-            result: run.parsed,
-            nextSteps: [
-              'Existing unrelated plugins, ~/.gemini/config/config.json, SECONDNATURE.md, and private project records were preserved.'
-            ]
-          });
-        } else {
-          const docRun = runBundledCli(bundleDir, ['doctor', ...baseModeArgs, ...agyValidationArgs]);
-          const doc = docRun.parsed as DoctorReportSummary | undefined;
-          const ok = docRun.status === 0 && doc?.status === 'available';
-          const link = doc?.customizationLink ?? '[Secondnature](customization://secondnature)';
-          results.push({
-            host,
-            ok,
-            action,
-            scope,
-            doctor: doc,
-            nextSteps: ok
-              ? buildAntigravityNextSteps(link)
-              : ['Run "npx @secondnature/cli install --host antigravity" to install or repair the Antigravity plugin.'],
-            ...(!ok
-              ? {
-                  error:
-                    (doc?.issues && doc.issues.length > 0 ? doc.issues.join('; ') : docRun.stderr || 'Doctor failed').trim()
-                }
-              : {})
-          });
+        result = run.parsed;
+        if (typeof result.marketplaceName === 'string') {
+          marketplaceName = result.marketplaceName;
+        }
+        if (action === 'uninstall') {
+          const nextSteps = result.removedPlugin === true
+            ? uninstallNextSteps(host, marketplaceName, hasCodexCli)
+            : ['No Secondnature plugin was removed from this scope. Check the app and project folder if you expected to find one.'];
+          results.push({ ...outcome, ok: true, result, nextSteps });
+          continue;
         }
       }
+
+      const check = runBundledCli(bundleDir, bundledArgs(host, 'doctor', targetDir, options));
+      const doctor = check.parsed as DoctorReportSummary | undefined;
+      const checked = { ...outcome, ...(result ? { result } : {}), doctor };
+      if (check.status !== 0 || doctor?.status !== 'available') {
+        const error = doctor?.issues?.join('; ') || doctor?.checks?.find((item) => !item.passed)?.detail
+          || check.stderr.trim() || 'The plugin check did not finish. See https://secondnature.dev/support';
+        const nextSteps = action === 'doctor' && doctor?.status === 'unavailable'
+          ? [
+              ...(!env.hosts[host].detected ? [HOST_SETUP[host]] : []),
+              'To add Secondnature to this location, run the following command.',
+              nextCommand('install', host, env, options)
+            ]
+          : ['Resolve the issue above before continuing. See https://secondnature.dev/install#maintenance and check again.', recheck];
+        results.push({ ...checked, ok: false, error, nextSteps });
+        continue;
+      }
+
+      const nextSteps = host === 'codex'
+        ? buildCodexNextSteps(scope, targetDir, doctor.marketplaceName ?? marketplaceName, hasCodexCli, action)
+        : buildAntigravityNextSteps(
+            typeof result?.customizationLink === 'string'
+              ? result.customizationLink
+              : doctor.customizationLink ?? '[Secondnature](customization://secondnature)'
+          );
+      results.push({ ...checked, ok: true, nextSteps });
     } catch (error) {
       results.push({
-        host,
+        ...outcome,
         ok: false,
-        action,
-        scope,
-        nextSteps: [],
+        nextSteps: ['Check the selected location and the issue above. See https://secondnature.dev/install#maintenance', recheck],
         error: error instanceof Error ? error.message : String(error)
       });
     }
   }
 
+  const ok = results.every((r) => r.ok);
   return {
-    action,
-    ok: results.length > 0 && results.every((r) => r.ok),
-    scope,
-    selectedHosts,
-    environment: env,
-    results,
-    ...(action === 'install' ? { firstUsePrompt: FIRST_USE_PROMPT } : {})
+    ...report,
+    ok,
+    ...(ok && action === 'install' ? { firstUsePrompt: FIRST_USE_PROMPT } : {})
   };
 }

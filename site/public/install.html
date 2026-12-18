@@ -5,13 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <script>try{const s=localStorage.getItem('color-scheme');if(s==='light'||s==='dark')document.querySelector('meta[name="color-scheme"]').content=s;}catch{}</script>
-  <title>Install &amp; Maintenance — Secondnature</title>
-  <meta name="description" content="Install Secondnature in one command with @secondnature/cli, verify v0.1.6 checksum release archives, build from source, upgrade, recover, or uninstall cleanly.">
+  <title>Get started with Secondnature — Codex and Google Antigravity</title>
+  <meta name="description" content="Choose your AI app and operating system. Install Secondnature, enable it in Codex or Google Antigravity and preview your first project.">
   <link rel="canonical" href="https://secondnature.dev/install">
   <link rel="icon" type="image/svg+xml" href="/assets/icon.svg">
   <link rel="apple-touch-icon" href="/assets/icon.png">
   <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/setup.css">
   <script type="module" src="/app.js"></script>
+  <script type="module" src="/setup.js"></script>
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -19,15 +21,14 @@
   <header class="site-header">
     <div class="container header-inner">
       <a class="brand" href="/">
-        <img class="brand-icon" src="/assets/icon.svg" alt="" width="28" height="28">
+        <img class="brand-icon" src="/assets/icon.svg" alt="" width="35" height="35">
         <span class="brand-name">Secondnature</span>
       </a>
 
       <nav class="site-nav" aria-label="Primary">
-        <a href="/#demo">Demo</a>
-        <a href="/#guardrails">Guardrails</a>
-        <a href="/install" aria-current="page">Install</a>
-        <a href="/#customize">Customize</a>
+        <a href="/#how">How it works</a>
+        <a href="/engineering">Engineering</a>
+        <a href="/#faq">FAQ</a>
         <a href="/support">Support</a>
       </nav>
 
@@ -48,665 +49,137 @@
           </span>
         </button>
 
-        <a class="btn btn-secondary btn-sm" href="https://github.com/aaarslan/secondnature" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a class="gh" aria-label="GitHub repository" href="https://github.com/aaarslan/secondnature" target="_blank" rel="noopener noreferrer">
+          <svg viewBox="0 0 20 20" width="16" height="16" fill="currentColor" aria-hidden="true">
+            <path fill-rule="evenodd" clip-rule="evenodd" d="M10 1.8a8.2 8.2 0 0 0-2.59 15.98c.41.08.56-.18.56-.39v-1.5c-2.28.5-2.76-.97-2.76-.97-.37-.95-.91-1.2-.91-1.2-.75-.51.06-.5.06-.5.83.06 1.26.85 1.26.85.74 1.26 1.93.9 2.4.69.07-.53.29-.9.52-1.1-1.82-.21-3.73-.91-3.73-4.05 0-.89.32-1.63.84-2.2-.08-.21-.36-1.04.08-2.17 0 0 .69-.22 2.26.84a7.84 7.84 0 0 1 4.1 0c1.57-1.06 2.25-.84 2.25-.84.45 1.13.17 1.96.09 2.17.52.57.84 1.31.84 2.2 0 3.15-1.92 3.84-3.74 4.04.3.26.56.76.56 1.54v2.28c0 .22.15.48.57.39A8.2 8.2 0 0 0 10 1.8Z"/>
+          </svg>
+          <span>GitHub</span>
+        </a>
+        <a class="btn btn-primary btn-sm" href="#first-run">First project <span aria-hidden="true">↓</span></a>
       </div>
     </div>
   </header>
 
-  <main id="main">
-    <section class="section section-alt" id="quick-cli" aria-labelledby="quick-cli-heading">
-      <div class="container">
-        <div class="section-head">
-          <p class="eyebrow">Install &amp; Maintenance · v0.1.6</p>
-          <h1 id="quick-cli-heading" class="install-page-title">One-command CLI, verified ZIPs, or build from source.</h1>
-          <p>
-            Auto-detect Local Codex and Google Antigravity with zero runtime dependencies, or use the manual SHA-256 verified release archive routes below. Existing plugins, marketplace entries, <code>~/.gemini/config/config.json</code>, <code>SECONDNATURE.md</code>, and private project records are strictly preserved.
-          </p>
-        </div>
-
-        <div class="quick-install-grid">
-          <div class="panel-card install-card">
-            <div class="install-step">
-              <div class="install-step-head">
-                <h2 id="cli-install-label">Install with one command (recommended)</h2>
-                <span class="copy-wrap">
-                  <button type="button" class="copy-btn" command="--copy" commandfor="cmd-install-page-npx" aria-label="Copy npx install command">
-                    <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
-                      <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
-                    </svg>
-                    <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <path d="M3.2 8.4l3 3 6.6-6.8"/>
-                    </svg>
-                  </button>
-                  <span class="copy-tip" role="status"></span>
-                </span>
-              </div>
-              <pre role="region" aria-labelledby="cli-install-label" tabindex="0"><code id="cmd-install-page-npx">npx @secondnature/cli install</code></pre>
-              <p class="install-step-note">
-                Detects Codex and Antigravity automatically, verifies Node.js &ge; 22, reuses an existing compatible Codex marketplace if present, installs transactionally, and runs <code>doctor</code> (including an isolated 14-tool stdio MCP startup probe). Pass <code>--host codex|antigravity|all</code> or <code>--scope project --target-dir /path/to/repo</code> to target a specific scope.
-              </p>
-              <p class="install-step-note">
-                <strong>Activate in your host right after install:</strong> run the printed <code>codex plugin add secondnature@&lt;marketplace&gt;</code> command (or restart/refresh the ChatGPT / Codex desktop app), or open Google Antigravity Customizations and toggle <code>Secondnature</code>.
-              </p>
-            </div>
-
-            <div class="install-step">
-              <div class="install-step-head">
-                <h2 id="cli-doctor-label">Diagnose an existing installation</h2>
-                <span class="copy-wrap">
-                  <button type="button" class="copy-btn" command="--copy" commandfor="cmd-install-page-doctor" aria-label="Copy npx doctor command">
-                    <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
-                      <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
-                    </svg>
-                    <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <path d="M3.2 8.4l3 3 6.6-6.8"/>
-                    </svg>
-                  </button>
-                  <span class="copy-tip" role="status"></span>
-                </span>
-              </div>
-              <pre role="region" aria-labelledby="cli-doctor-label" tabindex="0"><code id="cmd-install-page-doctor">npx @secondnature/cli doctor</code></pre>
-            </div>
-
-            <div class="install-step">
-              <div class="install-step-head">
-                <h2 id="cli-upgrade-label">Upgrade an existing installation</h2>
-                <span class="copy-wrap">
-                  <button type="button" class="copy-btn" command="--copy" commandfor="cmd-install-page-upgrade" aria-label="Copy npx upgrade command">
-                    <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
-                      <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
-                    </svg>
-                    <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <path d="M3.2 8.4l3 3 6.6-6.8"/>
-                    </svg>
-                  </button>
-                  <span class="copy-tip" role="status"></span>
-                </span>
-              </div>
-              <pre role="region" aria-labelledby="cli-upgrade-label" tabindex="0"><code id="cmd-install-page-upgrade">npx @secondnature/cli upgrade</code></pre>
-              <p class="install-step-note">
-                After upgrading on Codex CLI, run the printed <code>codex plugin add secondnature@&lt;marketplace&gt;</code> command so Codex switches its active plugin cache to the new version.
-              </p>
-            </div>
-
-            <div class="install-step">
-              <div class="install-step-head">
-                <h2 id="cli-uninstall-label">Uninstall Secondnature</h2>
-                <span class="copy-wrap">
-                  <button type="button" class="copy-btn" command="--copy" commandfor="cmd-install-page-uninstall" aria-label="Copy npx uninstall command">
-                    <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
-                      <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
-                    </svg>
-                    <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <path d="M3.2 8.4l3 3 6.6-6.8"/>
-                    </svg>
-                  </button>
-                  <span class="copy-tip" role="status"></span>
-                </span>
-              </div>
-              <pre role="region" aria-labelledby="cli-uninstall-label" tabindex="0"><code id="cmd-install-page-uninstall">npx @secondnature/cli uninstall</code></pre>
-              <p class="install-step-note">
-                Preserves unrelated plugins, marketplace entries, <code>~/.gemini/config/config.json</code>, <code>SECONDNATURE.md</code>, and private project records. On Codex CLI, follow up with the printed <code>codex plugin remove secondnature@&lt;marketplace&gt;</code> command to clear Codex’s cached plugin and enabled setting. To remove a project-scoped install, pass both <code>--scope project --target-dir /path/to/repo</code> explicitly.
-              </p>
-            </div>
+  <main id="main" class="setup">
+    <section class="container setup-layout" id="quick-cli" aria-labelledby="quick-cli-heading">
+      <div class="setup-intro">
+        <h1 id="quick-cli-heading">Set up <em>Secondnature.</em></h1>
+        <p>Choose the account you already use. You’ll build in its coding app on your computer.</p>
+        <fieldset>
+          <legend>Your AI account</legend>
+          <div class="setup-hosts">
+            <label>
+              <input type="radio" name="host" value="codex" checked>
+              <span>ChatGPT<small>Use Codex</small></span>
+            </label>
+            <label>
+              <input type="radio" name="host" value="antigravity">
+              <span>Google AI<small>Use Antigravity</small></span>
+            </label>
           </div>
-        </div>
+        </fieldset>
+        <fieldset>
+          <legend>Your operating system</legend>
+          <div class="setup-platforms">
+            <label><input class="sr-only" type="radio" name="platform" value="macos" checked><span>macOS</span></label>
+            <label><input class="sr-only" type="radio" name="platform" value="windows"><span>Windows</span></label>
+            <label><input class="sr-only" type="radio" name="platform" value="linux"><span>Linux</span></label>
+          </div>
+        </fieldset>
+        <p class="setup-fine">No separate API key or Secondnature subscription. Your usual AI usage limits apply.</p>
+        <a class="setup-jump" href="#maintenance">Already installed? Manage your plugin ↓</a>
+      </div>
+      <div class="setup-path">
+        <p class="setup-context" role="status">
+          <span data-host="codex">Codex</span><span data-host="antigravity">Antigravity</span> on <span data-platform="macos">macOS</span><span data-platform="windows">Windows</span><span data-platform="linux">Linux</span>
+        </p>
+        <ol class="setup-steps">
+          <li>
+            <h2>Open your coding app</h2>
+            <p data-host="codex"><a href="https://developers.openai.com/codex/quickstart/" target="_blank" rel="noopener noreferrer">Get the ChatGPT desktop app ↗</a>, sign in and select <strong>Codex</strong>. If you already use Codex CLI, you can stay in your terminal.</p>
+            <p data-host="antigravity"><a href="https://antigravity.google/download/" target="_blank" rel="noopener noreferrer">Download Google Antigravity ↗</a> and sign in with your Google account. You’ll use this app instead of the Gemini chat page.</p>
+          </li>
+          <li>
+            <h2>Check for Node.js</h2>
+            <p><span data-platform="macos">Open <strong>Terminal</strong> from Spotlight.</span><span data-platform="windows">Open <strong>PowerShell</strong> from Start.</span><span data-platform="linux">Open your distribution’s <strong>terminal</strong>.</span> Run <code>node --version</code>. If you see <strong>v22</strong> or higher, you’re ready.</p>
+            <details>
+              <summary>Missing or older version?</summary>
+              <p><a href="https://nodejs.org/en/download" target="_blank" rel="noopener noreferrer">Get Node.js ↗</a> and <span data-platform="macos">choose the macOS installer.</span><span data-platform="windows">choose the Windows installer.</span><span data-platform="linux">follow the Linux instructions for your shell.</span> Reopen the terminal and run the check again. If the next command can’t find <code>npx<span data-platform="windows">.cmd</span></code>, check that your Node installation includes npm.</p>
+            </details>
+          </li>
+          <li>
+            <h2 id="cli-install-label">Install Secondnature v0.2.0</h2>
+            <p>Run this in the same terminal. It installs Secondnature for your user account and checks the plugin files.</p>
+            <div class="setup-command">
+              <code id="cmd-install-page-npx">npx<span data-platform="windows">.cmd</span> @secondnature/cli@0.2.0 install --host <span data-host="codex">codex</span><span data-host="antigravity">antigravity</span></code>
+              <span class="copy-wrap">
+                <button type="button" class="copy-btn" command="--copy" commandfor="cmd-install-page-npx" aria-label="Copy plugin installation command">
+                  <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
+                    <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
+                  </svg>
+                  <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M3.2 8.4l3 3 6.6-6.8"/>
+                  </svg>
+                </button>
+                <span class="copy-tip" role="status"></span>
+              </span>
+            </div>
+            <details>
+              <summary>What if the check fails?</summary>
+              <p>Resolve the reported issue before you enable the plugin. To check again, run this command.</p>
+              <div class="setup-command">
+                <code id="cmd-retry-doctor">npx<span data-platform="windows">.cmd</span> @secondnature/cli@0.2.0 doctor --host <span data-host="codex">codex</span><span data-host="antigravity">antigravity</span></code>
+                <span class="copy-wrap">
+                  <button type="button" class="copy-btn" command="--copy" commandfor="cmd-retry-doctor" aria-label="Copy diagnostic command">
+                    <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
+                      <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
+                    </svg>
+                    <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M3.2 8.4l3 3 6.6-6.8"/>
+                    </svg>
+                  </button>
+                  <span class="copy-tip" role="status"></span>
+                </span>
+              </div>
+              <p><a href="#maintenance">Recovery options</a> · <a href="/support">Get help</a></p>
+            </details>
+            <p class="setup-fine" data-platform="windows">Windows installation hasn’t been verified end to end. Run follow-up commands in PowerShell. The manual shell examples below target macOS and Linux.</p>
+            <p class="setup-fine" data-platform="linux">Linux installation hasn’t been verified end to end. If your desktop app can’t find Node, check that Node is available to the app as well as the terminal.</p>
+          </li>
+          <li>
+            <h2>Enable Secondnature</h2>
+            <p data-host="codex">Once the checks pass, refresh the desktop plugin picker and enable <strong>Secondnature</strong>. Using Codex CLI? Run the activation command printed by the installer. If you use non-interactive <code>codex exec</code> with <code>approval_policy="never"</code>, see <a href="/support#faq-heading">Codex MCP tool approval setup</a>.</p>
+            <p data-host="antigravity">Once the checks pass, open <a href="https://antigravity.google/docs/plugins/" target="_blank" rel="noopener noreferrer">Customizations → Installed</a> in Antigravity and enable <strong>Secondnature</strong>.</p>
+          </li>
+        </ol>
+        <a class="btn btn-primary" href="#first-run">Start your first project <span aria-hidden="true">↓</span></a>
       </div>
     </section>
 
-    <section class="section" id="install" aria-labelledby="install-heading">
-      <div class="container">
-        <div class="section-head">
-          <h2 id="install-heading">Install locally for Codex or Antigravity</h2>
-          <p>
-            Requires Node.js &ge; 22 on <code>PATH</code> and your existing Local Codex or Google Antigravity setup. Choose either the standalone release-archive route or build directly from the open-source repository.
-          </p>
+    <section id="first-run" class="starter-section" aria-labelledby="first-run-heading">
+      <div class="container setup-layout">
+        <div class="starter-intro">
+          <h2 id="first-run-heading">Your first <em>project.</em></h2>
+          <p>Open an empty project folder in <span data-host="codex">Codex</span><span data-host="antigravity">Antigravity</span> and start a new chat. Pick a prompt or describe your own idea.</p>
+          <p>Look over the proposed result. Ask for changes or approve the plan. After the build, check the delivery receipt for anything still open.</p>
         </div>
-
-        <div class="release-bar">
-          <div>
-            <h3>Download verified v0.1.6 release archives</h3>
-            <p>
-              Each <a href="https://github.com/aaarslan/secondnature/releases/tag/v0.1.6" target="_blank" rel="noopener noreferrer"><code>v0.1.6</code></a> ZIP includes the bundled stdio MCP runtime and standalone <code>cli/cli.js</code> installer and doctor — no source checkout required.
-            </p>
-          </div>
-          <div class="release-bar-actions">
-            <a class="btn btn-primary btn-sm" href="https://github.com/aaarslan/secondnature/releases/download/v0.1.6/secondnature-codex-v0.1.6.zip" target="_blank" rel="noopener noreferrer">Codex ZIP (v0.1.6)</a>
-            <a class="btn btn-primary btn-sm" href="https://github.com/aaarslan/secondnature/releases/download/v0.1.6/secondnature-antigravity-v0.1.6.zip" target="_blank" rel="noopener noreferrer">Antigravity ZIP (v0.1.6)</a>
-            <a class="btn btn-secondary btn-sm" href="https://github.com/aaarslan/secondnature/releases/download/v0.1.6/SHA256SUMS.txt" target="_blank" rel="noopener noreferrer">SHA256SUMS.txt</a>
-          </div>
-        </div>
-
-        <div class="tabs-shell" data-tabs="install-host">
-          <div class="tablist" role="tablist" focusgroup="tablist nomemory" aria-label="Choose your AI coding host">
-            <button type="button" role="tab" id="host-codex-tab" aria-selected="true" focusgroupstart>Local Codex (CLI &amp; Desktop App)</button>
-            <button type="button" role="tab" id="host-agy-tab" aria-selected="false">Google Antigravity App</button>
-          </div>
-
-          <div class="tabpanels">
-            <div role="tabpanel" aria-labelledby="host-codex-tab" tabindex="0">
-              <div class="panel-card">
-                <div class="subtabs-shell" data-tabs="codex-route">
-                  <div class="tablist" role="tablist" focusgroup="tablist nomemory" aria-label="Codex installation route">
-                    <button type="button" role="tab" id="codex-release-tab" aria-selected="true" focusgroupstart>Install from a release (v0.1.6)</button>
-                    <button type="button" role="tab" id="codex-source-tab" aria-selected="false">Build from source</button>
-                  </div>
-
-                  <div class="tabpanels">
-                    <div role="tabpanel" aria-labelledby="codex-release-tab" tabindex="0">
-                      <div class="install-card">
-                        <ul class="install-meta">
-                          <li><strong>Prerequisites:</strong> macOS/Linux POSIX shell (<code>bash</code> or <code>zsh</code>), <code>shasum</code> or <code>sha256sum</code>, <code>unzip</code>, Node.js &ge; 22 on <code>PATH</code>, and local <code>codex</code> CLI (or ChatGPT/Codex desktop app).</li>
-                          <li><strong>Destinations:</strong> Personal scope installs to <code>~/.agents/plugins/secondnature</code>; repo scope installs to <code>&lt;repo&gt;/.codex/plugins/secondnature</code> with <code>&lt;repo&gt;/.agents/plugins/marketplace.json</code> pointing to <code>./.codex/plugins/secondnature</code>.</li>
-                        </ul>
-
-                        <div class="install-step">
-                          <div class="install-step-head">
-                            <h3 id="codex-rel-verify-label">1. Verify exact archive checksum, extract cleanly, and run bundle doctor</h3>
-                            <span class="copy-wrap">
-                              <button type="button" class="copy-btn" command="--copy" commandfor="cmd-codex-rel-verify" aria-label="Copy Codex fail-fast archive verification and extraction command">
-                                <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                  <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
-                                  <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
-                                </svg>
-                                <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                  <path d="M3.2 8.4l3 3 6.6-6.8"/>
-                                </svg>
-                              </button>
-                              <span class="copy-tip" role="status"></span>
-                            </span>
-                          </div>
-                          <pre role="region" aria-labelledby="codex-rel-verify-label" tabindex="0"><code id="cmd-codex-rel-verify">( FILE="secondnature-codex-v0.1.6.zip" &amp;&amp;
-  DIR="./secondnature-codex-v0.1.6" &amp;&amp;
-  ENTRY="$(awk -v f="$FILE" '{sub(/\r$/,"")} NF==2 &amp;&amp; length($1)==64 &amp;&amp; $1~/^[0-9a-fA-F]+$/ &amp;&amp; $2==f {c++; line=$0} END {if (c==1) print line; else exit 1}' SHA256SUMS.txt)" &amp;&amp;
-  test -f "$FILE" &amp;&amp; test ! -e "$DIR" &amp;&amp; test ! -L "$DIR" &amp;&amp;
-  { if command -v shasum &gt;/dev/null 2&gt;&amp;1; then printf '%s\n' "$ENTRY" | shasum -a 256 -c -; elif command -v sha256sum &gt;/dev/null 2&gt;&amp;1; then printf '%s\n' "$ENTRY" | sha256sum -c -; else echo "Missing shasum or sha256sum" &gt;&amp;2; exit 1; fi; } &amp;&amp;
-  unzip -q "$FILE" -d "$DIR" &amp;&amp;
-  node "$DIR/cli/cli.js" doctor --plugin-dir "$DIR"
-)</code></pre>
-                          <p class="install-step-note">
-                            Stops immediately if the checksum tool, exact filename entry, digest, fresh folder check (including dangling symlinks), or extraction fails — never executes downstream code on mismatch.
-                          </p>
-                        </div>
-
-                        <div class="subtabs-shell" data-tabs="codex-rel-scope">
-                          <div class="tablist" role="tablist" focusgroup="tablist nomemory" aria-label="Choose Codex installation scope">
-                            <button type="button" role="tab" id="codex-scope-personal-tab" aria-selected="true" focusgroupstart>Personal scope (all local projects)</button>
-                            <button type="button" role="tab" id="codex-scope-repo-tab" aria-selected="false">Repository scope (one project)</button>
-                          </div>
-
-                          <div class="tabpanels">
-                            <div role="tabpanel" aria-labelledby="codex-scope-personal-tab" tabindex="0">
-                              <div class="install-card">
-                                <div class="install-step">
-                                  <div class="install-step-head">
-                                    <h3 id="codex-rel-personal-install-label">2a. Install into personal scope</h3>
-                                    <span class="copy-wrap">
-                                      <button type="button" class="copy-btn" command="--copy" commandfor="cmd-codex-rel-personal-install" aria-label="Copy Codex personal scope install command">
-                                        <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                          <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
-                                          <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
-                                        </svg>
-                                        <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                          <path d="M3.2 8.4l3 3 6.6-6.8"/>
-                                        </svg>
-                                      </button>
-                                      <span class="copy-tip" role="status"></span>
-                                    </span>
-                                  </div>
-                                  <pre role="region" aria-labelledby="codex-rel-personal-install-label" tabindex="0"><code id="cmd-codex-rel-personal-install">node ./secondnature-codex-v0.1.6/cli/cli.js install --mode personal --marketplace-name secondnature --with-agents</code></pre>
-                                </div>
-
-                                <div class="install-step">
-                                  <div class="install-step-head">
-                                    <h3 id="codex-rel-personal-activate-label">2b. Activate personal plugin in Codex</h3>
-                                    <span class="copy-wrap">
-                                      <button type="button" class="copy-btn" command="--copy" commandfor="cmd-codex-rel-personal-activate" aria-label="Copy Codex personal scope activation command">
-                                        <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                          <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
-                                          <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
-                                        </svg>
-                                        <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                          <path d="M3.2 8.4l3 3 6.6-6.8"/>
-                                        </svg>
-                                      </button>
-                                      <span class="copy-tip" role="status"></span>
-                                    </span>
-                                  </div>
-                                  <pre role="region" aria-labelledby="codex-rel-personal-activate-label" tabindex="0"><code id="cmd-codex-rel-personal-activate">codex plugin add secondnature@secondnature</code></pre>
-                                  <p class="install-step-note">
-                                    <strong>Desktop app without <code>codex</code> CLI:</strong> Skip this CLI command — Step 2a registers <code>~/.agents/plugins/marketplace.json</code> automatically, so restart or refresh the ChatGPT / Codex desktop app plugin picker to enable Secondnature.
-                                  </p>
-                                </div>
-
-                                <div class="install-step">
-                                  <div class="install-step-head">
-                                    <h3 id="codex-rel-personal-doctor-label">3. Diagnose personal install</h3>
-                                    <span class="copy-wrap">
-                                      <button type="button" class="copy-btn" command="--copy" commandfor="cmd-codex-rel-personal-doctor" aria-label="Copy Codex personal scope doctor command">
-                                        <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                          <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
-                                          <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
-                                        </svg>
-                                        <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                          <path d="M3.2 8.4l3 3 6.6-6.8"/>
-                                        </svg>
-                                      </button>
-                                      <span class="copy-tip" role="status"></span>
-                                    </span>
-                                  </div>
-                                  <pre role="region" aria-labelledby="codex-rel-personal-doctor-label" tabindex="0"><code id="cmd-codex-rel-personal-doctor">node ./secondnature-codex-v0.1.6/cli/cli.js doctor --mode personal</code></pre>
-                                </div>
-                              </div>
-                            </div>
-
-                            <div role="tabpanel" aria-labelledby="codex-scope-repo-tab" hidden="until-found">
-                              <div class="install-card">
-                                <div class="install-step">
-                                  <div class="install-step-head">
-                                    <h3 id="codex-rel-repo-install-label">2a. Install into repository scope</h3>
-                                    <span class="copy-wrap">
-                                      <button type="button" class="copy-btn" command="--copy" commandfor="cmd-codex-rel-repo-install" aria-label="Copy Codex repository scope install command">
-                                        <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                          <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
-                                          <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
-                                        </svg>
-                                        <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                          <path d="M3.2 8.4l3 3 6.6-6.8"/>
-                                        </svg>
-                                      </button>
-                                      <span class="copy-tip" role="status"></span>
-                                    </span>
-                                  </div>
-                                  <pre role="region" aria-labelledby="codex-rel-repo-install-label" tabindex="0"><code id="cmd-codex-rel-repo-install">node ./secondnature-codex-v0.1.6/cli/cli.js install --mode repo --target-dir /path/to/repo --marketplace-name secondnature --with-agents</code></pre>
-                                  <p class="install-step-note">
-                                    If you also maintain a personal Codex install, pass a distinct <code>--marketplace-name</code> (for example, <code>--marketplace-name secondnature-repo</code>) so both marketplaces coexist cleanly.
-                                  </p>
-                                </div>
-
-                                <div class="install-step">
-                                  <div class="install-step-head">
-                                    <h3 id="codex-rel-repo-activate-label">2b. Activate repository marketplace and plugin in Codex</h3>
-                                    <span class="copy-wrap">
-                                      <button type="button" class="copy-btn" command="--copy" commandfor="cmd-codex-rel-repo-activate" aria-label="Copy Codex repository scope activation command">
-                                        <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                          <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
-                                          <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
-                                        </svg>
-                                        <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                          <path d="M3.2 8.4l3 3 6.6-6.8"/>
-                                        </svg>
-                                      </button>
-                                      <span class="copy-tip" role="status"></span>
-                                    </span>
-                                  </div>
-                                  <pre role="region" aria-labelledby="codex-rel-repo-activate-label" tabindex="0"><code id="cmd-codex-rel-repo-activate">codex plugin marketplace add /path/to/repo &amp;&amp; codex plugin add secondnature@secondnature</code></pre>
-                                  <p class="install-step-note">
-                                    <strong>Desktop app without <code>codex</code> CLI:</strong> Skip this CLI command — open <code>/path/to/repo</code> in the ChatGPT / Codex desktop app and refresh or enable the repository plugin from its local marketplace picker.
-                                  </p>
-                                </div>
-
-                                <div class="install-step">
-                                  <div class="install-step-head">
-                                    <h3 id="codex-rel-repo-doctor-label">3. Diagnose repository install</h3>
-                                    <span class="copy-wrap">
-                                      <button type="button" class="copy-btn" command="--copy" commandfor="cmd-codex-rel-repo-doctor" aria-label="Copy Codex repository scope doctor command">
-                                        <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                          <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
-                                          <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
-                                        </svg>
-                                        <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                          <path d="M3.2 8.4l3 3 6.6-6.8"/>
-                                        </svg>
-                                      </button>
-                                      <span class="copy-tip" role="status"></span>
-                                    </span>
-                                  </div>
-                                  <pre role="region" aria-labelledby="codex-rel-repo-doctor-label" tabindex="0"><code id="cmd-codex-rel-repo-doctor">node ./secondnature-codex-v0.1.6/cli/cli.js doctor --mode repo --target-dir /path/to/repo</code></pre>
-                                </div>
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div role="tabpanel" aria-labelledby="codex-source-tab" hidden="until-found">
-                      <div class="install-card">
-                        <ul class="install-meta">
-                          <li><strong>Prerequisites:</strong> <code>git</code>, <code>npm</code>, Node.js &ge; 22 on <code>PATH</code>, POSIX shell (<code>bash</code> or <code>zsh</code>), and local <code>codex</code> CLI (or ChatGPT/Codex desktop app).</li>
-                          <li><strong>Destinations:</strong> Personal scope installs to <code>~/.agents/plugins/secondnature</code>; repository scope installs to <code>&lt;repo&gt;/.codex/plugins/secondnature</code>.</li>
-                        </ul>
-
-                        <div class="install-step">
-                          <div class="install-step-head">
-                            <h3 id="codex-build-label">1. Clone, install dependencies, and package the Codex bundle</h3>
-                            <span class="copy-wrap">
-                              <button type="button" class="copy-btn" command="--copy" commandfor="cmd-codex-build" aria-label="Copy Codex source build command">
-                                <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                  <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
-                                  <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
-                                </svg>
-                                <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                  <path d="M3.2 8.4l3 3 6.6-6.8"/>
-                                </svg>
-                              </button>
-                              <span class="copy-tip" role="status"></span>
-                            </span>
-                          </div>
-                          <pre role="region" aria-labelledby="codex-build-label" tabindex="0"><code id="cmd-codex-build">git clone https://github.com/aaarslan/secondnature.git &amp;&amp; cd secondnature &amp;&amp; npm ci &amp;&amp; npm run build &amp;&amp; npm run package:codex</code></pre>
-                        </div>
-
-                        <div class="install-step">
-                          <div class="install-step-head">
-                            <h3 id="codex-install-label">2a. Install personal scope from source checkout</h3>
-                            <span class="copy-wrap">
-                              <button type="button" class="copy-btn" command="--copy" commandfor="cmd-codex-install" aria-label="Copy Codex source personal install command">
-                                <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                  <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
-                                  <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
-                                </svg>
-                                <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                  <path d="M3.2 8.4l3 3 6.6-6.8"/>
-                                </svg>
-                              </button>
-                              <span class="copy-tip" role="status"></span>
-                            </span>
-                          </div>
-                          <pre role="region" aria-labelledby="codex-install-label" tabindex="0"><code id="cmd-codex-install">node packages/codex-plugin/dist/cli.js install --mode personal --marketplace-name secondnature --with-agents</code></pre>
-                        </div>
-
-                        <div class="install-step">
-                          <div class="install-step-head">
-                            <h3 id="codex-source-activate-label">2b. Activate personal plugin in Codex CLI</h3>
-                            <span class="copy-wrap">
-                              <button type="button" class="copy-btn" command="--copy" commandfor="cmd-codex-source-activate" aria-label="Copy Codex source personal activation command">
-                                <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                  <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
-                                  <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
-                                </svg>
-                                <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                  <path d="M3.2 8.4l3 3 6.6-6.8"/>
-                                </svg>
-                              </button>
-                              <span class="copy-tip" role="status"></span>
-                            </span>
-                          </div>
-                          <pre role="region" aria-labelledby="codex-source-activate-label" tabindex="0"><code id="cmd-codex-source-activate">codex plugin add secondnature@secondnature</code></pre>
-                          <p class="install-step-note">
-                            <strong>Desktop app without <code>codex</code> CLI:</strong> Skip Step 2b and restart or refresh the desktop app plugin picker after Step 2a.
-                          </p>
-                        </div>
-
-                        <div class="install-step">
-                          <div class="install-step-head">
-                            <h3 id="codex-source-doctor-label">3. Verify personal install health</h3>
-                            <span class="copy-wrap">
-                              <button type="button" class="copy-btn" command="--copy" commandfor="cmd-codex-source-doctor" aria-label="Copy Codex source personal doctor command">
-                                <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                  <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
-                                  <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
-                                </svg>
-                                <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                  <path d="M3.2 8.4l3 3 6.6-6.8"/>
-                                </svg>
-                              </button>
-                              <span class="copy-tip" role="status"></span>
-                            </span>
-                          </div>
-                          <pre role="region" aria-labelledby="codex-source-doctor-label" tabindex="0"><code id="cmd-codex-source-doctor">node packages/codex-plugin/dist/cli.js doctor --mode personal</code></pre>
-                        </div>
-
-                        <p class="install-note">
-                          Also supports <code>--mode repo --target-dir /path/to/repo</code> (installing to <code>.codex/plugins/secondnature</code>), <code>upgrade</code>, and <code>uninstall --with-agents</code>. Tracks managed agent TOMLs by path and SHA-256 hash so modified or renamed copies are preserved unless <code>--force</code> is passed.
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
+        <div class="starter-example">
+          <fieldset>
+            <legend>Pick a starting point</legend>
+            <div class="setup-projects">
+              <label><input class="sr-only" type="radio" name="project" value="tasks" checked><span>Task board</span></label>
+              <label><input class="sr-only" type="radio" name="project" value="recipes"><span>Recipe book</span></label>
+              <label><input class="sr-only" type="radio" name="project" value="habits"><span>Habit tracker</span></label>
+              <label><input class="sr-only" type="radio" name="project" value="expenses"><span>Expenses</span></label>
+              <label><input class="sr-only" type="radio" name="project" value="calculator"><span>CLI calculator</span></label>
             </div>
-
-            <div role="tabpanel" aria-labelledby="host-agy-tab" hidden="until-found">
-              <div class="panel-card">
-                <div class="subtabs-shell" data-tabs="agy-route">
-                  <div class="tablist" role="tablist" focusgroup="tablist nomemory" aria-label="Antigravity installation route">
-                    <button type="button" role="tab" id="agy-release-tab" aria-selected="true" focusgroupstart>Install from a release (v0.1.6)</button>
-                    <button type="button" role="tab" id="agy-source-tab" aria-selected="false">Build from source</button>
-                  </div>
-
-                  <div class="tabpanels">
-                    <div role="tabpanel" aria-labelledby="agy-release-tab" tabindex="0">
-                      <div class="install-card">
-                        <ul class="install-meta">
-                          <li><strong>Prerequisites:</strong> macOS/Linux POSIX shell (<code>bash</code> or <code>zsh</code>), <code>shasum</code> or <code>sha256sum</code>, <code>unzip</code>, Node.js &ge; 22 on <code>PATH</code>, and Google Antigravity Desktop App (optional <code>agy</code> CLI for strict schema checks).</li>
-                          <li><strong>Destinations:</strong> Global installs to <code>~/.gemini/config/plugins/secondnature</code>; workspace installs to <code>&lt;repo&gt;/.agents/plugins/secondnature</code>. Never reads or writes <code>~/.gemini/config/config.json</code>.</li>
-                        </ul>
-
-                        <div class="install-step">
-                          <div class="install-step-head">
-                            <h3 id="agy-rel-verify-label">1. Verify exact archive checksum, extract cleanly, and run bundle doctor</h3>
-                            <span class="copy-wrap">
-                              <button type="button" class="copy-btn" command="--copy" commandfor="cmd-agy-rel-verify" aria-label="Copy Antigravity fail-fast archive verification and extraction command">
-                                <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                  <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
-                                  <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
-                                </svg>
-                                <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                  <path d="M3.2 8.4l3 3 6.6-6.8"/>
-                                </svg>
-                              </button>
-                              <span class="copy-tip" role="status"></span>
-                            </span>
-                          </div>
-                          <pre role="region" aria-labelledby="agy-rel-verify-label" tabindex="0"><code id="cmd-agy-rel-verify">( FILE="secondnature-antigravity-v0.1.6.zip" &amp;&amp;
-  DIR="./secondnature-antigravity-v0.1.6" &amp;&amp;
-  ENTRY="$(awk -v f="$FILE" '{sub(/\r$/,"")} NF==2 &amp;&amp; length($1)==64 &amp;&amp; $1~/^[0-9a-fA-F]+$/ &amp;&amp; $2==f {c++; line=$0} END {if (c==1) print line; else exit 1}' SHA256SUMS.txt)" &amp;&amp;
-  test -f "$FILE" &amp;&amp; test ! -e "$DIR" &amp;&amp; test ! -L "$DIR" &amp;&amp;
-  { if command -v shasum &gt;/dev/null 2&gt;&amp;1; then printf '%s\n' "$ENTRY" | shasum -a 256 -c -; elif command -v sha256sum &gt;/dev/null 2&gt;&amp;1; then printf '%s\n' "$ENTRY" | sha256sum -c -; else echo "Missing shasum or sha256sum" &gt;&amp;2; exit 1; fi; } &amp;&amp;
-  unzip -q "$FILE" -d "$DIR" &amp;&amp;
-  node "$DIR/cli/cli.js" doctor --plugin-dir "$DIR"
-)</code></pre>
-                          <p class="install-step-note">
-                            Stops immediately if the checksum tool, exact filename entry, digest, fresh folder check (including dangling symlinks), or extraction fails — never executes downstream code on mismatch.
-                          </p>
-                        </div>
-
-                        <div class="subtabs-shell" data-tabs="agy-rel-scope">
-                          <div class="tablist" role="tablist" focusgroup="tablist nomemory" aria-label="Choose Antigravity installation scope">
-                            <button type="button" role="tab" id="agy-scope-global-tab" aria-selected="true" focusgroupstart>Global scope (all workspaces)</button>
-                            <button type="button" role="tab" id="agy-scope-workspace-tab" aria-selected="false">Workspace scope (one project)</button>
-                          </div>
-
-                          <div class="tabpanels">
-                            <div role="tabpanel" aria-labelledby="agy-scope-global-tab" tabindex="0">
-                              <div class="install-card">
-                                <div class="install-step">
-                                  <div class="install-step-head">
-                                    <h3 id="agy-rel-global-install-label">2. Install globally for Google Antigravity</h3>
-                                    <span class="copy-wrap">
-                                      <button type="button" class="copy-btn" command="--copy" commandfor="cmd-agy-rel-global-install" aria-label="Copy Antigravity global scope install command">
-                                        <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                          <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
-                                          <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
-                                        </svg>
-                                        <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                          <path d="M3.2 8.4l3 3 6.6-6.8"/>
-                                        </svg>
-                                      </button>
-                                      <span class="copy-tip" role="status"></span>
-                                    </span>
-                                  </div>
-                                  <pre role="region" aria-labelledby="agy-rel-global-install-label" tabindex="0"><code id="cmd-agy-rel-global-install">node ./secondnature-antigravity-v0.1.6/cli/cli.js install --mode global</code></pre>
-                                  <p class="install-step-note">
-                                    Activate or toggle in Antigravity Customizations (<code>customization://secondnature</code>). Never modifies <code>~/.gemini/config/config.json</code>.
-                                  </p>
-                                </div>
-
-                                <div class="install-step">
-                                  <div class="install-step-head">
-                                    <h3 id="agy-rel-global-doctor-label">3. Diagnose global install</h3>
-                                    <span class="copy-wrap">
-                                      <button type="button" class="copy-btn" command="--copy" commandfor="cmd-agy-rel-global-doctor" aria-label="Copy Antigravity global scope doctor command">
-                                        <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                          <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
-                                          <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
-                                        </svg>
-                                        <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                          <path d="M3.2 8.4l3 3 6.6-6.8"/>
-                                        </svg>
-                                      </button>
-                                      <span class="copy-tip" role="status"></span>
-                                    </span>
-                                  </div>
-                                  <pre role="region" aria-labelledby="agy-rel-global-doctor-label" tabindex="0"><code id="cmd-agy-rel-global-doctor">node ./secondnature-antigravity-v0.1.6/cli/cli.js doctor --mode global</code></pre>
-                                  <p class="install-step-note">
-                                    Automatically runs <code>agy plugin validate --strict --json</code> when the optional <code>agy</code> CLI is installed (pass <code>--no-agy-validate</code> to skip).
-                                  </p>
-                                </div>
-                              </div>
-                            </div>
-
-                            <div role="tabpanel" aria-labelledby="agy-scope-workspace-tab" hidden="until-found">
-                              <div class="install-card">
-                                <div class="install-step">
-                                  <div class="install-step-head">
-                                    <h3 id="agy-rel-ws-install-label">2. Install into one workspace</h3>
-                                    <span class="copy-wrap">
-                                      <button type="button" class="copy-btn" command="--copy" commandfor="cmd-agy-rel-ws-install" aria-label="Copy Antigravity workspace scope install command">
-                                        <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                          <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
-                                          <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
-                                        </svg>
-                                        <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                          <path d="M3.2 8.4l3 3 6.6-6.8"/>
-                                        </svg>
-                                      </button>
-                                      <span class="copy-tip" role="status"></span>
-                                    </span>
-                                  </div>
-                                  <pre role="region" aria-labelledby="agy-rel-ws-install-label" tabindex="0"><code id="cmd-agy-rel-ws-install">node ./secondnature-antigravity-v0.1.6/cli/cli.js install --mode workspace --target-dir /path/to/repo</code></pre>
-                                  <p class="install-step-note">
-                                    Refuses collisions with legacy v0.1.1 Codex repo directories, foreign plugins, or symlinks before mutating anything.
-                                  </p>
-                                </div>
-
-                                <div class="install-step">
-                                  <div class="install-step-head">
-                                    <h3 id="agy-rel-ws-doctor-label">3. Diagnose workspace install</h3>
-                                    <span class="copy-wrap">
-                                      <button type="button" class="copy-btn" command="--copy" commandfor="cmd-agy-rel-ws-doctor" aria-label="Copy Antigravity workspace scope doctor command">
-                                        <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                          <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
-                                          <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
-                                        </svg>
-                                        <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                          <path d="M3.2 8.4l3 3 6.6-6.8"/>
-                                        </svg>
-                                      </button>
-                                      <span class="copy-tip" role="status"></span>
-                                    </span>
-                                  </div>
-                                  <pre role="region" aria-labelledby="agy-rel-ws-doctor-label" tabindex="0"><code id="cmd-agy-rel-ws-doctor">node ./secondnature-antigravity-v0.1.6/cli/cli.js doctor --mode workspace --target-dir /path/to/repo</code></pre>
-                                  <p class="install-step-note">
-                                    Automatically runs <code>agy plugin validate --strict --json</code> when the optional <code>agy</code> CLI is installed (pass <code>--no-agy-validate</code> to skip).
-                                  </p>
-                                </div>
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div role="tabpanel" aria-labelledby="agy-source-tab" hidden="until-found">
-                      <div class="install-card">
-                        <ul class="install-meta">
-                          <li><strong>Prerequisites:</strong> <code>git</code>, <code>npm</code>, Node.js &ge; 22 on <code>PATH</code>, POSIX shell (<code>bash</code> or <code>zsh</code>), and Google Antigravity Desktop App (optional <code>agy</code> CLI for strict schema checks).</li>
-                          <li><strong>Destinations:</strong> Global installs to <code>~/.gemini/config/plugins/secondnature</code>; workspace installs to <code>&lt;repo&gt;/.agents/plugins/secondnature</code>.</li>
-                        </ul>
-
-                        <div class="install-step">
-                          <div class="install-step-head">
-                            <h3 id="agy-build-label">1. Clone, install dependencies, and package the Antigravity bundle</h3>
-                            <span class="copy-wrap">
-                              <button type="button" class="copy-btn" command="--copy" commandfor="cmd-agy-build" aria-label="Copy Antigravity source build command">
-                                <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                  <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
-                                  <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
-                                </svg>
-                                <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                  <path d="M3.2 8.4l3 3 6.6-6.8"/>
-                                </svg>
-                              </button>
-                              <span class="copy-tip" role="status"></span>
-                            </span>
-                          </div>
-                          <pre role="region" aria-labelledby="agy-build-label" tabindex="0"><code id="cmd-agy-build">git clone https://github.com/aaarslan/secondnature.git &amp;&amp; cd secondnature &amp;&amp; npm ci &amp;&amp; npm run build &amp;&amp; npm run package:antigravity</code></pre>
-                        </div>
-
-                        <div class="install-step">
-                          <div class="install-step-head">
-                            <h3 id="agy-install-label">2. Install global scope from source checkout</h3>
-                            <span class="copy-wrap">
-                              <button type="button" class="copy-btn" command="--copy" commandfor="cmd-agy-install" aria-label="Copy Antigravity source global install command">
-                                <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                  <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
-                                  <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
-                                </svg>
-                                <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                  <path d="M3.2 8.4l3 3 6.6-6.8"/>
-                                </svg>
-                              </button>
-                              <span class="copy-tip" role="status"></span>
-                            </span>
-                          </div>
-                          <pre role="region" aria-labelledby="agy-install-label" tabindex="0"><code id="cmd-agy-install">node packages/antigravity-plugin/dist/cli.js install --mode global</code></pre>
-                        </div>
-
-                        <div class="install-step">
-                          <div class="install-step-head">
-                            <h3 id="agy-source-doctor-label">3. Diagnose global install</h3>
-                            <span class="copy-wrap">
-                              <button type="button" class="copy-btn" command="--copy" commandfor="cmd-agy-source-doctor" aria-label="Copy Antigravity source global doctor command">
-                                <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                  <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
-                                  <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
-                                </svg>
-                                <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                  <path d="M3.2 8.4l3 3 6.6-6.8"/>
-                                </svg>
-                              </button>
-                              <span class="copy-tip" role="status"></span>
-                            </span>
-                          </div>
-                          <pre role="region" aria-labelledby="agy-source-doctor-label" tabindex="0"><code id="cmd-agy-source-doctor">node packages/antigravity-plugin/dist/cli.js doctor --mode global</code></pre>
-                          <p class="install-step-note">
-                            Automatically runs <code>agy plugin validate --strict --json</code> when the optional <code>agy</code> CLI is installed (pass <code>--no-agy-validate</code> to skip).
-                          </p>
-                        </div>
-
-                        <p class="install-note">
-                          Ships 5 skills, 14 bundled subagents with least-privilege tool allowlists, session-scoped <code>rules/AGENTS.md</code>, standalone <code>cli/cli.js</code>, and bundled <code>secondnature-core</code> MCP. Never modifies <code>~/.gemini/config/config.json</code>.
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <aside class="first-run-card" id="first-run" aria-labelledby="first-run-heading">
-          <div class="install-step-head">
-            <h3 id="first-run-heading">Try it in a scratch folder (concrete first-use exercise)</h3>
+          </fieldset>
+          <div class="starter-prompt">
+            <p id="cmd-first-run-prompt" aria-live="polite"><span data-project="tasks">Use Secondnature to build a personal task board. Let me add tasks, mark them done and keep them after I refresh. Show me a preview before you write project code.</span><span data-project="recipes">Use Secondnature to build a recipe book. Let me save a recipe, find it by ingredient and scale quantities for a different number of people. Show me a preview before writing project code.</span><span data-project="habits">Use Secondnature to build a habit tracker that works offline. Let me track progress by week, undo mistakes and keep my entries after I close the app. Show me a preview before writing project code.</span><span data-project="expenses">Use Secondnature to build an expense dashboard for my small business. Use sample entries, group costs by category and let me export a monthly report. Show me a preview before writing project code.</span><span data-project="calculator">Use Secondnature to build a tiny CLI calculator in Node.js with add and multiply commands. Pause at the preview and approval gate before writing code.</span></p>
             <span class="copy-wrap">
-              <button type="button" class="copy-btn" command="--copy" commandfor="cmd-first-run-prompt" aria-label="Copy scratch-project starter prompt">
+              <button type="button" class="copy-btn" command="--copy" commandfor="cmd-first-run-prompt" aria-label="Copy starter prompt">
                 <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
                   <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
@@ -718,23 +191,69 @@
               <span class="copy-tip" role="status"></span>
             </span>
           </div>
-          <p>
-            Open a fresh empty Git folder in Codex or Google Antigravity and paste this starter prompt:
-          </p>
-          <pre role="region" aria-labelledby="first-run-heading" tabindex="0"><code id="cmd-first-run-prompt">Use Secondnature to build a tiny CLI calculator in Node.js with add and multiply commands. Pause at the preview and approval gate before writing code.</code></pre>
-          <ol class="first-run-checks">
-            <li><strong>Expected pause:</strong> Secondnature creates private records outside your repo, runs discovery and planning, prepares a non-UI input/output demo, and stops in <code>AWAITING_APPROVAL</code> with an exact <code>proposalHash</code> before editing any project file.</li>
-            <li><strong>Explicit approval:</strong> Reply approving that <code>proposalHash</code> to unlock implementation, independent QA, end-of-phase tests, and both independent reviews bound to an immutable <code>manifestToken</code>.</li>
-            <li><strong>Verified finish:</strong> Delivery closes only when <code>sn_verify_delivery(action="evaluate")</code> returns <code>verdict: "VERIFIED"</code> with <code>unmetConditions: []</code>.</li>
-          </ol>
-        </aside>
+        </div>
+      </div>
+    </section>
 
-        <section class="maintenance-card" id="maintenance" aria-labelledby="maintenance-heading">
-          <h3 id="maintenance-heading">Maintenance: Upgrade, Recovery &amp; Uninstall</h3>
-          <p>
-            Each button copies one isolated maintenance action for one host and one scope. Uninstalling always preserves your private 4-record project state outside Git, <code>SECONDNATURE.md</code>, unrelated plugins, and host configs.
-          </p>
-
+    <section class="container setup-reference" aria-labelledby="reference-heading">
+      <h2 id="reference-heading">More options</h2>
+      <details id="maintenance">
+        <summary id="maintenance-heading">Check, update or remove Secondnature</summary>
+        <div class="maintenance-card">
+          <h3>Manage <span data-host="codex">Codex</span><span data-host="antigravity">Antigravity</span> · Personal installation</h3>
+          <p>These commands apply to the <a href="#quick-cli">app you selected above</a>. For a single project, add <code>--scope project --target-dir "/path/to/project"</code> to each command, replacing the path with your own.</p>
+          <h3 id="cli-doctor-label">Check your installation</h3>
+          <div class="setup-command">
+            <code id="cmd-install-page-doctor">npx<span data-platform="windows">.cmd</span> @secondnature/cli@0.2.0 doctor --host <span data-host="codex">codex</span><span data-host="antigravity">antigravity</span></code>
+            <span class="copy-wrap">
+              <button type="button" class="copy-btn" command="--copy" commandfor="cmd-install-page-doctor" aria-label="Copy diagnostic command">
+                <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
+                  <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
+                </svg>
+                <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M3.2 8.4l3 3 6.6-6.8"/>
+                </svg>
+              </button>
+              <span class="copy-tip" role="status"></span>
+            </span>
+          </div>
+          <h3 id="cli-upgrade-label">Upgrade to v0.2.0</h3>
+          <div class="setup-command">
+            <code id="cmd-install-page-upgrade">npx<span data-platform="windows">.cmd</span> @secondnature/cli@0.2.0 upgrade --host <span data-host="codex">codex</span><span data-host="antigravity">antigravity</span></code>
+            <span class="copy-wrap">
+              <button type="button" class="copy-btn" command="--copy" commandfor="cmd-install-page-upgrade" aria-label="Copy upgrade command">
+                <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
+                  <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
+                </svg>
+                <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M3.2 8.4l3 3 6.6-6.8"/>
+                </svg>
+              </button>
+              <span class="copy-tip" role="status"></span>
+            </span>
+          </div>
+          <p data-host="codex">Run the printed activation command if you use Codex CLI. Desktop users can refresh their plugin picker.</p>
+          <h3 id="cli-uninstall-label">Remove the plugin</h3>
+          <div class="setup-command">
+            <code id="cmd-install-page-uninstall">npx<span data-platform="windows">.cmd</span> @secondnature/cli@0.2.0 uninstall --host <span data-host="codex">codex</span><span data-host="antigravity">antigravity</span></code>
+            <span class="copy-wrap">
+              <button type="button" class="copy-btn" command="--copy" commandfor="cmd-install-page-uninstall" aria-label="Copy uninstall command">
+                <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
+                  <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
+                </svg>
+                <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M3.2 8.4l3 3 6.6-6.8"/>
+                </svg>
+              </button>
+              <span class="copy-tip" role="status"></span>
+            </span>
+          </div>
+          <p>Removal preserves your project records, preferences and unrelated plugins.<span data-host="codex"> In Codex CLI, run the printed removal command to clear the cached plugin.</span></p>
+          <h3>Manual recovery and maintenance</h3>
+          <p>Use these shell examples on macOS or Linux. Choose the original app and installation scope. Inspect any reported backup or staging folders before proceeding.</p>
           <div class="subtabs-shell" data-tabs="maintenance-scope">
             <div class="tablist" role="tablist" focusgroup="tablist nomemory" aria-label="Choose maintenance host and scope">
               <button type="button" role="tab" id="maint-codex-personal-tab" aria-selected="true" focusgroupstart>Codex — Personal</button>
@@ -762,7 +281,7 @@
                         <span class="copy-tip" role="status"></span>
                       </span>
                     </div>
-                    <pre role="region" aria-labelledby="maint-codex-personal-upgrade-label" tabindex="0"><code id="cmd-maint-codex-personal-upgrade">node ./secondnature-codex-v0.1.6/cli/cli.js upgrade --mode personal &amp;&amp; if command -v codex &gt;/dev/null 2&gt;&amp;1; then (codex plugin remove secondnature@secondnature || true) &amp;&amp; codex plugin add secondnature@secondnature; fi</code></pre>
+                    <pre role="region" aria-labelledby="maint-codex-personal-upgrade-label" tabindex="0"><code id="cmd-maint-codex-personal-upgrade">node ./secondnature-codex-v0.2.0/cli/cli.js upgrade --mode personal &amp;&amp; if command -v codex &gt;/dev/null 2&gt;&amp;1; then (codex plugin remove secondnature@secondnature || true) &amp;&amp; codex plugin add secondnature@secondnature; fi</code></pre>
                     <p class="install-step-note">
                       Run from your newly verified release folder. Desktop-only users without <code>codex</code> CLI simply restart or refresh the desktop app after <code>upgrade</code>.
                     </p>
@@ -784,7 +303,7 @@
                         <span class="copy-tip" role="status"></span>
                       </span>
                     </div>
-                    <pre role="region" aria-labelledby="maint-codex-personal-recovery-label" tabindex="0"><code id="cmd-maint-codex-personal-recovery">node ./secondnature-codex-v0.1.6/cli/cli.js doctor --mode personal</code></pre>
+                    <pre role="region" aria-labelledby="maint-codex-personal-recovery-label" tabindex="0"><code id="cmd-maint-codex-personal-recovery">node ./secondnature-codex-v0.2.0/cli/cli.js doctor --mode personal</code></pre>
                     <p class="install-step-note">
                       Reports missing runtime modules, isolated MCP startup failures, and nearby <code>.secondnature-staging-*</code> / <code>.secondnature-backup-*</code> recovery directories even if the target folder is absent.
                     </p>
@@ -832,7 +351,7 @@
                         <span class="copy-tip" role="status"></span>
                       </span>
                     </div>
-                    <pre role="region" aria-labelledby="maint-codex-repo-upgrade-label" tabindex="0"><code id="cmd-maint-codex-repo-upgrade">node ./secondnature-codex-v0.1.6/cli/cli.js upgrade --mode repo --target-dir /path/to/repo &amp;&amp; if command -v codex &gt;/dev/null 2&gt;&amp;1; then codex plugin marketplace add /path/to/repo &amp;&amp; (codex plugin remove secondnature@secondnature || true) &amp;&amp; codex plugin add secondnature@secondnature; fi</code></pre>
+                    <pre role="region" aria-labelledby="maint-codex-repo-upgrade-label" tabindex="0"><code id="cmd-maint-codex-repo-upgrade">node ./secondnature-codex-v0.2.0/cli/cli.js upgrade --mode repo --target-dir /path/to/repo &amp;&amp; if command -v codex &gt;/dev/null 2&gt;&amp;1; then codex plugin marketplace add /path/to/repo &amp;&amp; (codex plugin remove secondnature@secondnature || true) &amp;&amp; codex plugin add secondnature@secondnature; fi</code></pre>
                     <p class="install-step-note">
                       Migrates verified <code>v0.1.1</code> repository installs cleanly to <code>.codex/plugins/secondnature</code>. If you used a custom <code>--marketplace-name</code> to coexist with a personal install, replace <code>@secondnature</code> with your chosen name.
                     </p>
@@ -854,7 +373,7 @@
                         <span class="copy-tip" role="status"></span>
                       </span>
                     </div>
-                    <pre role="region" aria-labelledby="maint-codex-repo-recovery-label" tabindex="0"><code id="cmd-maint-codex-repo-recovery">node ./secondnature-codex-v0.1.6/cli/cli.js doctor --mode repo --target-dir /path/to/repo</code></pre>
+                    <pre role="region" aria-labelledby="maint-codex-repo-recovery-label" tabindex="0"><code id="cmd-maint-codex-repo-recovery">node ./secondnature-codex-v0.2.0/cli/cli.js doctor --mode repo --target-dir /path/to/repo</code></pre>
                     <p class="install-step-note">
                       Checks runtime modules, isolated MCP startup health, marketplace entries, and nearby <code>.secondnature-staging-*</code> / <code>.secondnature-backup-*</code> recovery paths even if the target directory is absent.
                     </p>
@@ -902,7 +421,7 @@
                         <span class="copy-tip" role="status"></span>
                       </span>
                     </div>
-                    <pre role="region" aria-labelledby="maint-agy-global-upgrade-label" tabindex="0"><code id="cmd-maint-agy-global-upgrade">node ./secondnature-antigravity-v0.1.6/cli/cli.js upgrade --mode global</code></pre>
+                    <pre role="region" aria-labelledby="maint-agy-global-upgrade-label" tabindex="0"><code id="cmd-maint-agy-global-upgrade">node ./secondnature-antigravity-v0.2.0/cli/cli.js upgrade --mode global</code></pre>
                   </div>
 
                   <div class="install-step">
@@ -921,7 +440,7 @@
                         <span class="copy-tip" role="status"></span>
                       </span>
                     </div>
-                    <pre role="region" aria-labelledby="maint-agy-global-recovery-label" tabindex="0"><code id="cmd-maint-agy-global-recovery">node ./secondnature-antigravity-v0.1.6/cli/cli.js doctor --mode global</code></pre>
+                    <pre role="region" aria-labelledby="maint-agy-global-recovery-label" tabindex="0"><code id="cmd-maint-agy-global-recovery">node ./secondnature-antigravity-v0.2.0/cli/cli.js doctor --mode global</code></pre>
                     <p class="install-step-note">
                       Checks bundled modules, isolated MCP startup, optional <code>agy</code> strict validation when installed, and nearby <code>.secondnature-staging-*</code> / <code>.secondnature-backup-*</code> recovery paths even if the target directory is absent.
                     </p>
@@ -969,7 +488,7 @@
                         <span class="copy-tip" role="status"></span>
                       </span>
                     </div>
-                    <pre role="region" aria-labelledby="maint-agy-ws-upgrade-label" tabindex="0"><code id="cmd-maint-agy-ws-upgrade">node ./secondnature-antigravity-v0.1.6/cli/cli.js upgrade --mode workspace --target-dir /path/to/repo</code></pre>
+                    <pre role="region" aria-labelledby="maint-agy-ws-upgrade-label" tabindex="0"><code id="cmd-maint-agy-ws-upgrade">node ./secondnature-antigravity-v0.2.0/cli/cli.js upgrade --mode workspace --target-dir /path/to/repo</code></pre>
                   </div>
 
                   <div class="install-step">
@@ -988,7 +507,7 @@
                         <span class="copy-tip" role="status"></span>
                       </span>
                     </div>
-                    <pre role="region" aria-labelledby="maint-agy-ws-recovery-label" tabindex="0"><code id="cmd-maint-agy-ws-recovery">node ./secondnature-antigravity-v0.1.6/cli/cli.js doctor --mode workspace --target-dir /path/to/repo</code></pre>
+                    <pre role="region" aria-labelledby="maint-agy-ws-recovery-label" tabindex="0"><code id="cmd-maint-agy-ws-recovery">node ./secondnature-antigravity-v0.2.0/cli/cli.js doctor --mode workspace --target-dir /path/to/repo</code></pre>
                     <p class="install-step-note">
                       Checks bundled modules, isolated MCP startup, optional <code>agy</code> strict validation when installed, and nearby <code>.secondnature-staging-*</code> / <code>.secondnature-backup-*</code> recovery paths even if the target directory is absent.
                     </p>
@@ -1019,8 +538,548 @@
               </div>
             </div>
           </div>
-        </section>
-      </div>
+        </div>
+      </details>
+      <details id="install">
+        <summary id="install-heading">Download a verified ZIP or build from source</summary>
+        <div class="setup-archives">
+          <p>Use a macOS or Linux shell with Node.js 22 or newer. Save the ZIP for your app and <code>SHA256SUMS.txt</code> in the same folder, then follow the steps below.</p>
+          <div class="release-bar">
+            <div>
+              <h3>Download verified v0.2.0 release archives</h3>
+              <p>
+                Each <a href="https://github.com/aaarslan/secondnature/releases/tag/v0.2.0" target="_blank" rel="noopener noreferrer"><code>v0.2.0</code></a> ZIP includes the bundled stdio MCP runtime and standalone <code>cli/cli.js</code> installer and doctor — no source checkout required.
+              </p>
+            </div>
+            <div class="release-bar-actions">
+              <a class="btn btn-primary btn-sm" href="https://github.com/aaarslan/secondnature/releases/download/v0.2.0/secondnature-codex-v0.2.0.zip" target="_blank" rel="noopener noreferrer">Codex ZIP (v0.2.0)</a>
+              <a class="btn btn-primary btn-sm" href="https://github.com/aaarslan/secondnature/releases/download/v0.2.0/secondnature-antigravity-v0.2.0.zip" target="_blank" rel="noopener noreferrer">Antigravity ZIP (v0.2.0)</a>
+              <a class="btn btn-secondary btn-sm" href="https://github.com/aaarslan/secondnature/releases/download/v0.2.0/SHA256SUMS.txt" target="_blank" rel="noopener noreferrer">SHA256SUMS.txt</a>
+            </div>
+          </div>
+
+          <div class="tabs-shell" data-tabs="install-host">
+            <div class="tablist" role="tablist" focusgroup="tablist nomemory" aria-label="Choose your AI coding host">
+              <button type="button" role="tab" id="host-codex-tab" aria-selected="true" focusgroupstart>Local Codex (CLI &amp; Desktop App)</button>
+              <button type="button" role="tab" id="host-agy-tab" aria-selected="false">Google Antigravity App</button>
+            </div>
+
+            <div class="tabpanels">
+              <div role="tabpanel" aria-labelledby="host-codex-tab" tabindex="0">
+                <div class="panel-card">
+                  <div class="subtabs-shell" data-tabs="codex-route">
+                    <div class="tablist" role="tablist" focusgroup="tablist nomemory" aria-label="Codex installation route">
+                      <button type="button" role="tab" id="codex-release-tab" aria-selected="true" focusgroupstart>Install from a release (v0.2.0)</button>
+                      <button type="button" role="tab" id="codex-source-tab" aria-selected="false">Build from source</button>
+                    </div>
+
+                    <div class="tabpanels">
+                      <div role="tabpanel" aria-labelledby="codex-release-tab" tabindex="0">
+                        <div class="install-card">
+                          <ul class="install-meta">
+                            <li><strong>Prerequisites:</strong> macOS/Linux POSIX shell (<code>bash</code> or <code>zsh</code>), <code>shasum</code> or <code>sha256sum</code>, <code>unzip</code>, Node.js &ge; 22 on <code>PATH</code>, and local <code>codex</code> CLI (or ChatGPT/Codex desktop app).</li>
+                            <li><strong>Destinations:</strong> Personal scope installs to <code>~/.agents/plugins/secondnature</code>; repo scope installs to <code>&lt;repo&gt;/.codex/plugins/secondnature</code> with <code>&lt;repo&gt;/.agents/plugins/marketplace.json</code> pointing to <code>./.codex/plugins/secondnature</code>.</li>
+                          </ul>
+
+                          <div class="install-step">
+                            <div class="install-step-head">
+                              <h3 id="codex-rel-verify-label">1. Verify exact archive checksum, extract cleanly, and run bundle doctor</h3>
+                              <span class="copy-wrap">
+                                <button type="button" class="copy-btn" command="--copy" commandfor="cmd-codex-rel-verify" aria-label="Copy Codex fail-fast archive verification and extraction command">
+                                  <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
+                                    <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
+                                  </svg>
+                                  <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <path d="M3.2 8.4l3 3 6.6-6.8"/>
+                                  </svg>
+                                </button>
+                                <span class="copy-tip" role="status"></span>
+                              </span>
+                            </div>
+                            <pre role="region" aria-labelledby="codex-rel-verify-label" tabindex="0"><code id="cmd-codex-rel-verify">( FILE="secondnature-codex-v0.2.0.zip" &amp;&amp;
+    DIR="./secondnature-codex-v0.2.0" &amp;&amp;
+    ENTRY="$(awk -v f="$FILE" '{sub(/\r$/,"")} NF==2 &amp;&amp; length($1)==64 &amp;&amp; $1~/^[0-9a-fA-F]+$/ &amp;&amp; $2==f {c++; line=$0} END {if (c==1) print line; else exit 1}' SHA256SUMS.txt)" &amp;&amp;
+    test -f "$FILE" &amp;&amp; test ! -e "$DIR" &amp;&amp; test ! -L "$DIR" &amp;&amp;
+    { if command -v shasum &gt;/dev/null 2&gt;&amp;1; then printf '%s\n' "$ENTRY" | shasum -a 256 -c -; elif command -v sha256sum &gt;/dev/null 2&gt;&amp;1; then printf '%s\n' "$ENTRY" | sha256sum -c -; else echo "Missing shasum or sha256sum" &gt;&amp;2; exit 1; fi; } &amp;&amp;
+    unzip -q "$FILE" -d "$DIR" &amp;&amp;
+    node "$DIR/cli/cli.js" doctor --plugin-dir "$DIR"
+  )</code></pre>
+                            <p class="install-step-note">
+                              Stops immediately if the checksum tool, exact filename entry, digest, fresh folder check (including dangling symlinks), or extraction fails — never executes downstream code on mismatch.
+                            </p>
+                          </div>
+
+                          <div class="subtabs-shell" data-tabs="codex-rel-scope">
+                            <div class="tablist" role="tablist" focusgroup="tablist nomemory" aria-label="Choose Codex installation scope">
+                              <button type="button" role="tab" id="codex-scope-personal-tab" aria-selected="true" focusgroupstart>Personal scope (all local projects)</button>
+                              <button type="button" role="tab" id="codex-scope-repo-tab" aria-selected="false">Repository scope (one project)</button>
+                            </div>
+
+                            <div class="tabpanels">
+                              <div role="tabpanel" aria-labelledby="codex-scope-personal-tab" tabindex="0">
+                                <div class="install-card">
+                                  <div class="install-step">
+                                    <div class="install-step-head">
+                                      <h3 id="codex-rel-personal-install-label">2a. Install into personal scope</h3>
+                                      <span class="copy-wrap">
+                                        <button type="button" class="copy-btn" command="--copy" commandfor="cmd-codex-rel-personal-install" aria-label="Copy Codex personal scope install command">
+                                          <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                            <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
+                                            <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
+                                          </svg>
+                                          <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                            <path d="M3.2 8.4l3 3 6.6-6.8"/>
+                                          </svg>
+                                        </button>
+                                        <span class="copy-tip" role="status"></span>
+                                      </span>
+                                    </div>
+                                    <pre role="region" aria-labelledby="codex-rel-personal-install-label" tabindex="0"><code id="cmd-codex-rel-personal-install">node ./secondnature-codex-v0.2.0/cli/cli.js install --mode personal --marketplace-name secondnature --with-agents</code></pre>
+                                  </div>
+
+                                  <div class="install-step">
+                                    <div class="install-step-head">
+                                      <h3 id="codex-rel-personal-activate-label">2b. Activate personal plugin in Codex</h3>
+                                      <span class="copy-wrap">
+                                        <button type="button" class="copy-btn" command="--copy" commandfor="cmd-codex-rel-personal-activate" aria-label="Copy Codex personal scope activation command">
+                                          <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                            <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
+                                            <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
+                                          </svg>
+                                          <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                            <path d="M3.2 8.4l3 3 6.6-6.8"/>
+                                          </svg>
+                                        </button>
+                                        <span class="copy-tip" role="status"></span>
+                                      </span>
+                                    </div>
+                                    <pre role="region" aria-labelledby="codex-rel-personal-activate-label" tabindex="0"><code id="cmd-codex-rel-personal-activate">codex plugin add secondnature@secondnature</code></pre>
+                                    <p class="install-step-note">
+                                      <strong>Desktop app without <code>codex</code> CLI:</strong> Skip this CLI command — Step 2a registers <code>~/.agents/plugins/marketplace.json</code> automatically, so restart or refresh the ChatGPT / Codex desktop app plugin picker to enable Secondnature.
+                                    </p>
+                                  </div>
+
+                                  <div class="install-step">
+                                    <div class="install-step-head">
+                                      <h3 id="codex-rel-personal-doctor-label">3. Diagnose personal install</h3>
+                                      <span class="copy-wrap">
+                                        <button type="button" class="copy-btn" command="--copy" commandfor="cmd-codex-rel-personal-doctor" aria-label="Copy Codex personal scope doctor command">
+                                          <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                            <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
+                                            <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
+                                          </svg>
+                                          <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                            <path d="M3.2 8.4l3 3 6.6-6.8"/>
+                                          </svg>
+                                        </button>
+                                        <span class="copy-tip" role="status"></span>
+                                      </span>
+                                    </div>
+                                    <pre role="region" aria-labelledby="codex-rel-personal-doctor-label" tabindex="0"><code id="cmd-codex-rel-personal-doctor">node ./secondnature-codex-v0.2.0/cli/cli.js doctor --mode personal</code></pre>
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div role="tabpanel" aria-labelledby="codex-scope-repo-tab" hidden="until-found">
+                                <div class="install-card">
+                                  <div class="install-step">
+                                    <div class="install-step-head">
+                                      <h3 id="codex-rel-repo-install-label">2a. Install into repository scope</h3>
+                                      <span class="copy-wrap">
+                                        <button type="button" class="copy-btn" command="--copy" commandfor="cmd-codex-rel-repo-install" aria-label="Copy Codex repository scope install command">
+                                          <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                            <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
+                                            <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
+                                          </svg>
+                                          <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                            <path d="M3.2 8.4l3 3 6.6-6.8"/>
+                                          </svg>
+                                        </button>
+                                        <span class="copy-tip" role="status"></span>
+                                      </span>
+                                    </div>
+                                    <pre role="region" aria-labelledby="codex-rel-repo-install-label" tabindex="0"><code id="cmd-codex-rel-repo-install">node ./secondnature-codex-v0.2.0/cli/cli.js install --mode repo --target-dir /path/to/repo --marketplace-name secondnature --with-agents</code></pre>
+                                    <p class="install-step-note">
+                                      If you also maintain a personal Codex install, pass a distinct <code>--marketplace-name</code> (for example, <code>--marketplace-name secondnature-repo</code>) so both marketplaces coexist cleanly.
+                                    </p>
+                                  </div>
+
+                                  <div class="install-step">
+                                    <div class="install-step-head">
+                                      <h3 id="codex-rel-repo-activate-label">2b. Activate repository marketplace and plugin in Codex</h3>
+                                      <span class="copy-wrap">
+                                        <button type="button" class="copy-btn" command="--copy" commandfor="cmd-codex-rel-repo-activate" aria-label="Copy Codex repository scope activation command">
+                                          <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                            <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
+                                            <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
+                                          </svg>
+                                          <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                            <path d="M3.2 8.4l3 3 6.6-6.8"/>
+                                          </svg>
+                                        </button>
+                                        <span class="copy-tip" role="status"></span>
+                                      </span>
+                                    </div>
+                                    <pre role="region" aria-labelledby="codex-rel-repo-activate-label" tabindex="0"><code id="cmd-codex-rel-repo-activate">codex plugin marketplace add /path/to/repo &amp;&amp; codex plugin add secondnature@secondnature</code></pre>
+                                    <p class="install-step-note">
+                                      <strong>Desktop app without <code>codex</code> CLI:</strong> Skip this CLI command — open <code>/path/to/repo</code> in the ChatGPT / Codex desktop app and refresh or enable the repository plugin from its local marketplace picker.
+                                    </p>
+                                  </div>
+
+                                  <div class="install-step">
+                                    <div class="install-step-head">
+                                      <h3 id="codex-rel-repo-doctor-label">3. Diagnose repository install</h3>
+                                      <span class="copy-wrap">
+                                        <button type="button" class="copy-btn" command="--copy" commandfor="cmd-codex-rel-repo-doctor" aria-label="Copy Codex repository scope doctor command">
+                                          <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                            <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
+                                            <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
+                                          </svg>
+                                          <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                            <path d="M3.2 8.4l3 3 6.6-6.8"/>
+                                          </svg>
+                                        </button>
+                                        <span class="copy-tip" role="status"></span>
+                                      </span>
+                                    </div>
+                                    <pre role="region" aria-labelledby="codex-rel-repo-doctor-label" tabindex="0"><code id="cmd-codex-rel-repo-doctor">node ./secondnature-codex-v0.2.0/cli/cli.js doctor --mode repo --target-dir /path/to/repo</code></pre>
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div role="tabpanel" aria-labelledby="codex-source-tab" hidden="until-found">
+                        <div class="install-card">
+                          <ul class="install-meta">
+                            <li><strong>Prerequisites:</strong> <code>git</code>, <code>npm</code>, Node.js &ge; 22 on <code>PATH</code>, POSIX shell (<code>bash</code> or <code>zsh</code>), and local <code>codex</code> CLI (or ChatGPT/Codex desktop app).</li>
+                            <li><strong>Destinations:</strong> Personal scope installs to <code>~/.agents/plugins/secondnature</code>; repository scope installs to <code>&lt;repo&gt;/.codex/plugins/secondnature</code>.</li>
+                          </ul>
+
+                          <div class="install-step">
+                            <div class="install-step-head">
+                              <h3 id="codex-build-label">1. Clone, install dependencies, and package the Codex bundle</h3>
+                              <span class="copy-wrap">
+                                <button type="button" class="copy-btn" command="--copy" commandfor="cmd-codex-build" aria-label="Copy Codex source build command">
+                                  <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
+                                    <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
+                                  </svg>
+                                  <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <path d="M3.2 8.4l3 3 6.6-6.8"/>
+                                  </svg>
+                                </button>
+                                <span class="copy-tip" role="status"></span>
+                              </span>
+                            </div>
+                            <pre role="region" aria-labelledby="codex-build-label" tabindex="0"><code id="cmd-codex-build">git clone https://github.com/aaarslan/secondnature.git &amp;&amp; cd secondnature &amp;&amp; npm ci &amp;&amp; npm run build &amp;&amp; npm run package:codex</code></pre>
+                          </div>
+
+                          <div class="install-step">
+                            <div class="install-step-head">
+                              <h3 id="codex-install-label">2a. Install personal scope from source checkout</h3>
+                              <span class="copy-wrap">
+                                <button type="button" class="copy-btn" command="--copy" commandfor="cmd-codex-install" aria-label="Copy Codex source personal install command">
+                                  <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
+                                    <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
+                                  </svg>
+                                  <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <path d="M3.2 8.4l3 3 6.6-6.8"/>
+                                  </svg>
+                                </button>
+                                <span class="copy-tip" role="status"></span>
+                              </span>
+                            </div>
+                            <pre role="region" aria-labelledby="codex-install-label" tabindex="0"><code id="cmd-codex-install">node packages/codex-plugin/dist/cli.js install --mode personal --marketplace-name secondnature --with-agents</code></pre>
+                          </div>
+
+                          <div class="install-step">
+                            <div class="install-step-head">
+                              <h3 id="codex-source-activate-label">2b. Activate personal plugin in Codex CLI</h3>
+                              <span class="copy-wrap">
+                                <button type="button" class="copy-btn" command="--copy" commandfor="cmd-codex-source-activate" aria-label="Copy Codex source personal activation command">
+                                  <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
+                                    <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
+                                  </svg>
+                                  <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <path d="M3.2 8.4l3 3 6.6-6.8"/>
+                                  </svg>
+                                </button>
+                                <span class="copy-tip" role="status"></span>
+                              </span>
+                            </div>
+                            <pre role="region" aria-labelledby="codex-source-activate-label" tabindex="0"><code id="cmd-codex-source-activate">codex plugin add secondnature@secondnature</code></pre>
+                            <p class="install-step-note">
+                              <strong>Desktop app without <code>codex</code> CLI:</strong> Skip Step 2b and restart or refresh the desktop app plugin picker after Step 2a.
+                            </p>
+                          </div>
+
+                          <div class="install-step">
+                            <div class="install-step-head">
+                              <h3 id="codex-source-doctor-label">3. Verify personal install health</h3>
+                              <span class="copy-wrap">
+                                <button type="button" class="copy-btn" command="--copy" commandfor="cmd-codex-source-doctor" aria-label="Copy Codex source personal doctor command">
+                                  <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
+                                    <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
+                                  </svg>
+                                  <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <path d="M3.2 8.4l3 3 6.6-6.8"/>
+                                  </svg>
+                                </button>
+                                <span class="copy-tip" role="status"></span>
+                              </span>
+                            </div>
+                            <pre role="region" aria-labelledby="codex-source-doctor-label" tabindex="0"><code id="cmd-codex-source-doctor">node packages/codex-plugin/dist/cli.js doctor --mode personal</code></pre>
+                          </div>
+
+                          <p class="install-note">
+                            Also supports <code>--mode repo --target-dir /path/to/repo</code> (installing to <code>.codex/plugins/secondnature</code>), <code>upgrade</code>, and <code>uninstall --with-agents</code>. Tracks managed agent TOMLs by path and SHA-256 hash so modified or renamed copies are preserved unless <code>--force</code> is passed.
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div role="tabpanel" aria-labelledby="host-agy-tab" hidden="until-found">
+                <div class="panel-card">
+                  <div class="subtabs-shell" data-tabs="agy-route">
+                    <div class="tablist" role="tablist" focusgroup="tablist nomemory" aria-label="Antigravity installation route">
+                      <button type="button" role="tab" id="agy-release-tab" aria-selected="true" focusgroupstart>Install from a release (v0.2.0)</button>
+                      <button type="button" role="tab" id="agy-source-tab" aria-selected="false">Build from source</button>
+                    </div>
+
+                    <div class="tabpanels">
+                      <div role="tabpanel" aria-labelledby="agy-release-tab" tabindex="0">
+                        <div class="install-card">
+                          <ul class="install-meta">
+                            <li><strong>Prerequisites:</strong> macOS/Linux POSIX shell (<code>bash</code> or <code>zsh</code>), <code>shasum</code> or <code>sha256sum</code>, <code>unzip</code>, Node.js &ge; 22 on <code>PATH</code>, and Google Antigravity Desktop App (optional <code>agy</code> CLI for strict schema checks).</li>
+                            <li><strong>Destinations:</strong> Global installs to <code>~/.gemini/config/plugins/secondnature</code>; workspace installs to <code>&lt;repo&gt;/.agents/plugins/secondnature</code>. Never reads or writes <code>~/.gemini/config/config.json</code>.</li>
+                          </ul>
+
+                          <div class="install-step">
+                            <div class="install-step-head">
+                              <h3 id="agy-rel-verify-label">1. Verify exact archive checksum, extract cleanly, and run bundle doctor</h3>
+                              <span class="copy-wrap">
+                                <button type="button" class="copy-btn" command="--copy" commandfor="cmd-agy-rel-verify" aria-label="Copy Antigravity fail-fast archive verification and extraction command">
+                                  <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
+                                    <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
+                                  </svg>
+                                  <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <path d="M3.2 8.4l3 3 6.6-6.8"/>
+                                  </svg>
+                                </button>
+                                <span class="copy-tip" role="status"></span>
+                              </span>
+                            </div>
+                            <pre role="region" aria-labelledby="agy-rel-verify-label" tabindex="0"><code id="cmd-agy-rel-verify">( FILE="secondnature-antigravity-v0.2.0.zip" &amp;&amp;
+    DIR="./secondnature-antigravity-v0.2.0" &amp;&amp;
+    ENTRY="$(awk -v f="$FILE" '{sub(/\r$/,"")} NF==2 &amp;&amp; length($1)==64 &amp;&amp; $1~/^[0-9a-fA-F]+$/ &amp;&amp; $2==f {c++; line=$0} END {if (c==1) print line; else exit 1}' SHA256SUMS.txt)" &amp;&amp;
+    test -f "$FILE" &amp;&amp; test ! -e "$DIR" &amp;&amp; test ! -L "$DIR" &amp;&amp;
+    { if command -v shasum &gt;/dev/null 2&gt;&amp;1; then printf '%s\n' "$ENTRY" | shasum -a 256 -c -; elif command -v sha256sum &gt;/dev/null 2&gt;&amp;1; then printf '%s\n' "$ENTRY" | sha256sum -c -; else echo "Missing shasum or sha256sum" &gt;&amp;2; exit 1; fi; } &amp;&amp;
+    unzip -q "$FILE" -d "$DIR" &amp;&amp;
+    node "$DIR/cli/cli.js" doctor --plugin-dir "$DIR"
+  )</code></pre>
+                            <p class="install-step-note">
+                              Stops immediately if the checksum tool, exact filename entry, digest, fresh folder check (including dangling symlinks), or extraction fails — never executes downstream code on mismatch.
+                            </p>
+                          </div>
+
+                          <div class="subtabs-shell" data-tabs="agy-rel-scope">
+                            <div class="tablist" role="tablist" focusgroup="tablist nomemory" aria-label="Choose Antigravity installation scope">
+                              <button type="button" role="tab" id="agy-scope-global-tab" aria-selected="true" focusgroupstart>Global scope (all workspaces)</button>
+                              <button type="button" role="tab" id="agy-scope-workspace-tab" aria-selected="false">Workspace scope (one project)</button>
+                            </div>
+
+                            <div class="tabpanels">
+                              <div role="tabpanel" aria-labelledby="agy-scope-global-tab" tabindex="0">
+                                <div class="install-card">
+                                  <div class="install-step">
+                                    <div class="install-step-head">
+                                      <h3 id="agy-rel-global-install-label">2. Install globally for Google Antigravity</h3>
+                                      <span class="copy-wrap">
+                                        <button type="button" class="copy-btn" command="--copy" commandfor="cmd-agy-rel-global-install" aria-label="Copy Antigravity global scope install command">
+                                          <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                            <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
+                                            <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
+                                          </svg>
+                                          <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                            <path d="M3.2 8.4l3 3 6.6-6.8"/>
+                                          </svg>
+                                        </button>
+                                        <span class="copy-tip" role="status"></span>
+                                      </span>
+                                    </div>
+                                    <pre role="region" aria-labelledby="agy-rel-global-install-label" tabindex="0"><code id="cmd-agy-rel-global-install">node ./secondnature-antigravity-v0.2.0/cli/cli.js install --mode global</code></pre>
+                                    <p class="install-step-note">
+                                      Activate or toggle in Antigravity Customizations (<code>customization://secondnature</code>). Never modifies <code>~/.gemini/config/config.json</code>.
+                                    </p>
+                                  </div>
+
+                                  <div class="install-step">
+                                    <div class="install-step-head">
+                                      <h3 id="agy-rel-global-doctor-label">3. Diagnose global install</h3>
+                                      <span class="copy-wrap">
+                                        <button type="button" class="copy-btn" command="--copy" commandfor="cmd-agy-rel-global-doctor" aria-label="Copy Antigravity global scope doctor command">
+                                          <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                            <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
+                                            <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
+                                          </svg>
+                                          <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                            <path d="M3.2 8.4l3 3 6.6-6.8"/>
+                                          </svg>
+                                        </button>
+                                        <span class="copy-tip" role="status"></span>
+                                      </span>
+                                    </div>
+                                    <pre role="region" aria-labelledby="agy-rel-global-doctor-label" tabindex="0"><code id="cmd-agy-rel-global-doctor">node ./secondnature-antigravity-v0.2.0/cli/cli.js doctor --mode global</code></pre>
+                                    <p class="install-step-note">
+                                      Automatically runs <code>agy plugin validate --strict --json</code> when the optional <code>agy</code> CLI is installed (pass <code>--no-agy-validate</code> to skip).
+                                    </p>
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div role="tabpanel" aria-labelledby="agy-scope-workspace-tab" hidden="until-found">
+                                <div class="install-card">
+                                  <div class="install-step">
+                                    <div class="install-step-head">
+                                      <h3 id="agy-rel-ws-install-label">2. Install into one workspace</h3>
+                                      <span class="copy-wrap">
+                                        <button type="button" class="copy-btn" command="--copy" commandfor="cmd-agy-rel-ws-install" aria-label="Copy Antigravity workspace scope install command">
+                                          <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                            <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
+                                            <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
+                                          </svg>
+                                          <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                            <path d="M3.2 8.4l3 3 6.6-6.8"/>
+                                          </svg>
+                                        </button>
+                                        <span class="copy-tip" role="status"></span>
+                                      </span>
+                                    </div>
+                                    <pre role="region" aria-labelledby="agy-rel-ws-install-label" tabindex="0"><code id="cmd-agy-rel-ws-install">node ./secondnature-antigravity-v0.2.0/cli/cli.js install --mode workspace --target-dir /path/to/repo</code></pre>
+                                    <p class="install-step-note">
+                                      Refuses collisions with legacy v0.1.1 Codex repo directories, foreign plugins, or symlinks before mutating anything.
+                                    </p>
+                                  </div>
+
+                                  <div class="install-step">
+                                    <div class="install-step-head">
+                                      <h3 id="agy-rel-ws-doctor-label">3. Diagnose workspace install</h3>
+                                      <span class="copy-wrap">
+                                        <button type="button" class="copy-btn" command="--copy" commandfor="cmd-agy-rel-ws-doctor" aria-label="Copy Antigravity workspace scope doctor command">
+                                          <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                            <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
+                                            <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
+                                          </svg>
+                                          <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                            <path d="M3.2 8.4l3 3 6.6-6.8"/>
+                                          </svg>
+                                        </button>
+                                        <span class="copy-tip" role="status"></span>
+                                      </span>
+                                    </div>
+                                    <pre role="region" aria-labelledby="agy-rel-ws-doctor-label" tabindex="0"><code id="cmd-agy-rel-ws-doctor">node ./secondnature-antigravity-v0.2.0/cli/cli.js doctor --mode workspace --target-dir /path/to/repo</code></pre>
+                                    <p class="install-step-note">
+                                      Automatically runs <code>agy plugin validate --strict --json</code> when the optional <code>agy</code> CLI is installed (pass <code>--no-agy-validate</code> to skip).
+                                    </p>
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div role="tabpanel" aria-labelledby="agy-source-tab" hidden="until-found">
+                        <div class="install-card">
+                          <ul class="install-meta">
+                            <li><strong>Prerequisites:</strong> <code>git</code>, <code>npm</code>, Node.js &ge; 22 on <code>PATH</code>, POSIX shell (<code>bash</code> or <code>zsh</code>), and Google Antigravity Desktop App (optional <code>agy</code> CLI for strict schema checks).</li>
+                            <li><strong>Destinations:</strong> Global installs to <code>~/.gemini/config/plugins/secondnature</code>; workspace installs to <code>&lt;repo&gt;/.agents/plugins/secondnature</code>.</li>
+                          </ul>
+
+                          <div class="install-step">
+                            <div class="install-step-head">
+                              <h3 id="agy-build-label">1. Clone, install dependencies, and package the Antigravity bundle</h3>
+                              <span class="copy-wrap">
+                                <button type="button" class="copy-btn" command="--copy" commandfor="cmd-agy-build" aria-label="Copy Antigravity source build command">
+                                  <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
+                                    <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
+                                  </svg>
+                                  <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <path d="M3.2 8.4l3 3 6.6-6.8"/>
+                                  </svg>
+                                </button>
+                                <span class="copy-tip" role="status"></span>
+                              </span>
+                            </div>
+                            <pre role="region" aria-labelledby="agy-build-label" tabindex="0"><code id="cmd-agy-build">git clone https://github.com/aaarslan/secondnature.git &amp;&amp; cd secondnature &amp;&amp; npm ci &amp;&amp; npm run build &amp;&amp; npm run package:antigravity</code></pre>
+                          </div>
+
+                          <div class="install-step">
+                            <div class="install-step-head">
+                              <h3 id="agy-install-label">2. Install global scope from source checkout</h3>
+                              <span class="copy-wrap">
+                                <button type="button" class="copy-btn" command="--copy" commandfor="cmd-agy-install" aria-label="Copy Antigravity source global install command">
+                                  <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
+                                    <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
+                                  </svg>
+                                  <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <path d="M3.2 8.4l3 3 6.6-6.8"/>
+                                  </svg>
+                                </button>
+                                <span class="copy-tip" role="status"></span>
+                              </span>
+                            </div>
+                            <pre role="region" aria-labelledby="agy-install-label" tabindex="0"><code id="cmd-agy-install">node packages/antigravity-plugin/dist/cli.js install --mode global</code></pre>
+                          </div>
+
+                          <div class="install-step">
+                            <div class="install-step-head">
+                              <h3 id="agy-source-doctor-label">3. Diagnose global install</h3>
+                              <span class="copy-wrap">
+                                <button type="button" class="copy-btn" command="--copy" commandfor="cmd-agy-source-doctor" aria-label="Copy Antigravity source global doctor command">
+                                  <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
+                                    <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
+                                  </svg>
+                                  <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <path d="M3.2 8.4l3 3 6.6-6.8"/>
+                                  </svg>
+                                </button>
+                                <span class="copy-tip" role="status"></span>
+                              </span>
+                            </div>
+                            <pre role="region" aria-labelledby="agy-source-doctor-label" tabindex="0"><code id="cmd-agy-source-doctor">node packages/antigravity-plugin/dist/cli.js doctor --mode global</code></pre>
+                            <p class="install-step-note">
+                              Automatically runs <code>agy plugin validate --strict --json</code> when the optional <code>agy</code> CLI is installed (pass <code>--no-agy-validate</code> to skip).
+                            </p>
+                          </div>
+
+                          <p class="install-note">
+                            Ships 5 skills, 14 bundled subagents with least-privilege tool allowlists, session-scoped <code>rules/AGENTS.md</code>, standalone <code>cli/cli.js</code>, and bundled <code>secondnature-core</code> MCP. Never modifies <code>~/.gemini/config/config.json</code>.
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </details>
     </section>
   </main>
 
@@ -1032,7 +1091,7 @@
       </div>
       <div class="footer-links">
         <a href="/">Home</a>
-        <a href="/install">Install</a>
+        <a href="/install" aria-current="page">Install</a>
         <a href="/privacy">Privacy</a>
         <a href="/terms">Terms</a>
         <a href="/support">Support</a>

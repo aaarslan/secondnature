@@ -129,24 +129,40 @@ const SKILL_CODEX_NOTES: Record<string, string> = {
   secondnature: [
     '## Codex Host Notes',
     '',
+    '- **Clean non-forked subagents (`fork_turns: "none"`) & concurrency-bounded batching:** On Codex CLI (`0.178.0`), `collaboration.spawn_agent` defaults to `fork_turns: "all"`, which copies the entire parent history into every child and weakens clean-room isolation. ALWAYS pass `fork_turns: "none"` on every `spawn_agent` call, respect active `maxConcurrentWorkers` by emitting up to the available concurrent capacity of independent siblings (`planner-a` + `planner-b`; `final-review-maintainer` + `final-review-edge-cases` + `visual-ux-inspector`) in **one turn** and queuing any remainder in the next wave while preserving `fork_turns: "none"` and exact revision binding, and include exact verbatim `recordPaths` (`brief`, `decisions`, `plan`, `tasks`, `previewsDir`) plus `workspacePath` and active IDs (`briefHash`/`ticketId`/`manifestToken`/`revisionId`, `ownedPaths`) directly in `message` (never just a bare `projectId`) so children never search parent directories or call `sn_project_status` redundantly.',
     '- **Optional `.codex/agents/secondnature-*.toml` & `workspace-write` inheritance caveat:** Under a `workspace-write` parent session (`codex-cli 0.177.4 / 0.178.0`), custom `.codex/agents/*.toml` files declaring `sandbox_mode = "read-only"` inherit `workspace-write` rather than receiving OS-level read-only enforcement. Enforce read-only discipline on discovery, planning, QA, and review roles through role instructions and workspace diff checks.',
-    '- **Blind Planner A/B isolation (`collaboration.list_agents`):** Because `collaboration.list_agents` exposes a finished subagent\'s final reply verbatim in `agent_status.completed`, `secondnature-planner-a` and `secondnature-planner-b` must submit all architectural content strictly via `sn_plan_submit`, NEVER call `list_agents` or `send_message`, and return ONLY `{ "slot": "A"|"B", "briefHash": "...", "sealed": true }` as their final reply.',
-    '- **MCP annotations & non-interactive flags:** All 14 `sn_*` tools declare `openWorldHint: false`; `sn_project_status` and `sn_delivery_receipt` are strictly read-only (`readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`), `sn_ticket_claim` declares `destructiveHint: false`, and the remaining 11 mutating tools (including `sn_project_control`) declare `destructiveHint: true` (with `sn_ticket_upsert` also declaring `idempotentHint: true`). Under `codex exec -s workspace-write -c \'approval_policy="never"\'` tools execute without `--approve-for-me` (do not combine `--approve-for-me` with `-s workspace-write`, as Codex rejects that combination).',
-    '- **Visual previews & live Visual QA:** Inspect isolated previews and live running deliverables in the Codex desktop browser (or local system browser fallback under Codex CLI). In headless terminal runs without a graphical surface, record `surface: "UNVERIFIED_VISUAL"` honestly rather than fabricating passing visual booleans.'
+    '- **Blind Planner A/B isolation (`collaboration.list_agents`):** Because `collaboration.list_agents` exposes a finished subagent\'s final reply verbatim in `agent_status.completed`, `secondnature-planner-a` and `secondnature-planner-b` must run with `fork_turns: "none"`, submit all architectural content strictly via `sn_plan_submit`, NEVER call `list_agents` or `send_message`, and return ONLY `{ "slot": "A"|"B", "briefHash": "...", "sealed": true }` as their final reply.',
+    '- **MCP annotations & Codex approval policy:** All 14 `sn_*` tools declare `openWorldHint: false`; `sn_project_status` and `sn_delivery_receipt` are strictly read-only (`readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`), `sn_ticket_claim` declares `destructiveHint: false`, and the remaining 11 mutating tools (including `sn_project_init` and `sn_project_control`) declare `destructiveHint: true` (with `sn_ticket_upsert` also declaring `idempotentHint: true`). Interactive Codex (`approval_policy = "on-request"`) prompts before destructive-annotated MCP calls. Under non-interactive `codex exec -s workspace-write -c \'approval_policy="never"\'` without user MCP approval, Codex rejects destructive-annotated `sn_*` calls (`MCP tool call requires approval, but approval policy is never`). Non-interactive runs require either `--approve-for-me` (implies `workspace-write` — never combine with `-s workspace-write`) or adding `[plugins."secondnature@secondnature".mcp_servers.secondnature]` with `default_tools_approval_mode = "approve"` in Codex `config.toml` (covering all 11 mutating `sn_*` tools, not just `sn_project_init`; replace `@secondnature` if using a custom marketplace name). On host denial, stop retrying immediately, do not probe plugin cache files, disclose unavailable external records, approval locks, digest and hygiene checks, and delivery receipts, provide the server-wide approval options above, and end with the mandatory 2-option choice between stopping to enable Secondnature permissions or continuing locally without Secondnature guarantees.',
+    '- **Visual previews & sandboxed browser 1-probe stop rule:** Inspect isolated previews and live running deliverables in the Codex desktop browser (or local system browser fallback under Codex CLI). Under sandboxed `codex exec` where browser launch crashes (`SIGABRT`) or no graphical surface is available, stop after **one** probe (never retry multiple browsers/drivers in a loop), when launching a browser yourself create temporary profiles via `mktemp -d` (honoring `$TMPDIR`, never hardcoded `/private/tmp/...`) with `trap \'rm -rf "$d"\' EXIT`, pass any Turn 1 sandboxed browser failure into Turn 2 so Turn 2 skips a repeat probe only while the sandboxed environment stays unchanged (always re-inspect fresh if resumed in Codex Desktop or with newly available browser access), and record `surface: "UNVERIFIED_VISUAL"` honestly.'
+  ].join('\n'),
+  'secondnature-research': [
+    '## Codex Host Notes',
+    '',
+    '- Always pass `fork_turns: "none"` on `collaboration.spawn_agent` with compact handoff paths (`workspacePath`, `recordPaths`) so `secondnature-researcher` starts cleanly without parent history.',
+    '- Under non-interactive `approval_policy = "never"`, mutating `sn_*` calls require `--approve-for-me` or `[plugins."secondnature@secondnature".mcp_servers.secondnature]` with `default_tools_approval_mode = "approve"` in Codex `config.toml`.'
+  ].join('\n'),
+  'secondnature-design': [
+    '## Codex Host Notes',
+    '',
+    '- Always pass `fork_turns: "none"` on `collaboration.spawn_agent` with compact handoff paths (`workspacePath`, `recordPaths`, `briefHash`) so planners, critic, and preview designer stay isolated without parent history.',
+    '- Under non-interactive `approval_policy = "never"`, mutating `sn_*` calls require `--approve-for-me` or `[plugins."secondnature@secondnature".mcp_servers.secondnature]` with `default_tools_approval_mode = "approve"` in Codex `config.toml`.'
+  ].join('\n'),
+  'secondnature-review': [
+    '## Codex Host Notes',
+    '',
+    '- Always pass `fork_turns: "none"` on `collaboration.spawn_agent` with compact handoff paths (`workspacePath`, `recordPaths`, `revisionId`, `manifestToken`, `changedFiles`) so reviewers stay genuinely independent without parent history.',
+    '- Under non-interactive `approval_policy = "never"`, mutating `sn_*` calls require `--approve-for-me` or `[plugins."secondnature@secondnature".mcp_servers.secondnature]` with `default_tools_approval_mode = "approve"` in Codex `config.toml`.'
+  ].join('\n'),
+  'secondnature-optimize': [
+    '## Codex Host Notes',
+    '',
+    '- Always pass `fork_turns: "none"` on `collaboration.spawn_agent` with compact handoff paths (`workspacePath`, `recordPaths`, `ticketId`) so workers start cleanly without parent history.',
+    '- Under non-interactive `approval_policy = "never"`, mutating `sn_*` calls require `--approve-for-me` or `[plugins."secondnature@secondnature".mcp_servers.secondnature]` with `default_tools_approval_mode = "approve"` in Codex `config.toml`.'
   ].join('\n')
 };
 
-function renderRoleAgentToml(role: MethodologyRoleEntry, roleMarkdown: string): string {
-  const agentName = `${PLUGIN_NAME}-${role.id}`;
-  const lines: string[] = [
-    `name = "${escapeTomlBasicString(agentName)}"`,
-    `description = "${escapeTomlBasicString(role.description)}"`
-  ];
-  if (role.readOnly) {
-    lines.push('sandbox_mode = "read-only"');
-  }
-  const normalizedBody = rewriteAgentTemplateLinks(roleMarkdown.trim());
-  const sections = [AGENT_MANAGED_MARKER, normalizedBody];
+function renderCodexRoleMarkdown(role: MethodologyRoleEntry, roleMarkdown: string): string {
+  const sections = [roleMarkdown.trimEnd()];
   if (role.id === 'planner-a' || role.id === 'planner-b') {
     const slot = role.id === 'planner-a' ? 'A' : 'B';
     sections.push(
@@ -163,12 +179,24 @@ function renderRoleAgentToml(role: MethodologyRoleEntry, roleMarkdown: string): 
         '## Codex Host Visual Inspection Notes',
         '',
         '- Inspect the actual running deliverable in the Codex desktop browser (or local system browser fallback under Codex CLI).',
-        '- In headless CLI runs without a graphical surface, record `applicable: true`, `surface: "UNVERIFIED_VISUAL"`, and `false` for uninspected rubric dimensions — never fabricate visual passes.',
+        '- In headless or sandboxed CLI runs where no graphical surface is available or a browser launch crashes (`SIGABRT`/sandbox denial), stop after **one** probe (or zero only when the orchestrator reported a Turn 1 sandbox crash in the same unchanged environment — always inspect fresh if graphical/browser access is now available, such as after resuming in Codex Desktop), when launching a browser yourself create temporary profiles via `mktemp -d` (honoring `$TMPDIR`, never hardcoded `/private/tmp/...`) with `trap \'rm -rf "$d"\' EXIT`, and record `applicable: true`, `surface: "UNVERIFIED_VISUAL"`, and `false` for uninspected rubric dimensions — never fabricate visual passes.',
         '- Verified `codex-cli 0.177.4 / 0.178.0` boundary: under a `workspace-write` parent session, `sandbox_mode = "read-only"` inherits `workspace-write`; keep inspection strictly read-only and never leave ad-hoc `checks/` folders or screenshots inside the delivered repository root.'
       ].join('\n')
     );
   }
-  const instructionsBody = sections.join('\n\n');
+  return `${sections.join('\n\n')}\n`;
+}
+
+function renderRoleAgentToml(role: MethodologyRoleEntry, roleMarkdown: string): string {
+  const agentName = `${PLUGIN_NAME}-${role.id}`;
+  const lines: string[] = [
+    `name = "${escapeTomlBasicString(agentName)}"`,
+    `description = "${escapeTomlBasicString(role.description)}"`
+  ];
+  if (role.readOnly) {
+    lines.push('sandbox_mode = "read-only"');
+  }
+  const instructionsBody = `${AGENT_MANAGED_MARKER}\n\n${rewriteAgentTemplateLinks(roleMarkdown.trim())}`;
   lines.push(`developer_instructions = """\n${escapeTomlMultilineString(instructionsBody)}\n"""`);
   return `${lines.join('\n')}\n`;
 }
@@ -465,7 +493,7 @@ export function buildCodexBundle(options: BuildOptions = {}): BuildResult {
   const methodologyDir = path.resolve(options.methodologyDir ?? path.join(repoRoot, 'packages', 'methodology'));
   const assetsDir = path.resolve(options.assetsDir ?? path.join(repoRoot, 'assets'));
   const outputDir = path.resolve(options.outputDir ?? getDefaultBundleOutputDir());
-  const version = options.version ?? pkgMeta.version ?? '0.1.6';
+  const version = options.version ?? pkgMeta.version ?? '0.2.0';
   const marketplaceName = normalizeMarketplaceName(options.marketplaceName) ?? MARKETPLACE_DEFAULT_NAME;
 
   const manifestPath = path.join(methodologyDir, 'manifest.json');
@@ -528,7 +556,8 @@ export function buildCodexBundle(options: BuildOptions = {}): BuildResult {
       if (codexNote) {
         const stagedSkillPath = path.join(skillDstDir, 'SKILL.md');
         const original = fs.readFileSync(stagedSkillPath, 'utf8').trimEnd();
-        fs.writeFileSync(stagedSkillPath, `${original}\n\n${codexNote}\n`, 'utf8');
+        const fallback = '- With `--no-agents`, use the generic worker fallback above. Pass each role file path in `message` with `fork_turns: "none"`.';
+        fs.writeFileSync(stagedSkillPath, `${original}\n\n${codexNote}\n${fallback}\n`, 'utf8');
       }
       stagedSkills.push(skill.name);
     }
@@ -555,11 +584,11 @@ export function buildCodexBundle(options: BuildOptions = {}): BuildResult {
         throw new Error(`Methodology manifest role file missing: ${roleSrc}`);
       }
       const basename = path.basename(roleSrc);
-      fs.copyFileSync(roleSrc, path.join(rolesRefDir, basename));
+      const roleContent = renderCodexRoleMarkdown(role, fs.readFileSync(roleSrc, 'utf8'));
+      fs.writeFileSync(path.join(rolesRefDir, basename), roleContent, 'utf8');
       stagedRoles.push(basename);
 
       if (role.id !== 'orchestrator') {
-        const roleContent = fs.readFileSync(roleSrc, 'utf8');
         const tomlFilename = `${PLUGIN_NAME}-${role.id}.toml`;
         fs.writeFileSync(
           path.join(agentTemplatesDir, tomlFilename),

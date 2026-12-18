@@ -1,7 +1,7 @@
 export const PLUGIN_NAME = 'secondnature';
 export const PLUGIN_DISPLAY_NAME = 'Secondnature';
 export const PLUGIN_DESCRIPTION =
-  'Disciplined software engineering workflow, blind dual planning, interactive previews, and deterministic state guardrails.';
+  'Turn an idea into software. Approve the plan, preview the experience and see what independent tests and reviews found.';
 export const PLUGIN_SCHEMA_URL = 'https://antigravity.google/schemas/v1/plugin.json';
 export const PLUGIN_LOGO = 'assets/logo.svg';
 export const PLUGIN_HOMEPAGE = 'https://secondnature.dev';
@@ -21,9 +21,9 @@ export const PLUGIN_KEYWORDS = [
   'secondnature'
 ] as const;
 export const PLUGIN_SUGGESTED_PROMPTS = [
-  'Build a new feature end-to-end with Secondnature',
-  'Compare two independent architectures and preview the UI',
-  'Run an independent maintainer and edge-case code review'
+  'Use Secondnature to build a personal task board. Let me add tasks, mark them done and keep them after I refresh. Show me a preview before you write project code.',
+  'Use Secondnature to design a personal portfolio. Show me a working preview before I decide whether to build it.',
+  'Use Secondnature to review this project without editing it. Show me what could go wrong for a real user.'
 ] as const;
 
 export const MCP_SERVER_NAME = 'secondnature';

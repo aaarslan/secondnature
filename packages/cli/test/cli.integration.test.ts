@@ -4,8 +4,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { detectEnvironment, parseUnifiedCliArgs } from '../src/index.js';
+import { detectEnvironment, parseUnifiedCliArgs, setupGuidance, UnifiedActionReport } from '../src/index.js';
 
+const RUNNER = process.platform === 'win32' ? 'npx.cmd' : 'npx';
 const CLI_BIN = path.resolve(import.meta.dirname, '../../dist/cli.js');
 const REPO_ROOT = path.resolve(import.meta.dirname, '../../../..');
 
@@ -35,6 +36,171 @@ function runCliSubprocess(
 }
 
 describe('@secondnature/cli unified installer', () => {
+  it('preserves customized Codex templates when explicitly opting out of agents on a forced upgrade', () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-cli-preserve-'));
+    const env = { HOME: home, USERPROFILE: home, PATH: path.dirname(process.execPath) };
+    try {
+      const install = runCliSubprocess(['install', '--host', 'codex'], env);
+      assert.equal(install.status, 0, install.stdout + install.stderr);
+      const agents = path.join(home, '.codex', 'agents');
+      const template = fs.readdirSync(agents).find((name) => name.endsWith('.toml'));
+      assert.ok(template);
+      const file = path.join(agents, template);
+      const original = fs.readFileSync(file, 'utf8');
+      const edited = original.replace('description = "', 'description = "Custom ');
+      assert.notEqual(edited, original);
+      fs.writeFileSync(file, edited);
+
+      const upgrade = runCliSubprocess(['upgrade', '--host', 'codex', '--no-agents', '--force', '--json'], env);
+      assert.equal(upgrade.status, 0, upgrade.stdout + upgrade.stderr);
+      const report: UnifiedActionReport = JSON.parse(upgrade.stdout);
+      assert.deepEqual(report.results[0]?.result?.upgradedAgents, []);
+      assert.equal(fs.readFileSync(file, 'utf8'), edited);
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it('only suggests removing the Codex cache when uninstall removed a plugin in the selected scope', () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-cli-empty-'));
+    const project = path.join(home, 'project');
+    const env = { HOME: home, USERPROFILE: home, PATH: home };
+    const projectFlags = ['--scope', 'project', '--target-dir', project];
+    try {
+      fs.mkdirSync(project);
+      fs.writeFileSync(path.join(home, process.platform === 'win32' ? 'codex.EXE' : 'codex'), '', { mode: 0o755 });
+      const install = runCliSubprocess(['install', '--host', 'codex', ...projectFlags], env);
+      assert.equal(install.status, 0, install.stdout + install.stderr);
+
+      const empty = runCliSubprocess(['uninstall', '--host', 'codex', '--scope', 'personal', '--json'], env);
+      assert.equal(empty.status, 0, empty.stdout + empty.stderr);
+      const noChange: UnifiedActionReport = JSON.parse(empty.stdout);
+      assert.equal(noChange.results[0]?.result?.removedPlugin, false);
+      assert.doesNotMatch(empty.stdout, /plugin remove/);
+      assert.match(noChange.results[0]?.nextSteps.join(' ') ?? '', /no .*plugin.*scope/i);
+
+      const uninstall = runCliSubprocess(['uninstall', '--host', 'codex', ...projectFlags, '--json'], env);
+      assert.equal(uninstall.status, 0, uninstall.stdout + uninstall.stderr);
+      const removed: UnifiedActionReport = JSON.parse(uninstall.stdout);
+      assert.equal(removed.results[0]?.result?.removedPlugin, true);
+      assert.match(removed.results[0]?.nextSteps.join(' ') ?? '', /codex plugin remove secondnature@secondnature/);
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it('prints PowerShell-compatible recovery commands for project folders on Windows', () => {
+    const steps = setupGuidance({
+      platform: 'win32',
+      detectedHosts: [],
+      nodeSupported: true,
+      targetDir: String.raw`C:\My Work\Casey's tasks`
+    }, 'install', { scope: 'project' });
+    for (const host of ['codex', 'antigravity']) {
+      assert.ok(steps.includes(String.raw`npx.cmd @secondnature/cli install --host ${host} --scope project --target-dir 'C:\My Work\Casey''s tasks'`));
+    }
+  });
+
+  it('guides users with no local host to the right app and keeps maintenance actions read-only', () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-cli-no-host-'));
+    const permission = process.allowedNodeEnvironmentFlags.has('--permission') ? '--permission' : '--experimental-permission';
+    const env = {
+      HOME: home,
+      PATH: '',
+      NODE_OPTIONS: `${permission} --allow-fs-read="${path.join(REPO_ROOT, 'packages', 'cli')}"`
+    };
+    try {
+      const detect = runCliSubprocess(['detect', '--target-dir', home], env);
+      assert.equal(detect.status, 0, detect.stderr);
+      assert.match(detect.stdout, /doctor --host codex --scope project --target-dir/);
+      assert.match(detect.stdout, /doctor --host antigravity --scope project --target-dir/);
+
+      const doctor = runCliSubprocess(['doctor'], env);
+      assert.equal(doctor.status, 1, doctor.stderr);
+      assert.match(doctor.stdout, /developers\.openai\.com\/codex\/quickstart/);
+      assert.match(doctor.stdout, /antigravity\.google\/download/);
+      assert.ok(doctor.stdout.includes(`${RUNNER} @secondnature/cli doctor --host codex`));
+      assert.ok(doctor.stdout.includes(`${RUNNER} @secondnature/cli doctor --host antigravity`));
+      assert.doesNotMatch(doctor.stdout, /cli install|first.use|plugin add/i);
+
+      const install = runCliSubprocess(['install', '--scope', 'project', '--target-dir', home, '--json'], env);
+      assert.equal(install.status, 1, install.stderr);
+      const report: UnifiedActionReport = JSON.parse(install.stdout);
+      assert.equal(report.firstUsePrompt, undefined);
+      assert.ok(report.nextSteps?.some((step) => step.includes('install --host codex --scope project --target-dir')));
+      assert.ok(report.nextSteps?.some((step) => step.includes('install --host antigravity --scope project --target-dir')));
+
+      const remove = runCliSubprocess(['uninstall'], env);
+      assert.equal(remove.status, 1, remove.stderr);
+      assert.match(remove.stdout, /scope/i);
+      assert.doesNotMatch(remove.stdout, /\binstall\b|plugin add|download|quickstart|first.use/i);
+      assert.deepEqual(fs.readdirSync(home), []);
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it('reports missing installations with actionable checks and scope-preserving commands for both hosts', () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-cli-missing-'));
+    const target = path.join(home, "Casey's tasks");
+    fs.mkdirSync(target);
+    try {
+      const run = runCliSubprocess(
+        ['doctor', '--host', 'all', '--scope', 'project', '--target-dir', target, '--marketplace-name', 'tasks', '--json'],
+        { HOME: home, PATH: '' }
+      );
+      assert.equal(run.status, 1, run.stderr);
+      const report: UnifiedActionReport = JSON.parse(run.stdout);
+      assert.equal(report.results.length, 2);
+      for (const outcome of report.results) {
+        assert.equal(outcome.doctor?.status, 'unavailable');
+        assert.match(outcome.error ?? '', /not installed/i);
+        const command = outcome.nextSteps.find((step) => step.startsWith(`${RUNNER} `));
+        assert.ok(command?.startsWith(`${RUNNER} @secondnature/cli install --host ${outcome.host} --scope project --target-dir `));
+        if (process.platform !== 'win32') {
+          const args = execFileSync('/bin/sh', ['-c', `set -- ${command}\nprintf '%s\\n' "$@"`], { encoding: 'utf8' }).trim().split('\n');
+          assert.deepEqual(args, [
+            'npx', '@secondnature/cli', 'install', '--host', outcome.host,
+            '--scope', 'project', '--target-dir', target,
+            ...(outcome.host === 'codex' ? ['--marketplace-name', 'tasks'] : [])
+          ]);
+        }
+      }
+      assert.deepEqual(fs.readdirSync(target), []);
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps unfinished recovery artifacts visible and withholds activation when a post-install check fails', () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-cli-recovery-'));
+    const project = path.join(home, 'local tasks');
+    const leftover = path.join(project, '.agents', 'plugins', '.secondnature-backup-interrupted');
+    fs.mkdirSync(leftover, { recursive: true });
+    try {
+      const run = runCliSubprocess(
+        ['install', '--host', 'all', '--scope', 'project', '--target-dir', project, '--no-agy-validate', '--json'],
+        { HOME: home, PATH: path.dirname(process.execPath) }
+      );
+      assert.equal(run.status, 1, run.stderr);
+      const report: UnifiedActionReport = JSON.parse(run.stdout);
+      assert.equal(report.firstUsePrompt, undefined);
+      assert.equal(report.results.length, 2);
+      for (const outcome of report.results) {
+        assert.ok(outcome.result?.pluginDir, outcome.error);
+        assert.equal(outcome.ok, false);
+        assert.equal(outcome.doctor?.status, 'issues');
+        assert.match(outcome.error ?? '', /backup-interrupted/);
+        const nextSteps = outcome.nextSteps.join('\n');
+        assert.ok(nextSteps.includes(`${RUNNER} @secondnature/cli doctor --host ${outcome.host} --scope project --target-dir '${project}'`));
+        assert.doesNotMatch(nextSteps, /enable|toggle|plugin add|cli install|--force|--no-agy-validate/i);
+      }
+      assert.ok(fs.existsSync(leftover));
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   it('detects hosts cleanly, rejects invalid flags, and runs install -> doctor -> upgrade -> uninstall for Codex and Antigravity without touching unrelated user config', () => {
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-cli-test-'));
     const fakeHome = path.join(tempRoot, 'home');
@@ -83,7 +249,7 @@ describe('@secondnature/cli unified installer', () => {
       };
       assert.equal(installJson.ok, true);
       assert.equal(installJson.results.length, 2);
-      assert.ok(installJson.firstUsePrompt?.includes('Secondnature'));
+      assert.match(installJson.firstUsePrompt ?? '', /personal task board.*after I refresh.*before you write project code/i);
       for (const item of installJson.results) {
         assert.equal(item.ok, true, `${item.host} install ok`);
         assert.equal(item.doctor?.status, 'available');
@@ -277,6 +443,29 @@ describe('@secondnature/cli unified installer', () => {
       assert.ok(
         spacedParsed.results[0]?.nextSteps.some((step) => step.includes(`'${spacedRepo}'`))
       );
+
+      fs.mkdirSync(path.join(home, '.codex'), { recursive: true });
+      fs.writeFileSync(path.join(home, '.codex', 'config.toml'), 'approval_policy = "never"\n', 'utf8');
+      const permDocJson = runCliSubprocess(['doctor', '--host', 'codex', '--json'], homeEnv);
+      assert.equal(permDocJson.status, 0, permDocJson.stdout + permDocJson.stderr);
+      const permParsed = JSON.parse(permDocJson.stdout) as {
+        results: Array<{
+          doctor?: {
+            status: string;
+            runtimePermission?: { verifiedByDoctor: boolean; state: string };
+            warnings?: string[];
+          };
+        }>;
+      };
+      assert.equal(permParsed.results[0]?.doctor?.status, 'available');
+      assert.equal(permParsed.results[0]?.doctor?.runtimePermission?.verifiedByDoctor, false);
+      assert.equal(permParsed.results[0]?.doctor?.runtimePermission?.state, 'blocked_by_config_never');
+      assert.equal(permParsed.results[0]?.doctor?.warnings?.length, 1);
+
+      const permDocText = runCliSubprocess(['doctor', '--host', 'codex'], homeEnv);
+      assert.equal(permDocText.status, 0, permDocText.stdout + permDocText.stderr);
+      assert.match(permDocText.stdout, /Permissions:/);
+      assert.match(permDocText.stdout, /Warning:/);
     } finally {
       fs.rmSync(tempRoot, { recursive: true, force: true });
     }

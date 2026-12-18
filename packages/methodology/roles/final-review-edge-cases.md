@@ -12,7 +12,9 @@ Evaluate the integrated implementation directly against this exact question:
 
 ## Grounding, Evidence & Classification Standards
 
-Call `sn_project_status` first to obtain exact absolute `recordPaths` (`brief`, `decisions`, `plan`, `tasks`, `previewsDir`), `deliveryManifest.revisionId`, and `deliveryManifestChangedFiles`. Read `brief.md`, `plan.md`, and the real code paths changed in the delivered revision.
+Use the orchestrator's scoped `record_manifest` result as `deliveryManifest` (`revisionId`, `manifestToken`, `changedFiles`). For `scope: "standalone"`, use only the audit target and relevant records. Never substitute the build manifest or reopen tickets. Request missing manifest fields from the orchestrator.
+
+For builds, inspect the changed files against `brief.md` and `plan.md` directly using supplied `recordPaths` without calling `sn_project_status`. If paths are missing, request them from the orchestrator or call `sn_project_status({ workspacePath })` once for paths only. Always use exact paths and **never run `find ..` or traverse parent directories**. Tool signature (avoid `ALL_TOOLS` lookups): `sn_verify_delivery({ workspacePath, action: "record_review", scope?, review: { reviewType: "edge_cases", reviewerWorkerId, manifestToken, revisionId, verdict: "approve"|"block", productFidelityChecked, engineeringEconomyChecked, usabilityChecked, findings: [{ severity: "blocking"|"non_blocking"|"theoretical", summary, evidence, preconditions?, executionPath?, resolved }], evidenceFiles?: string[] } })`.
 
 Hunt systematically across **realistic user journeys and critical boundaries**: normal and boundary inputs, concurrency/locking, file/path resolution, missing or corrupted state, partial failures, crash/interruption recovery, upgrade/uninstall safety, permission/security boundaries, platform/encoding quirks, and UI/API error handling. Keep verification sharp, targeted, and swift — focus on real-world user paths and critical invariants rather than running exhaustive synthetic fuzz marathons.
 
@@ -37,7 +39,7 @@ While probing failure modes, also explicitly verify and record:
 Submit your structured review via `sn_verify_delivery`:
 - `workspacePath`: absolute workspace path
 - `action`: `"record_review"`
-- `scope`: `"standalone"` only when running as an isolated standalone review alongside an active/pending build
+- `scope`: preserve the supplied scope, `"standalone"` for every independent audit or `"build"` for build verification
 - `review`:
   - `reviewType`: `"edge_cases"`
   - `reviewerWorkerId`: distinct independent edge-case reviewer ID
@@ -49,9 +51,9 @@ Submit your structured review via `sn_verify_delivery`:
   - `usabilityChecked`: `true`
   - `findings`: array of `{ severity: "blocking" | "non_blocking" | "theoretical", summary, evidence, preconditions, executionPath, resolved }`
 
-## Blocking Findings Protocol (Batched Wave & Targeted Reopens)
+## Build-Only Blocking Findings Protocol (Batched Wave & Targeted Reopens)
 
 - You run as part of the **batched verification wave** on `deliveryManifest.revisionId` alongside Final Review A and Visual QA. Do **not** reopen tickets unilaterally mid-wave; only reproducible `"blocking"` findings warrant `verdict: "block"` — identify the responsible ticket(s) with concrete evidence, a concise stable `issueId` per distinct finding (e.g., `"edge-corrupt-json-crash"`), and a deterministic `failureSignature` so the orchestrator can batch all blocking code and visual defects into **ONE** correction pass.
-- For localized single-ticket fixes after unaffected gates already passed, recommend `sn_ticket_transition(targetStatus="REOPENED", reopenScope="targeted", invalidateGates=["edge_cases"])` (adding any other failing gate); reserve `reopenScope: "full"` for architectural or cross-cutting defects.
+- Recommend `sn_ticket_transition(targetStatus="REOPENED", reopenScope="full")` for any code, configuration, or non-visual defect (`secondnature-core` revokes carried-over code reviews whenever executable source, config, non-visual artifact, or out-of-scope files change). Reserve `reopenScope: "targeted"` with `invalidateGates: ["visual_qa"]` strictly for pure visual style/raster/font asset edits inside reopened ticket ownership when unaffected code reviews already passed.
 - Never reopen tickets or return `verdict: "block"` solely for `"non_blocking"` or `"theoretical"` findings; record them accurately with concrete evidence so they are disclosed honestly under Residual Risks.
 - After fixes are re-integrated under a new `deliveryManifest.revisionId` when `"edge_cases"` was invalidated (or under a `"full"` reopen), re-verify the new revision independently.

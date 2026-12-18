@@ -80,6 +80,7 @@ const REQUIRED_SERVER_DIST_MODULES = [
   'planning.js',
   'execution.js',
   'verification.js',
+  'evidence.js',
   'carryover.js',
   'privacy.js',
   'receipt.js',
@@ -834,7 +835,11 @@ export function validateAntigravityBundle(
       checkTrustedRegularFile(scriptArg, `MCP server entrypoint ${path.relative(resolvedPluginDir, scriptArg)}`);
     }
     const serverDistDir = path.join(resolvedPluginDir, 'server', 'dist');
-    for (const modName of REQUIRED_SERVER_DIST_MODULES) {
+    const legacyBundle = /^0\.1\.[4-6]$/.test(version ?? '');
+    const serverModules = legacyBundle && !fs.lstatSync(path.join(serverDistDir, 'evidence.js'), { throwIfNoEntry: false })
+      ? REQUIRED_SERVER_DIST_MODULES.filter((name) => name !== 'evidence.js')
+      : REQUIRED_SERVER_DIST_MODULES;
+    for (const modName of serverModules) {
       checkTrustedRegularFile(path.join(serverDistDir, modName), `compiled MCP server module server/dist/${modName}`);
     }
     checkTrustedRegularFile(path.join(resolvedPluginDir, 'server', 'package.json'), 'bundled server/package.json');
@@ -846,7 +851,7 @@ export function validateAntigravityBundle(
       recordCheck(
         'mcp-server',
         true,
-        `Bundled stdio MCP runtime verified (${REQUIRED_SERVER_DIST_MODULES.length} compiled modules and ${REQUIRED_SERVER_DEP_PACKAGES.length} dependency roots at ${path.relative(resolvedPluginDir, scriptArg!)})`
+        `Bundled stdio MCP runtime verified (${serverModules.length} compiled modules and ${REQUIRED_SERVER_DEP_PACKAGES.length} dependency roots at ${path.relative(resolvedPluginDir, scriptArg!)})`
       );
     } else {
       recordCheck('mcp-server', false, runtimeErrors.join('; '));
@@ -1406,7 +1411,7 @@ export function runMcpServerStartupCheck(
       params: {
         protocolVersion: '2024-11-05',
         capabilities: {},
-        clientInfo: { name: 'secondnature-antigravity-doctor', version: '0.1.6' }
+        clientInfo: { name: 'secondnature-antigravity-doctor', version: '0.2.0' }
       }
     }),
     JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),

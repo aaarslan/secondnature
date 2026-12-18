@@ -114,7 +114,7 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
     const temp = makeTempRoot('sn-bundle-test-');
     try {
       const result = buildCodexBundle({ outputDir: temp.dir });
-      assert.equal(result.version, '0.1.6');
+      assert.equal(result.version, '0.2.0');
       assert.deepEqual(result.skills, EXPECTED_SKILLS);
       assert.equal(result.stagedReferences.roles.length, 15);
       assert.equal(result.stagedReferences.rubrics.length, 1);
@@ -175,7 +175,7 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
       assert.equal(rootIface.supportURL, 'https://secondnature.dev/support');
       assert.equal(rootIface.privacyPolicyURL, 'https://secondnature.dev/privacy');
       assert.equal(rootIface.termsOfServiceURL, 'https://secondnature.dev/terms');
-      assert.ok(rootIface.defaultPrompt.length >= 1);
+      assert.equal(rootIface.defaultPrompt[0], 'Use Secondnature to build a personal task board. Let me add tasks, mark them done and keep them after I refresh. Show me a preview before you write project code.');
       assert.equal(rootIface.brandColor, '#15803D');
       assert.equal(rootIface.composerIcon, PLUGIN_COMPOSER_ICON);
       assert.equal(rootIface.logo, PLUGIN_LOGO);
@@ -195,6 +195,7 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
           supportURL: string;
           privacyPolicyURL: string;
           termsOfServiceURL: string;
+          defaultPrompt: string[];
           brandColor: string;
           composerIcon: string;
           logo: string;
@@ -208,6 +209,7 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
       assert.equal(compatJson.interface.privacyPolicyURL, 'https://secondnature.dev/privacy');
       assert.equal(compatJson.interface.supportURL, 'https://secondnature.dev/support');
       assert.equal(compatJson.interface.termsOfServiceURL, 'https://secondnature.dev/terms');
+      assert.deepEqual(compatJson.interface.defaultPrompt, rootIface.defaultPrompt);
       assert.equal(compatJson.interface.brandColor, '#15803D');
       assert.equal(compatJson.interface.composerIcon, PLUGIN_COMPOSER_ICON);
       assert.equal(compatJson.interface.logo, PLUGIN_LOGO);
@@ -285,11 +287,85 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
         path.join(result.pluginDir, 'skills', 'secondnature', 'SKILL.md'),
         'utf8'
       );
+      const sourceSkill = path.join(REPO_ROOT, 'packages', 'methodology', 'skills', 'secondnature', 'SKILL.md');
+      const sourceSkillRaw = fs.readFileSync(sourceSkill, 'utf8');
+      const sourceSkillLf = sourceSkillRaw.replace(/\r\n/g, '\n');
+      assert.ok(
+        Buffer.byteLength(sourceSkillLf, 'utf8') < 13_000,
+        `Main SKILL.md should stay under 13,000 bytes (LF) for root context (got ${Buffer.byteLength(sourceSkillLf, 'utf8')})`
+      );
+      assert.ok(stagedMainSkill.startsWith(sourceSkillRaw.trimEnd()));
       assert.ok(stagedMainSkill.includes('## Codex Host Notes'));
       assert.ok(stagedMainSkill.includes('workspace-write'));
       assert.ok(stagedMainSkill.includes('collaboration.list_agents'));
       assert.ok(stagedMainSkill.includes('NEVER call `list_agents` or `send_message`'));
       assert.ok(stagedMainSkill.includes('UNVERIFIED_VISUAL'));
+      assert.ok(stagedMainSkill.includes('MCP tool call requires approval, but approval policy is never'));
+      assert.ok(stagedMainSkill.includes('--approve-for-me'));
+      assert.ok(stagedMainSkill.includes('fork_turns: "none"'));
+      assert.ok(stagedMainSkill.includes('default_tools_approval_mode = "approve"'));
+      assert.ok(stagedMainSkill.includes('digest and hygiene checks'));
+      assert.ok(stagedMainSkill.includes('Would you like to stop and enable Secondnature permissions'));
+      assert.ok(stagedMainSkill.includes('inline://chat'));
+      assert.ok(stagedMainSkill.includes('never "fix"'));
+      assert.ok(stagedMainSkill.includes('maxConcurrentWorkers'));
+      assert.ok(stagedMainSkill.includes('only while the sandboxed environment stays unchanged'));
+      assert.equal(stagedMainSkill.includes('tools execute without `--approve-for-me`'), false);
+      assert.ok(stagedMainSkill.includes('never read `references/roles/orchestrator.md` or child `references/roles/*.md` into the root conversation'));
+      assert.ok(stagedMainSkill.includes('Never retry the same denied `sn_*` call'));
+
+      const e2eTesterRole = fs.readFileSync(
+        path.join(result.pluginDir, 'skills', 'secondnature', 'references', 'roles', 'e2e-tester.md'),
+        'utf8'
+      );
+      assert.ok(e2eTesterRole.includes('Persist valuable verification in the delivered suite'));
+      assert.ok(e2eTesterRole.includes('without calling `sn_project_status`'));
+      assert.ok(e2eTesterRole.includes('never run `find ..` or traverse parent directories'));
+      assert.ok(e2eTesterRole.includes('Tool signatures (avoid `ALL_TOOLS` lookups)'));
+
+      const visualInspectorRole = fs.readFileSync(
+        path.join(result.pluginDir, 'skills', 'secondnature', 'references', 'roles', 'visual-ux-inspector.md'),
+        'utf8'
+      );
+      assert.ok(visualInspectorRole.includes('1-probe stop rule & temp profile cleanup'));
+      assert.ok(visualInspectorRole.includes('mktemp -d'));
+      assert.ok(visualInspectorRole.includes('When launching a local browser process yourself'));
+      assert.ok(
+        visualInspectorRole.includes(
+          'skip temp-profile creation when inspecting host-captured screenshots or running read-only without launching a local browser'
+        )
+      );
+      assert.equal(visualInspectorRole.includes('Always create temporary browser profiles via'), false);
+      assert.ok(visualInspectorRole.includes('without calling `sn_project_status`'));
+
+      const integratorRole = fs.readFileSync(
+        path.join(result.pluginDir, 'skills', 'secondnature', 'references', 'roles', 'integrator.md'),
+        'utf8'
+      );
+      assert.ok(integratorRole.includes('up to active `maxConcurrentWorkers` ready `ACCEPTED` tickets'));
+      assert.ok(integratorRole.includes('maxConcurrentWorkers === 1'));
+      assert.equal(integratorRole.includes('all at once for Small <= 2-ticket projects'), false);
+
+      const stagedDesignSkill = fs.readFileSync(
+        path.join(result.pluginDir, 'skills', 'secondnature-design', 'SKILL.md'),
+        'utf8'
+      );
+      assert.ok(
+        stagedDesignSkill.includes('in parallel when `maxConcurrentWorkers >= 2`, or sequentially when capped at `1`')
+      );
+      const stagedReviewSkill = fs.readFileSync(
+        path.join(result.pluginDir, 'skills', 'secondnature-review', 'SKILL.md'),
+        'utf8'
+      );
+      assert.ok(stagedReviewSkill.includes('Launch Independent Reviewers (Within `maxConcurrentWorkers`)'));
+      assert.equal(stagedReviewSkill.includes('Launch Two Independent Reviewers in Parallel'), false);
+
+      const plannerARole = fs.readFileSync(
+        path.join(result.pluginDir, 'skills', 'secondnature', 'references', 'roles', 'planner-a.md'),
+        'utf8'
+      );
+      assert.ok(plannerARole.includes('tradeOffs: string[]'));
+      assert.ok(plannerARole.includes('never run `find ..` or traverse parent directories'));
 
       for (const planner of [
         { file: 'secondnature-planner-a.toml', slot: 'A' },
@@ -387,8 +463,22 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
         targetDir: personalHome,
         bundleDir: built.pluginDir
       });
-      assert.equal(personalInstall.version, '0.1.6');
+      assert.equal(personalInstall.version, '0.2.0');
       assert.deepEqual(personalInstall.installedAgents, []);
+      for (const skill of EXPECTED_SKILLS) {
+        const skillDir = path.join(personalInstall.pluginDir, 'skills', skill);
+        const instructions = fs.readFileSync(path.join(skillDir, 'SKILL.md'), 'utf8');
+        assert.ok(instructions.includes('--no-agents'), skill);
+        assert.ok(instructions.includes('fork_turns: "none"'), skill);
+        const rolePath = instructions.match(/`([^`]*references\/roles\/<role>\.md)`/)?.[1];
+        assert.ok(rolePath, `${skill} must direct generic workers to bundled role files`);
+        const readRole = (role: string) =>
+          fs.readFileSync(path.resolve(skillDir, rolePath.replace('<role>', role)), 'utf8');
+        for (const planner of ['planner-a', 'planner-b']) {
+          assert.ok(readRole(planner).includes('NEVER call `list_agents` or `send_message`'));
+        }
+        assert.ok(readRole('visual-ux-inspector').includes('## Codex Host Visual Inspection Notes'));
+      }
       assert.deepEqual(personalInstall.preservedMarketplacePlugins, ['custom-team-tool']);
       assert.equal(fs.readdirSync(path.join(personalHome, '.codex', 'agents')).length, 1);
       assert.equal(fs.readFileSync(collidingUserAgentPath, 'utf8'), collidingUserAgentContent);
@@ -1427,9 +1517,11 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
       fs.mkdirSync(brokenRuntimeTarget, { recursive: true });
       installCodexPlugin({ mode: 'repo', targetDir: brokenRuntimeTarget, bundleDir: bundle.pluginDir });
       fs.unlinkSync(path.join(brokenRuntimeTarget, '.codex', 'plugins', 'secondnature', 'server', 'dist', 'engine.js'));
+      fs.unlinkSync(path.join(brokenRuntimeTarget, '.codex', 'plugins', 'secondnature', 'server', 'dist', 'evidence.js'));
       const brokenDoc = runDoctor({ mode: 'repo', targetDir: brokenRuntimeTarget });
       assert.equal(brokenDoc.status, 'issues');
       assert.ok(brokenDoc.issues.some((i) => i.includes('server/dist/engine.js')));
+      assert.ok(brokenDoc.issues.some((i) => i.includes('server/dist/evidence.js')));
 
       const recoveryTarget = path.join(temp.dir, 'recovery-only');
       const recoveryBackup = path.join(recoveryTarget, '.codex', 'plugins', '.secondnature-backup-9999-abcdef');
@@ -1495,7 +1587,7 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
     const temp = makeTempRoot('sn-codex-redteam-b-');
     try {
       const bundleV1 = buildCodexBundle({ outputDir: path.join(temp.dir, 'b-v1'), version: '0.1.2' });
-      const bundleV2 = buildCodexBundle({ outputDir: path.join(temp.dir, 'b-v2'), version: '0.1.6' });
+      const bundleV2 = buildCodexBundle({ outputDir: path.join(temp.dir, 'b-v2'), version: '0.2.0' });
       const cliBin = path.join(REPO_ROOT, 'packages', 'codex-plugin', 'dist', 'cli.js');
 
       const emptyPositional = spawnSync(process.execPath, [cliBin, ''], { encoding: 'utf8' });
@@ -1515,7 +1607,7 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
         targetDir: symlinkedHome,
         bundleDir: bundleV2.pluginDir
       });
-      assert.equal(symHomeInstall.version, '0.1.6');
+      assert.equal(symHomeInstall.version, '0.2.0');
       assert.equal(runDoctor({ mode: 'personal', targetDir: symlinkedHome }).status, 'available');
 
       const symParentHost = path.join(temp.dir, 'sym-parent-host');
@@ -1694,11 +1786,11 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
             targetDir: postCommitTarget,
             bundleDir: bundleV2.pluginDir
           });
-          assert.equal(upgraded.version, '0.1.6');
+          assert.equal(upgraded.version, '0.2.0');
           const installedManifest = JSON.parse(
             fs.readFileSync(path.join(upgraded.pluginDir, 'plugin.json'), 'utf8')
           ) as { version: string };
-          assert.equal(installedManifest.version, '0.1.6');
+          assert.equal(installedManifest.version, '0.2.0');
         } finally {
           const pluginsParent = path.dirname(v1Installed.pluginDir);
           for (const entry of fs.readdirSync(pluginsParent)) {
@@ -1799,6 +1891,136 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
           }),
         /uses marketplace name "org-empty"/
       );
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('distinguishes local installation checks from Codex runtime MCP approval policy and warns on unconfigured approval_policy="never"', () => {
+    const temp = makeTempRoot('sn-approval-policy-');
+    try {
+      const built = buildCodexBundle({ outputDir: path.join(temp.dir, 'bundle') });
+      const personalHome = path.join(temp.dir, 'home');
+      fs.mkdirSync(personalHome, { recursive: true });
+      installCodexPlugin({ mode: 'personal', targetDir: personalHome, bundleDir: built.pluginDir });
+
+      const cleanDoc = runDoctor({ mode: 'personal', targetDir: personalHome });
+      assert.equal(cleanDoc.status, 'available');
+      assert.equal(cleanDoc.runtimePermission?.verifiedByDoctor, false);
+      assert.equal(cleanDoc.runtimePermission?.state, 'unverified_host_runtime');
+      assert.equal(cleanDoc.warnings, undefined);
+      const startupCheck = cleanDoc.checks.find((c) => c.name === 'mcp-server-startup');
+      assert.ok(startupCheck?.passed);
+      assert.match(startupCheck?.detail ?? '', /does not verify Codex runtime MCP approval policy/i);
+      assert.equal(fs.existsSync(path.join(personalHome, '.codex', 'config.toml')), false);
+
+      const configPath = path.join(personalHome, '.codex', 'config.toml');
+      fs.mkdirSync(path.dirname(configPath), { recursive: true });
+      const blockedConfig = [
+        'approval_policy = "never"',
+        '',
+        '[plugins."secondnature@secondnature"]',
+        'enabled = true',
+        ''
+      ].join('\n');
+      fs.writeFileSync(configPath, blockedConfig, 'utf8');
+
+      const blockedDoc = runDoctor({ mode: 'personal', targetDir: personalHome });
+      assert.equal(blockedDoc.status, 'available');
+      assert.equal(blockedDoc.runtimePermission?.verifiedByDoctor, false);
+      assert.equal(blockedDoc.runtimePermission?.state, 'blocked_by_config_never');
+      assert.equal(blockedDoc.runtimePermission?.configPath, configPath);
+      assert.equal(blockedDoc.warnings?.length, 1);
+      assert.match(blockedDoc.warnings?.[0] ?? '', /approval_policy="never"/);
+      assert.match(blockedDoc.warnings?.[0] ?? '', /default_tools_approval_mode = "approve"/);
+      assert.match(blockedDoc.warnings?.[0] ?? '', /plugins\."secondnature@secondnature"\.mcp_servers\.secondnature/);
+      assert.equal(fs.readFileSync(configPath, 'utf8'), blockedConfig);
+
+      const cliBin = path.join(built.pluginDir, 'cli', 'cli.js');
+      const humanOut = execFileSync(
+        process.execPath,
+        [cliBin, 'doctor', '--mode', 'personal', '--target-dir', personalHome],
+        { encoding: 'utf8' }
+      );
+      assert.match(humanOut, /Runtime permissions: not verified by doctor \(blocked_by_config_never\)/);
+      assert.match(humanOut, /Warnings:/);
+
+      const approvedConfig = [
+        'approval_policy = "never"',
+        '',
+        '[plugins."secondnature@secondnature"]',
+        'enabled = true',
+        '',
+        '[plugins."secondnature@secondnature".mcp_servers.secondnature]',
+        'default_tools_approval_mode = "approve"',
+        ''
+      ].join('\n');
+      fs.writeFileSync(configPath, approvedConfig, 'utf8');
+
+      const configuredDoc = runDoctor({ mode: 'personal', targetDir: personalHome });
+      assert.equal(configuredDoc.status, 'available');
+      assert.equal(configuredDoc.runtimePermission?.verifiedByDoctor, false);
+      assert.equal(configuredDoc.runtimePermission?.state, 'configured_in_toml');
+      assert.equal(configuredDoc.warnings, undefined);
+
+      const interactiveConfig = 'approval_policy = "on-request"\n';
+      fs.writeFileSync(configPath, interactiveConfig, 'utf8');
+      const interactiveDoc = runDoctor({ mode: 'personal', targetDir: personalHome });
+      assert.equal(interactiveDoc.status, 'available');
+      assert.equal(interactiveDoc.runtimePermission?.state, 'unverified_host_runtime');
+      assert.equal(interactiveDoc.warnings, undefined);
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('checks approval coverage for the installed marketplace and exact Secondnature server', () => {
+    const temp = makeTempRoot('sn-approval-scope-');
+    try {
+      const built = buildCodexBundle({ outputDir: path.join(temp.dir, 'bundle') });
+      const targetDir = path.join(temp.dir, 'home');
+      installCodexPlugin({ mode: 'personal', targetDir, bundleDir: built.pluginDir, marketplaceName: 'team.dev' });
+      const configPath = path.join(targetDir, '.codex', 'config.toml');
+      fs.mkdirSync(path.dirname(configPath), { recursive: true });
+      const inspect = (settings: string) => {
+        fs.writeFileSync(configPath, `approval_policy = 'never'\n${settings}\n`, 'utf8');
+        const report = runDoctor({ mode: 'personal', targetDir });
+        assert.equal(report.status, 'available');
+        assert.equal(report.runtimePermission?.verifiedByDoctor, false);
+        return report;
+      };
+
+      const server = 'plugins."secondnature@team.dev".mcp_servers.secondnature';
+      const approve = 'default_tools_approval_mode = "approve"';
+      const toolApprovals = EXPECTED_TOOLS
+        .filter((name) => !['sn_delivery_receipt', 'sn_project_status', 'sn_ticket_claim'].includes(name))
+        .map((name) => `tools.${name}.approval_mode = "approve"`);
+      for (const settings of [
+        `[plugins."secondnature@secondnature".mcp_servers.secondnature]\n${approve}`,
+        `[plugins."other-secondnature@team.dev".mcp_servers.secondnature]\n${approve}`,
+        `[plugins."secondnature@team.dev".mcp_servers.other]\n${approve}`,
+        `[${server}.tools.sn_project_init]\napproval_mode = "approve"`,
+        `[${server}]\n${toolApprovals.slice(1).join('\n')}\ntools.sn_project_status.approval_mode = "approve"`,
+        `[mcp_servers.secondnature]\n${approve}\ntools.sn_project_init = { approval_mode = "prompt" }`,
+        `[${server}]\n${approve}\ntools = { sn_project_init = { approval_mode = "approve" }, sn_verify_delivery = { approval_mode = "prompt" } }`,
+        `[${server}]\n${approve}\n[${server}.tools.sn_verify_delivery]\napproval_mode = "prompt"`
+      ]) {
+        const report = inspect(settings);
+        assert.equal(report.runtimePermission?.state, 'blocked_by_config_never', settings);
+        assert.ok(report.warnings?.[0]?.includes(`[${server}]`), settings);
+      }
+
+      for (const settings of [
+        "[plugins.'secondnature@team.dev'.mcp_servers.secondnature]\ndefault_tools_approval_mode = 'approve'",
+        `[${server}]\n${toolApprovals.join('\n')}`,
+        `[${server}]\n${approve}\ntools = {}`,
+        `[${server}]\n${approve}\ntools = { sn_project_init = { approval_mode = "approve" } }`,
+        `[mcp_servers.secondnature]\n${approve}`
+      ]) {
+        const report = inspect(settings);
+        assert.equal(report.runtimePermission?.state, 'configured_in_toml', settings);
+        assert.equal(report.warnings, undefined);
+      }
     } finally {
       temp.cleanup();
     }

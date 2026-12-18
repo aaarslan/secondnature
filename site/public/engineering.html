@@ -1,0 +1,732 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <script>try{const s=localStorage.getItem('color-scheme');if(s==='light'||s==='dark')document.querySelector('meta[name="color-scheme"]').content=s;}catch{}</script>
+  <title>Engineering and evidence — Secondnature</title>
+  <meta name="description" content="Watch Secondnature v0.2.0 check a calculator, flag stale tests after an edit and verify the fix. Explore the delivery receipt and approval safeguards.">
+  <link rel="canonical" href="https://secondnature.dev/engineering">
+  <link rel="icon" type="image/svg+xml" href="/assets/icon.svg">
+  <link rel="apple-touch-icon" href="/assets/icon.png">
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="/">
+        <img class="brand-icon" src="/assets/icon.svg" alt="" width="35" height="35">
+        <span class="brand-name">Secondnature</span>
+      </a>
+
+      <nav class="site-nav" aria-label="Primary">
+        <a href="/#how">How it works</a>
+        <a href="/engineering" aria-current="page">Engineering</a>
+        <a href="/#faq">FAQ</a>
+        <a href="/support">Support</a>
+      </nav>
+
+      <div class="header-actions">
+        <button type="button" class="theme-toggle" id="theme-toggle">
+          <span class="theme-opt theme-opt-to-dark">
+            <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M16.5 11.7A6.8 6.8 0 0 1 8.3 3.5a6.8 6.8 0 1 0 8.2 8.2Z"/>
+            </svg>
+            <span class="sr-only">Switch to dark theme</span>
+          </span>
+          <span class="theme-opt theme-opt-to-light">
+            <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="10" cy="10" r="3.4"/>
+              <path d="M10 2.5v1.8M10 15.7v1.8M4.7 4.7l1.3 1.3M14 14l1.3 1.3M2.5 10h1.8M15.7 10h1.8M4.7 15.3L6 14M14 6l1.3-1.3"/>
+            </svg>
+            <span class="sr-only">Switch to light theme</span>
+          </span>
+        </button>
+
+        <a class="gh" aria-label="GitHub repository" href="https://github.com/aaarslan/secondnature" target="_blank" rel="noopener noreferrer">
+          <svg viewBox="0 0 20 20" width="16" height="16" fill="currentColor" aria-hidden="true">
+            <path fill-rule="evenodd" clip-rule="evenodd" d="M10 1.8a8.2 8.2 0 0 0-2.59 15.98c.41.08.56-.18.56-.39v-1.5c-2.28.5-2.76-.97-2.76-.97-.37-.95-.91-1.2-.91-1.2-.75-.51.06-.5.06-.5.83.06 1.26.85 1.26.85.74 1.26 1.93.9 2.4.69.07-.53.29-.9.52-1.1-1.82-.21-3.73-.91-3.73-4.05 0-.89.32-1.63.84-2.2-.08-.21-.36-1.04.08-2.17 0 0 .69-.22 2.26.84a7.84 7.84 0 0 1 4.1 0c1.57-1.06 2.25-.84 2.25-.84.45 1.13.17 1.96.09 2.17.52.57.84 1.31.84 2.2 0 3.15-1.92 3.84-3.74 4.04.3.26.56.76.56 1.54v2.28c0 .22.15.48.57.39A8.2 8.2 0 0 0 10 1.8Z"/>
+          </svg>
+          <span>GitHub</span>
+        </a>
+        <a class="btn btn-primary btn-sm" href="/install">Get started <span aria-hidden="true">↗</span></a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="section">
+      <div class="container">
+        <div class="section-head">
+          <h1 class="install-page-title">What does “verified” mean?</h1>
+          <p>The local engine checks that the files on disk still match the version your AI tested and reviewed. It records what the agents reported and flags outdated evidence. It cannot guarantee a bug-free product.</p>
+          <p><a href="#demo">Explore the receipt</a> · <a href="#guardrails">Safeguards</a> · <a href="#customize">Configure your workflow</a> · <a href="#boundaries">Responsibilities</a></p>
+        </div>
+        <div class="recording">
+          <figure class="hero-media">
+            <video
+              class="hero-video"
+              controls
+              playsinline
+              width="1600"
+              height="900"
+              poster="/assets/engine-v020-poster.webp"
+              preload="none"
+              aria-label="How Secondnature v0.2.0 verifies a calculator fix"
+              aria-describedby="hero-video-caption"
+              aria-details="hero-video-transcript"
+            >
+              <source src="/assets/engine-v020.webm" type="video/webm">
+              <source src="/assets/engine-v020.mp4" type="video/mp4">
+              <track src="/assets/engine-v020.en.vtt" kind="captions" srclang="en" label="English">
+              <a href="/assets/engine-v020.mp4">Download the walkthrough (MP4)</a>
+            </video>
+            <figcaption class="hero-media-caption">
+              <span class="hero-caption-note" id="hero-video-caption">v0.2.0 walkthrough · 48 seconds · Local engine results with simulated workers</span>
+              <details class="video-transcript" id="hero-video-transcript">
+                <summary>Transcript and walkthrough details</summary>
+                <p class="hero-caption-note">This silent animation uses real calculator results and responses from the local Secondnature v0.2.0 engine in Full mode. The interface is illustrated. A script simulated approval, worker identities, code reviews and visual QA.</p>
+                <ol class="transcript-list">
+                  <li><strong>0:00–0:04 · When 1 + 2 stops being 3.</strong> What happens when a verified calculator changes?</li>
+                  <li><strong>0:04–0:12 · Approval.</strong> The request is “Add two numbers with a styled Add button.” The preview shows 1 + 2 = 3. The project still has zero files when the user approves proposal <code>4cd94716…</code>.</li>
+                  <li><strong>0:12–0:21 · Test evidence.</strong> The first example passes. The addition requirement stays unverified until the report also covers −2 + 2 = 0. With both examples, the button check and the reviews complete, the receipt for <code>rev-1</code> reads <code>VERIFIED</code>.</li>
+                  <li><strong>0:21–0:29 · Review scope.</strong> A request to darken the button only covers <code>button.css</code>. An extra change to <code>calc.mjs</code> invalidates both previous code reviews. Fresh tests and reviews verify <code>rev-2</code>.</li>
+                  <li><strong>0:29–0:38 · File change.</strong> Replacing <code>+</code> with <code>−</code> makes the calculator return −1 for 1 + 2. The next status check returns <code>UNVERIFIED</code>. The receipt reads <code>OPEN</code> and marks the test evidence stale.</li>
+                  <li><strong>0:38–0:48 · Verification.</strong> Restoring addition gives 3 again. The engine rejects the old test report because its token belongs to <code>rev-2</code>. After three fresh test suites, two code reviews and visual QA, the receipt for <code>rev-3</code> reads <code>VERIFIED</code>.</li>
+                </ol>
+              </details>
+            </figcaption>
+          </figure>
+
+          <aside class="hero-proof" aria-label="Local release checks">
+            <div class="hero-proof-head">
+              <span class="hero-proof-title">Secondnature v0.2.0</span>
+              <span class="verdict-badge verdict-badge-pass">LOCAL CHECKS PASSED</span>
+            </div>
+            <ol class="hero-proof-steps">
+              <li><strong>1.</strong><span>When a test report maps individual acceptance criteria, the engine keeps the requirement open until every criterion passes.</span></li>
+              <li class="proof-bad"><strong>2.</strong><span>Editing a verified file changes the live project status to <code>UNVERIFIED</code> and the current receipt verdict to <code>OPEN</code>.</span></li>
+              <li><strong>3.</strong><span>Both ZIPs passed local validation, including <code>13/13</code> Codex checks and <code>16/16</code> Antigravity checks. They contain the same engine.</span></li>
+            </ol>
+            <div class="hero-proof-foot">
+              <span>Host permissions still apply.</span>
+              <a href="#demo">Inspect v0.2.0 outputs &rarr;</a>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="demo" aria-labelledby="demo-heading">
+      <div class="container">
+        <div class="section-head">
+          <h2 id="demo-heading">Explore a delivery receipt</h2>
+          <p>
+            Every completed run produces an inspectable <strong>Delivery Receipt</strong> distinguishing <code>engine_verified</code> disk/digest/hygiene checks from <code>agent_reported</code> tests and reviews — and automatically refuses stale verdicts whenever code changes outside scope or after approval.
+          </p>
+        </div>
+
+        <p>In <code>v0.2.0</code>, the receipt shows which requirements passed, failed, or still need evidence. Once a test names an acceptance criterion, every criterion for that requirement needs a passing result. Tests linked only to a requirement leave its individual criteria unverified.</p>
+        <p class="demo-disclosure">
+          <strong>Local engine capture</strong> &middot; These abbreviated calls and responses come from <code>secondnature-core</code> <code>v0.2.0</code> running locally. A script tested a sample calculator and simulated the worker records, including code reviews and visual QA. The run used no AI model or host plugin.
+        </p>
+
+        <div class="tabs-shell" data-tabs="demo">
+          <div class="tablist" role="tablist" focusgroup="tablist nomemory" aria-label="Secondnature verification walkthrough">
+            <button type="button" role="tab" id="demo-tab-1" aria-selected="true" focusgroupstart>1. Verified + Delivery Receipt</button>
+            <button type="button" role="tab" id="demo-tab-2" aria-selected="false">2. Extra edit invalidates review</button>
+            <button type="button" role="tab" id="demo-tab-3" aria-selected="false">3. File change detected (&minus;1)</button>
+            <button type="button" role="tab" id="demo-tab-4" aria-selected="false">4. Repaired &amp; re-verified</button>
+          </div>
+
+          <div class="tabpanels">
+            <div role="tabpanel" aria-labelledby="demo-tab-1" tabindex="0">
+              <div class="panel-card demo-grid">
+                <div class="demo-col">
+                  <div class="demo-header-row">
+                    <h3>Both requirements pass on <code>rev-1</code></h3>
+                    <span class="verdict-badge verdict-badge-pass">VERIFIED</span>
+                  </div>
+                  <p>
+                    The first report covered just one of two <code>SUM</code> criteria, <code>1 + 2 = 3</code>. The requirement stayed <code>unverified</code> until the report also showed <code>&minus;2 + 2 = 0</code> passing. The button test covered <code>BTN</code> at the requirement level.
+                  </p>
+                  <div class="table-wrapper receipt-table-wrap" role="region" aria-label="Delivery receipt evidence levels" tabindex="0">
+                    <table class="receipt-mini-table">
+                      <thead>
+                        <tr>
+                          <th scope="col">Check</th>
+                          <th scope="col">Evidence level</th>
+                          <th scope="col">Result</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr>
+                          <th scope="row">Workspace digest</th>
+                          <td><span class="ev-pill ev-engine">engine_verified</span></td>
+                          <td>Matched <code>rev-1</code></td>
+                        </tr>
+                        <tr>
+                          <th scope="row">Comment check (3 files)</th>
+                          <td><span class="ev-pill ev-engine">engine_verified</span></td>
+                          <td>0 stray comments</td>
+                        </tr>
+                        <tr>
+                          <th scope="row">End-of-phase tests</th>
+                          <td><span class="ev-pill ev-agent">agent_reported</span></td>
+                          <td>3/3 suites passed</td>
+                        </tr>
+                        <tr>
+                          <th scope="row">Maintainer &amp; Edge-Case reviews</th>
+                          <td><span class="ev-pill ev-agent">agent_reported</span></td>
+                          <td>Both approved</td>
+                        </tr>
+                        <tr>
+                          <th scope="row">Visual QA</th>
+                          <td><span class="ev-pill ev-agent">agent_reported</span></td>
+                          <td>7/7 simulated checks</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                <div class="demo-col">
+                  <pre role="region" aria-label="Abbreviated read-only delivery receipt output" tabindex="0"><code>$ sn_delivery_receipt({ format: "json" })
+{
+  "verdict": "VERIFIED",
+  "receipt": {
+    "summary": {
+      "requirementsVerifiedByPassingTests": 2,
+      "unmetConditionsCount": 0
+    },
+    "requirements": [
+      {
+        "id": "SUM",
+        "testStatus": "passed",
+        "traceability": "criteria",
+        "criteria": [
+          { "criterion": "1 + 2 = 3", "testStatus": "passed" },
+          { "criterion": "-2 + 2 = 0", "testStatus": "passed" }
+        ]
+      },
+      {
+        "id": "BTN",
+        "testStatus": "passed",
+        "traceability": "requirement"
+      }
+    ]
+  }
+}</code></pre>
+                </div>
+              </div>
+            </div>
+
+            <div role="tabpanel" aria-labelledby="demo-tab-2" hidden="until-found">
+              <div class="panel-card demo-grid">
+                <div class="demo-col">
+                  <div class="demo-header-row">
+                    <h3>A button fix also changes <code>calc.mjs</code></h3>
+                    <span class="verdict-badge verdict-badge-open">OPEN · CARRYOVER REVOKED</span>
+                  </div>
+                  <p>
+                    Reopening <code>T-BTN</code> to improve contrast calls for a new visual check. A CSS-only fix could keep the previous code reviews. When the engine compares <code>rev-2</code> with <code>rev-1</code>, it finds a change to the addition function outside the ticket’s scope and requires both reviews again.
+                  </p>
+                  <dl class="demo-kv">
+                    <div>
+                      <dt>Reopened ticket scope</dt>
+                      <dd><code>T-BTN</code> (<code>button.css</code>)</dd>
+                    </div>
+                    <div>
+                      <dt>Unexpected changed file</dt>
+                      <dd class="demo-val-bad"><code>calc.mjs</code> (outside the ticket)</dd>
+                    </div>
+                    <div>
+                      <dt>Carryover status</dt>
+                      <dd class="demo-val-bad"><code>carryoverRevoked: true</code></dd>
+                    </div>
+                    <div>
+                      <dt>Required checks</dt>
+                      <dd class="demo-val-bad">Tests, both code reviews and visual QA</dd>
+                    </div>
+                  </dl>
+                </div>
+
+                <div class="demo-col">
+                  <pre role="region" aria-label="Abbreviated carryover revocation output" tabindex="0"><code>$ sn_verify_delivery({ action: "record_manifest", ... })
+{
+  "recorded": "manifest",
+  "revisionId": "rev-2",
+  "carryoverAudit": {
+    "changedWorkspacePaths": ["button.css", "calc.mjs"],
+    "outOfScopePaths": ["calc.mjs"],
+    "nonVisualChangedPaths": ["calc.mjs"],
+    "autoInvalidatedGates": ["maintainer", "edge_cases"],
+    "carryoverRevoked": true
+  },
+  "targetedReopen": null
+}</code></pre>
+                </div>
+              </div>
+            </div>
+
+            <div role="tabpanel" aria-labelledby="demo-tab-3" hidden="until-found">
+              <div class="panel-card demo-grid">
+                <div class="demo-col">
+                  <div class="demo-header-row">
+                    <h3>A later edit breaks <code>add(1, 2)</code></h3>
+                    <span class="verdict-badge verdict-badge-open">OPEN · DRIFT CAUGHT</span>
+                  </div>
+                  <p>
+                    Fresh tests and reviews bring <code>rev-2</code> back to <code>VERIFIED</code>. Then a one-character edit changes <code>a + b</code> to <code>a - b</code>. The read-only status and receipt checks detect the changed file. The receipt marks both requirements <code>stale</code>.
+                  </p>
+                  <dl class="demo-kv">
+                    <div>
+                      <dt><code>add(1, 2)</code> result</dt>
+                      <dd class="demo-val-bad">&minus;1 (broken)</dd>
+                    </div>
+                    <div>
+                      <dt>Read-only status</dt>
+                      <dd class="demo-val-bad"><code>phase: "UNVERIFIED"</code> (<code>currentlyVerified: false</code>)</dd>
+                    </div>
+                    <div>
+                      <dt>Receipt digest check</dt>
+                      <dd class="demo-val-bad"><code>evidenceLevel: "stale"</code></dd>
+                    </div>
+                    <div>
+                      <dt>Historical record</dt>
+                      <dd><code>lastVerifiedDelivery.revisionId: "rev-2"</code></dd>
+                    </div>
+                  </dl>
+                </div>
+
+                <div class="demo-col">
+                  <pre role="region" aria-label="Abbreviated drift refusal output" tabindex="0"><code>$ node -e "import('./calc.mjs').then(m =&gt; console.log(m.add(1, 2)))"
+-1
+
+$ sn_project_status()
+{
+  "status": {
+    "phase": "UNVERIFIED",
+    "verification": {
+      "currentlyVerified": false,
+      "workspaceMatchesManifest": false,
+      "driftDetected": true
+    }
+  }
+}
+
+$ sn_delivery_receipt({ format: "json" })
+{
+  "verdict": "OPEN",
+  "receipt": {
+    "requirements": [
+      { "id": "SUM", "testStatus": "stale" },
+      { "id": "BTN", "testStatus": "stale" }
+    ]
+  }
+}</code></pre>
+                </div>
+              </div>
+            </div>
+
+            <div role="tabpanel" aria-labelledby="demo-tab-4" hidden="until-found">
+              <div class="panel-card demo-grid">
+                <div class="demo-col">
+                  <div class="demo-header-row">
+                    <h3>Repaired and verified on <code>rev-3</code></h3>
+                    <span class="verdict-badge verdict-badge-pass">VERIFIED</span>
+                  </div>
+                  <p>
+                    Restoring <code>a + b</code> brings back the exact file contents from <code>rev-2</code>. Recording <code>rev-3</code> creates a new manifest token, so the engine rejects the previous test report. After fresh tests and reviews, <code>evaluate</code> writes an updated <code>receipt.md</code> outside the workspace.
+                  </p>
+                  <dl class="demo-kv">
+                    <div>
+                      <dt><code>add(1, 2)</code> result</dt>
+                      <dd class="demo-val-ok">3 (repaired)</dd>
+                    </div>
+                    <div>
+                      <dt>Fresh manifest token</dt>
+                      <dd><code>mf_aa90e29f34cc…</code></dd>
+                    </div>
+                    <div>
+                      <dt>Final verdict</dt>
+                      <dd class="demo-val-ok"><code>VERIFIED</code> (<code>unmetConditions: []</code>)</dd>
+                    </div>
+                    <div>
+                      <dt>Requirements covered</dt>
+                      <dd class="demo-val-ok">2/2 with passing tests</dd>
+                    </div>
+                  </dl>
+                </div>
+
+                <div class="demo-col">
+                  <pre role="region" aria-label="Abbreviated repaired verification output" tabindex="0"><code>$ sn_verify_delivery({ action: "record_tests", ... })
+{
+  "ok": false,
+  "error": {
+    "code": "MANIFEST_TOKEN_MISMATCH",
+    "details": {
+      "expectedManifestToken": "mf_aa90e29f34cc9f83dd0b03e1605d35cb",
+      "receivedManifestToken": "mf_eadcab53d80aa01de710acb58d6750dc"
+    }
+  }
+}
+
+$ sn_verify_delivery({ action: "evaluate" })
+{
+  "verdict": "VERIFIED",
+  "phase": "VERIFIED",
+  "deliveryManifest": {
+    "revisionId": "rev-3",
+    "manifestToken": "mf_aa90e29f34cc9f83dd0b03e1605d35cb"
+  },
+  "currentWorkspace": { "matchesManifest": true },
+  "hygieneReport": { "passed": true },
+  "unmetConditions": []
+}</code></pre>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="demo-controls">
+            <span class="demo-step-counter" data-step-counter>Step 1 of 4</span>
+            <div class="demo-btn-group">
+              <button type="button" class="btn btn-secondary btn-sm" data-step-nav="prev" disabled>Previous step</button>
+              <button type="button" class="btn btn-primary btn-sm" data-step-nav="next">Next step</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="mode-compare-grid">
+          <article class="mode-card">
+            <div class="demo-header-row">
+              <h3>Full workflow (default)</h3>
+              <span class="ev-pill ev-engine">workflowMode: "full"</span>
+            </div>
+            <p>Built for new apps, UIs, multi-file features, and high-stakes changes. Runs research, blind dual planners + independent Critic, isolated interactive preview, exact-hash approval, independent Ticket QA, end-of-phase tests, dual final reviews, live Visual QA, and an inspectable delivery receipt with requirement and acceptance-criterion traceability. Uses more host allowance and time than a single chat and pays off most on real applications rather than tiny standalone utilities.</p>
+          </article>
+          <article class="mode-card">
+            <div class="demo-header-row">
+              <h3>Focused workflow (explicit opt-in)</h3>
+              <span class="ev-pill ev-agent">workflowMode: "focused"</span>
+            </div>
+            <p>For isolated, low-risk fixes in existing repos when you explicitly opt in. Uses direct single-plan review and an inline demonstration instead of competing plans and standalone HTML prototypes while keeping <code>proposalHash</code> approval, ownership locks, independent Ticket QA, end-of-phase tests, dual reviews, live digests, and an inspectable <code>receipt.md</code>. Active full runs cannot be downgraded in place.</p>
+          </article>
+        </div>
+
+        <div class="workflow-strip" id="workflow">
+          <h3>5-stage lifecycle behind verified delivery</h3>
+          <ol class="workflow-steps">
+            <li><strong>1. Intake &amp; Research</strong>Lock verbatim request, external records, default-reject secret guard, and primary-source research.</li>
+            <li><strong>2. Plan &amp; Critic</strong>Blind dual plans + Critic (Full) or direct single-plan review (Focused), hash-bound to brief.</li>
+            <li><strong>3. Preview &amp; Approval</strong>Review the preview or verification plan. Your approval is tied to that exact revision through <code>proposalHash</code>.</li>
+            <li><strong>4. Build &amp; Ticket QA</strong>Scoped ownership leases, zero-comment craft defaults, and <code>author != reviewer</code> QA.</li>
+            <li><strong>5. Tests, Reviews &amp; Receipt</strong>End-of-phase tests, dual reviews, live Visual QA, digest verification, and <code>receipt.md</code>.</li>
+          </ol>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-alt" id="guardrails" aria-labelledby="guardrails-heading">
+      <div class="container">
+        <div class="section-head">
+          <h2 id="guardrails-heading">What the local engine checks</h2>
+          <p>
+            A modular local Node.js stdio MCP engine (<code>secondnature-core</code>, 14 tools including strictly read-only status &amp; delivery receipt queries, zero native addons) checks state, privacy, carryover diffs, and digest invariants at every gate.
+          </p>
+        </div>
+
+        <div class="card-grid">
+          <article class="feature-card">
+            <h3>Immutable manifest tokens &amp; live digests</h3>
+            <p>
+              <code>record_manifest</code> mints an immutable <code>manifestToken</code> bound to run, proposal, preview, workspace bytes, declared artifacts, and POSIX execution bits (<code>0755 &rarr; 0644</code> invalidates). Late reports are rejected even under unchanged Git <code>HEAD</code>.
+            </p>
+          </article>
+
+          <article class="feature-card">
+            <h3>File-diff audited targeted carryover</h3>
+            <p>
+              Targeted reopens compare per-file snapshots between prior and replacement manifests. Code-review carryover survives only pure visual asset fixes inside reopened ticket ownership; any executable code, out-of-scope edit, or non-visual artifact revokes carryover automatically.
+            </p>
+          </article>
+
+          <article class="feature-card">
+            <h3>Exportable receipts &amp; hashed evidence</h3>
+            <p>
+              Read-only <code>sn_delivery_receipt</code> (and external <code>receipt.md</code>) labels every check as <code>engine_verified</code>, <code>agent_reported</code>, <code>carried_over</code>, <code>stale</code>, or <code>unverified</code>, and hashes optional test-log and screenshot files on disk.
+            </p>
+          </article>
+
+          <article class="feature-card">
+            <h3>Default-reject credential protection</h3>
+            <p>
+              All persisted tool inputs are scanned before writing anything to disk. Detected private keys, provider tokens, Bearer headers, and credentialed URIs fail with <code>SENSITIVE_INPUT_DETECTED</code> by default (explicit <code>redact</code>/<code>warn</code> overrides available).
+            </p>
+          </article>
+
+          <article class="feature-card">
+            <h3>Read-only checks and pause controls</h3>
+            <p>
+              <code>sn_project_status</code> and <code>sn_delivery_receipt</code> are lock-free <code>readOnlyHint: true</code> queries separated from mutating <code>sn_project_control</code>. Pause, permission, limit, and change-review holds survive restarts under one write guard.
+            </p>
+          </article>
+
+          <article class="feature-card">
+            <h3>Installation diagnostics</h3>
+            <p>
+              <code>@secondnature/cli</code> auto-detects Local Codex and Google Antigravity, runs preflighted rollback installs preserving unrelated plugins and configs, verifies every compiled core module plus an isolated 14-tool MCP startup probe, and separates local installation health from Codex runtime MCP tool approval settings.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-alt" id="customize" aria-labelledby="customize-heading">
+      <div class="container customize-grid">
+        <div>
+          <h2 id="customize-heading">Five skills, one plain-English spec sheet</h2>
+          <p class="section-sub">
+            Invoke a Full or Focused build, or call any engineering service independently. Precedence: Host/OS permissions &rarr; Explicit user request &amp; approved requirements &rarr; Hard engine ceilings &rarr; <code>SECONDNATURE.md</code> &rarr; Built-in defaults.
+          </p>
+
+          <ul class="skills-list">
+            <li>
+              <code>secondnature</code>
+              <span>End-to-end Full or Focused build through approval, implementation, Ticket QA, end-of-phase tests, dual reviews, live Visual QA, digest verification, and <code>receipt.md</code>.</span>
+            </li>
+            <li>
+              <code>secondnature-research</code>
+              <span>Read-only workspace audit, prerequisite check, and primary-source stack comparison recorded into <code>decisions.md</code>.</span>
+            </li>
+            <li>
+              <code>secondnature-design</code>
+              <span>Standalone blind architecture comparison and compact interactive UI preview before committing to code.</span>
+            </li>
+            <li>
+              <code>secondnature-review</code>
+              <span>Read-only pre-merge audit running both verbatim Maintainer &amp; Edge-Case prompts, diff hygiene checks, and live Visual QA.</span>
+            </li>
+            <li>
+              <code>secondnature-optimize</code>
+              <span>Bounded performance and dead-code improvements under a recorded 6-part pre-edit contract (max 2 attempts).</span>
+            </li>
+          </ul>
+        </div>
+
+        <div class="spec-panel">
+          <div class="subtabs-shell" data-tabs="spec-presets">
+            <div class="tablist" role="tablist" focusgroup="tablist nomemory" aria-label="SECONDNATURE.md profile presets">
+              <button type="button" role="tab" id="preset-strict-tab" aria-selected="true" focusgroupstart>Strict (Default)</button>
+              <button type="button" role="tab" id="preset-adaptive-tab" aria-selected="false">Adaptive</button>
+              <button type="button" role="tab" id="preset-custom-tab" aria-selected="false">Custom</button>
+            </div>
+
+            <div class="tabpanels">
+              <div role="tabpanel" aria-labelledby="preset-strict-tab" tabindex="0">
+                <div class="install-step">
+                  <div class="install-step-head">
+                    <h3 id="spec-strict-label"><code>SECONDNATURE.md</code> — Strict preset</h3>
+                    <span class="copy-wrap">
+                      <button type="button" class="copy-btn" command="--copy" commandfor="cmd-spec-strict" aria-label="Copy Strict SECONDNATURE.md preset">
+                        <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
+                          <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
+                        </svg>
+                        <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M3.2 8.4l3 3 6.6-6.8"/>
+                        </svg>
+                      </button>
+                      <span class="copy-tip" role="status"></span>
+                    </span>
+                  </div>
+                  <pre role="region" aria-labelledby="spec-strict-label" tabindex="0"><code id="cmd-spec-strict"># SECONDNATURE.md
+
+## Code Craft
+- Engineering profile: strict
+- Prefer native platform tooling and minimal dependencies
+
+## Workflow &amp; Autonomy
+- Independent plans: always require
+- Interactive visual preview: always require
+
+## Structural Limits
+- Max concurrent workers: 3
+- Max delegation depth: 2
+- Max correction attempts: 2
+- Max project reopens: 3
+- Max disk growth MB: 512</code></pre>
+                  <p class="preset-note">
+                    <strong>Default behavior:</strong> Diff-only zero comments (<code>none</code>) and deferred end-of-phase testing.
+                  </p>
+                </div>
+              </div>
+
+              <div role="tabpanel" aria-labelledby="preset-adaptive-tab" hidden="until-found">
+                <div class="install-step">
+                  <div class="install-step-head">
+                    <h3 id="spec-adaptive-label"><code>SECONDNATURE.md</code> — Adaptive preset</h3>
+                    <span class="copy-wrap">
+                      <button type="button" class="copy-btn" command="--copy" commandfor="cmd-spec-adaptive" aria-label="Copy Adaptive SECONDNATURE.md preset">
+                        <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
+                          <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
+                        </svg>
+                        <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M3.2 8.4l3 3 6.6-6.8"/>
+                        </svg>
+                      </button>
+                      <span class="copy-tip" role="status"></span>
+                    </span>
+                  </div>
+                  <pre role="region" aria-labelledby="spec-adaptive-label" tabindex="0"><code id="cmd-spec-adaptive"># SECONDNATURE.md
+
+## Code Craft
+- Engineering profile: adaptive
+- Prefer native platform tooling and minimal dependencies
+
+## Workflow &amp; Autonomy
+- Independent plans: always require
+- Interactive visual preview: always require
+
+## Structural Limits
+- Max concurrent workers: 3
+- Max delegation depth: 2
+- Max correction attempts: 2
+- Max project reopens: 3
+- Max disk growth MB: 512</code></pre>
+                  <p class="preset-note">
+                    <strong>Adaptive behavior:</strong> Permits comments (<code>allowed</code>) and continuous testing.
+                  </p>
+                </div>
+              </div>
+
+              <div role="tabpanel" aria-labelledby="preset-custom-tab" hidden="until-found">
+                <div class="install-step">
+                  <div class="install-step-head">
+                    <h3 id="spec-custom-label"><code>SECONDNATURE.md</code> — Custom preset</h3>
+                    <span class="copy-wrap">
+                      <button type="button" class="copy-btn" command="--copy" commandfor="cmd-spec-custom" aria-label="Copy Custom SECONDNATURE.md preset">
+                        <svg class="icon-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
+                          <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>
+                        </svg>
+                        <svg class="icon-check" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M3.2 8.4l3 3 6.6-6.8"/>
+                        </svg>
+                      </button>
+                      <span class="copy-tip" role="status"></span>
+                    </span>
+                  </div>
+                  <pre role="region" aria-labelledby="spec-custom-label" tabindex="0"><code id="cmd-spec-custom"># SECONDNATURE.md
+
+## Code Craft
+- Engineering profile: custom
+- Comments in generated code: minimal
+- Testing timing: continuous
+- Prefer native platform tooling and minimal dependencies
+
+## Workflow &amp; Autonomy
+- Independent plans: skip
+- Interactive visual preview: always require
+
+## Structural Limits
+- Max concurrent workers: 3
+- Max delegation depth: 2
+- Max correction attempts: 2
+- Max project reopens: 3
+- Max disk growth MB: 512</code></pre>
+                  <p class="preset-note">
+                    <strong>Custom overrides:</strong> Override individual craft or planning switches within hard engine safety ceilings.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <p class="install-note">
+            Loaded from <code>&lt;workspace&gt;/SECONDNATURE.md</code>, <code>&lt;workspace&gt;/.secondnature.md</code>, or <code>~/.config/secondnature/SECONDNATURE.md</code>. Never bypasses host permissions or approval gates.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="boundaries" aria-labelledby="boundaries-heading">
+      <div class="container">
+        <div class="section-head">
+          <h2 id="boundaries-heading">Who checks what</h2>
+          <p>
+            Secondnature separates what the deterministic local engine enforces, what relies on independent agent-reported evidence, and what stays under your host and operating system.
+          </p>
+        </div>
+
+        <div class="table-wrapper" role="region" aria-labelledby="boundary-table-caption" tabindex="0">
+          <table class="boundary-table">
+            <caption id="boundary-table-caption">Responsibility split across engine, host subagents, and OS</caption>
+            <thead>
+              <tr>
+                <th scope="col">Layer</th>
+                <th scope="col">Enforced by</th>
+                <th scope="col">What it covers</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">Workflow &amp; freshness gates</th>
+                <td><code>secondnature-core</code> (deterministic)</td>
+                <td>External storage outside your workspace and Git worktree, verbatim intent capture with default-reject credential scanning across all persisted tool inputs, requirement ID reservation and acceptance-criterion traceability (requiring passing results for mapped criteria while surfacing requirement-only or unverified gaps), orthogonal holds under one write guard, strictly read-only <code>sn_project_status</code> and <code>sn_delivery_receipt</code> separated from <code>sn_project_control</code>, exact-hash <code>proposalHash</code> approval, anti-downgrade <code>full</code>/<code>focused</code> mode locks, sealed plan slots, symmetric ownership locks, distinct reported worker IDs across contributors and 3-way reviewers, immutable <code>manifestToken</code> evidence binding, hashed referenced evidence files, file-diff-audited targeted carryover, diff-only comment hygiene, POSIX execution-bit digests, and live workspace + artifact digest verification.</td>
+              </tr>
+              <tr>
+                <th scope="row">Verification substance &amp; identity</th>
+                <td>Independent host subagents (pinned by core)</td>
+                <td>Running tests, reviewing code and edge cases, inspecting live running UIs, and isolating subagent identities. Reported tests, reviews, and visual verdicts are labeled <code>agent_reported</code> in <code>sn_delivery_receipt</code>; worker authentication remains host-enforced.</td>
+              </tr>
+              <tr>
+                <th scope="row">OS safety &amp; spend</th>
+                <td>Host (Codex / Antigravity) &amp; OS</td>
+                <td>OS sandboxing, file/network/command permission prompts, model inference, and account billing/quotas. MIT open source with no Secondnature subscription, cloud backend, or telemetry; standard host model usage still applies.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="boundary-card boundary-card-spaced">
+          <div>
+            <h3>Forkable, MIT-licensed, and locally self-contained</h3>
+            <p>
+              Inspect the modular core engine, methodology prompts, and packaging checks on GitHub — or review our local-first privacy and support docs.
+            </p>
+          </div>
+          <div class="boundary-actions">
+            <a class="btn btn-primary" href="https://github.com/aaarslan/secondnature" target="_blank" rel="noopener noreferrer">Fork or star on GitHub</a>
+            <a class="btn btn-secondary" href="https://github.com/aaarslan/secondnature/blob/main/ARCHITECTURE.md" target="_blank" rel="noopener noreferrer">Read Architecture</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <img class="brand-icon" src="/assets/icon.svg" alt="" width="22" height="22">
+        <span>Secondnature · MIT Licensed · Zero telemetry</span>
+      </div>
+      <div class="footer-links">
+        <a href="/install">Install</a>
+        <a href="/privacy">Privacy</a>
+        <a href="/terms">Terms</a>
+        <a href="/support">Support</a>
+        <a href="https://github.com/aaarslan/secondnature" target="_blank" rel="noopener noreferrer">Repository</a>
+        <a href="https://github.com/aaarslan/secondnature/blob/main/ARCHITECTURE.md" target="_blank" rel="noopener noreferrer">Architecture</a>
+        <a href="https://github.com/aaarslan/secondnature/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

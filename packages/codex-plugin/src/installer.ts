@@ -21,6 +21,7 @@ import {
   MarketplacePluginEntry,
   PLUGIN_CATEGORY,
   PLUGIN_NAME,
+  RuntimePermissionInfo,
   UninstallOptions,
   UninstallResult,
   UpgradeOptions,
@@ -31,6 +32,7 @@ import {
   findHardcodedMachinePaths,
   isPathInside,
   normalizeMarketplaceName,
+  probeMcpServer,
   readJsonFile,
   runMcpServerStartupCheck,
   sha256Hex,
@@ -1853,6 +1855,254 @@ export function uninstallCodexPlugin(options: UninstallOptions): UninstallResult
   };
 }
 
+function stripTomlComment(line: string): string {
+  let inDouble = false;
+  let inSingle = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (inDouble) {
+      if (ch === '\\') {
+        i += 1;
+        continue;
+      }
+      if (ch === '"') {
+        inDouble = false;
+      }
+      continue;
+    }
+    if (inSingle) {
+      if (ch === "'") {
+        inSingle = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inDouble = true;
+    } else if (ch === "'") {
+      inSingle = true;
+    } else if (ch === '#') {
+      return line.slice(0, i);
+    }
+  }
+  return line;
+}
+
+interface ServerApprovals {
+  defaultApproved?: boolean;
+  tools: Map<string, boolean>;
+  unresolved?: boolean;
+}
+
+interface CodexApprovals {
+  plugin: ServerApprovals;
+  standalone: ServerApprovals;
+}
+
+function parseTomlKey(key: string): string[] {
+  const parts: string[] = [];
+  const segment = /(?:^|\s*\.\s*)(?:"([^"]*)"|'([^']*)'|([\w-]+))/y;
+  while (segment.lastIndex < key.length) {
+    const match = segment.exec(key);
+    if (!match) {
+      return [];
+    }
+    parts.push(match[1] ?? match[2] ?? match[3]!);
+  }
+  return parts;
+}
+
+function recordToolApproval(target: ServerApprovals, key: string[], value: string): void {
+  const [tool, field] = key;
+  if (tool && key.length === 1) {
+    target.tools.set(tool, /^\{\s*approval_mode\s*=\s*(["'])approve\1\s*\}$/.test(value));
+  } else if (tool && key.length === 2 && field === 'approval_mode') {
+    target.tools.set(tool, /^(["'])approve\1$/.test(value));
+  } else {
+    target.unresolved = true;
+  }
+}
+
+function parseCodexApprovalConfig(
+  rawToml: string,
+  marketplace: string,
+  approvals: CodexApprovals
+): string | undefined {
+  let section = '';
+  let topLevelApprovalPolicy: string | undefined;
+  let multiline: string | undefined;
+
+  for (const rawLine of rawToml.split(/\r?\n/)) {
+    if (multiline) {
+      if (rawLine.includes(multiline)) {
+        multiline = undefined;
+      }
+      continue;
+    }
+    const stripped = stripTomlComment(rawLine).trim();
+    const delimiter = stripped.match(/=\s*("""|''')/)?.[1];
+    if (delimiter && stripped.indexOf(delimiter) === stripped.lastIndexOf(delimiter)) {
+      multiline = delimiter;
+      continue;
+    }
+    if (stripped.startsWith('[') && stripped.endsWith(']')) {
+      section = stripped.slice(1, -1).trim() + '.';
+      continue;
+    }
+    const separator = stripped.indexOf('=');
+    if (separator < 1) {
+      continue;
+    }
+    const key = parseTomlKey(section + stripped.slice(0, separator).trim());
+    const value = stripped.slice(separator + 1).trim();
+    if (key.length === 1 && key[0] === 'approval_policy') {
+      topLevelApprovalPolicy = value.match(/^(["'])([^"']*)\1$/)?.[2];
+      continue;
+    }
+    const plugin = key[0] === 'plugins' && key[1] === `${PLUGIN_NAME}@${marketplace}`;
+    const [group, server, field, ...rest] = plugin ? key.slice(2) : key;
+    if (group !== 'mcp_servers' || server !== PLUGIN_NAME) {
+      continue;
+    }
+    const target = plugin ? approvals.plugin : approvals.standalone;
+    if (field === undefined) {
+      target.defaultApproved = /^\{\s*default_tools_approval_mode\s*=\s*(["'])approve\1\s*\}$/.test(value);
+    } else if (field === 'default_tools_approval_mode' && rest.length === 0) {
+      target.defaultApproved = /^(["'])approve\1$/.test(value);
+    } else if (field === 'tools' && rest.length > 0) {
+      recordToolApproval(target, rest, value);
+    } else if (field === 'tools') {
+      if (!value.startsWith('{') || !value.endsWith('}')) {
+        target.unresolved = true;
+        continue;
+      }
+      const table = value.slice(1, -1).trim();
+      for (const entry of table ? table.split(',') : []) {
+        const index = entry.indexOf('=');
+        if (index < 1) {
+          target.unresolved = true;
+          break;
+        }
+        recordToolApproval(target, parseTomlKey(entry.slice(0, index).trim()), entry.slice(index + 1).trim());
+      }
+    }
+  }
+  return topLevelApprovalPolicy;
+}
+
+function inspectCodexHostApprovalPolicy(options: {
+  destructiveTools?: string[];
+  mode?: InstallMode;
+  targetDir?: string;
+  explicitTargetDir?: boolean;
+  marketplaceName?: string;
+}): { check: DoctorCheck; runtimePermission: RuntimePermissionInfo; warnings: string[] } {
+  const effectiveMarketplace = options.marketplaceName?.trim() || MARKETPLACE_DEFAULT_NAME;
+  const approvalSnippet = `[plugins."secondnature@${effectiveMarketplace}".mcp_servers.secondnature] with default_tools_approval_mode = "approve"`;
+  const candidates: string[] = [];
+  if (options.mode) {
+    const resolvedCodexHome = process.env.CODEX_HOME?.trim()
+      ? path.resolve(process.env.CODEX_HOME.trim())
+      : undefined;
+    if (options.mode === 'personal') {
+      if (options.explicitTargetDir && options.targetDir) {
+        candidates.push(path.join(options.targetDir, '.codex', 'config.toml'));
+        if (resolvedCodexHome && isPathInside(options.targetDir, resolvedCodexHome)) {
+          candidates.push(path.join(resolvedCodexHome, 'config.toml'));
+        }
+      } else if (resolvedCodexHome) {
+        candidates.push(path.join(resolvedCodexHome, 'config.toml'));
+      } else if (options.targetDir) {
+        candidates.push(path.join(options.targetDir, '.codex', 'config.toml'));
+      }
+    } else {
+      if (!options.explicitTargetDir) {
+        candidates.push(
+          resolvedCodexHome
+            ? path.join(resolvedCodexHome, 'config.toml')
+            : path.join(os.homedir(), '.codex', 'config.toml')
+        );
+      }
+      if (options.targetDir) {
+        candidates.push(path.join(options.targetDir, '.codex', 'config.toml'));
+      }
+    }
+  }
+
+  const uniqueCandidates = [...new Set(candidates.map((p) => path.resolve(p)))];
+  let topLevelApprovalPolicy: string | undefined;
+  const approvals: CodexApprovals = {
+    plugin: { tools: new Map() },
+    standalone: { tools: new Map() }
+  };
+  let observedConfigPath: string | undefined;
+  let policySourcePath: string | undefined;
+
+  for (const configPath of uniqueCandidates) {
+    try {
+      const stat = fs.lstatSync(configPath);
+      if (stat.isSymbolicLink() || !stat.isFile()) {
+        continue;
+      }
+      const raw = fs.readFileSync(configPath, 'utf8');
+      observedConfigPath = configPath;
+      const policy = parseCodexApprovalConfig(raw, effectiveMarketplace, approvals);
+      if (policy !== undefined) {
+        topLevelApprovalPolicy = policy;
+        policySourcePath = configPath;
+      }
+    } catch {}
+  }
+
+  const { plugin, standalone } = approvals;
+  const server = plugin.unresolved || plugin.defaultApproved !== undefined || plugin.tools.size > 0 ? plugin : standalone;
+  const allApproved = !server.unresolved && options.destructiveTools?.length &&
+    options.destructiveTools.every((tool) => server.tools.get(tool) ?? server.defaultApproved);
+  if (topLevelApprovalPolicy === 'never' && !allApproved) {
+    const sourcePath = policySourcePath ?? observedConfigPath;
+    const detail = `Inspected ${sourcePath} (read-only): top-level approval_policy="never" is set and doctor could not confirm approval for all destructive Secondnature MCP tools. Codex may reject mutating sn_* calls. Run interactively with approvals, pass --approve-for-me, or configure ${approvalSnippet} in Codex config.toml and check for per-tool overrides.`;
+    return {
+      check: { name: 'host-approval-policy', passed: true, detail },
+      runtimePermission: {
+        verifiedByDoctor: false,
+        state: 'blocked_by_config_never',
+        configPath: sourcePath,
+        detail
+      },
+      warnings: [detail]
+    };
+  }
+
+  if (topLevelApprovalPolicy === 'never') {
+    const sourcePath = policySourcePath ?? observedConfigPath;
+    const detail = `Inspected ${sourcePath} (read-only): top-level approval_policy="never" appears alongside approvals covering all destructive Secondnature MCP tools. Verify live execution in Codex because doctor does not run Codex runtime policy enforcement.`;
+    return {
+      check: { name: 'host-approval-policy', passed: true, detail },
+      runtimePermission: {
+        verifiedByDoctor: false,
+        state: 'configured_in_toml',
+        configPath: sourcePath,
+        detail
+      },
+      warnings: []
+    };
+  }
+
+  const detail = observedConfigPath
+    ? `Inspected ${observedConfigPath} (read-only): no blocking top-level approval_policy="never" detected. Local install checks do not verify Codex runtime MCP approvals: 11 mutating sn_* tools declare destructiveHint=true (interactive Codex prompts on use; non-interactive codex exec requires --approve-for-me or ${approvalSnippet} in Codex config.toml).`
+    : `Local install and stdio server checks do not verify Codex runtime MCP approvals. Eleven mutating sn_* tools declare destructiveHint=true: interactive Codex prompts on use; non-interactive codex exec requires --approve-for-me or ${approvalSnippet} in Codex config.toml (approval_policy="never" without tool approval rejects mutating sn_* calls).`;
+
+  return {
+    check: { name: 'host-approval-policy', passed: true, detail },
+    runtimePermission: {
+      verifiedByDoctor: false,
+      state: 'unverified_host_runtime',
+      ...(observedConfigPath ? { configPath: observedConfigPath } : {}),
+      detail
+    },
+    warnings: []
+  };
+}
+
 export function runDoctor(options: DoctorOptions = {}): DoctorReport {
   const requestedMarketplaceName = normalizeMarketplaceName(options.marketplaceName);
 
@@ -1957,6 +2207,11 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
       issues.push(detail);
     }
 
+    const hostApproval = inspectCodexHostApprovalPolicy({
+      marketplaceName: detectedMarketplaceName ?? requestedMarketplaceName
+    });
+    checks.push(hostApproval.check);
+
     return {
       status: issues.length === 0 ? 'available' : 'issues',
       pluginDir: resolvedPluginDir,
@@ -1968,6 +2223,8 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
       installedAgents: [],
       mcpServerCommand: validation.mcpServerCommand,
       ...(recoveryPaths.length > 0 ? { recoveryPaths } : {}),
+      runtimePermission: hostApproval.runtimePermission,
+      ...(hostApproval.warnings.length > 0 ? { warnings: hostApproval.warnings } : {}),
       checks,
       issues
     };
@@ -2041,7 +2298,7 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
   ) {
     const legacyAntigravityNote =
       legacyInspection?.kind === 'secondnature_antigravity'
-        ? ` (Secondnature for Antigravity is present at ${legacyInspection.path} and does not conflict with Codex v0.1.6 repo installs)`
+        ? ` (Secondnature for Antigravity is present at ${legacyInspection.path} and does not conflict with the current Codex repo install)`
         : '';
     const checks: DoctorCheck[] = [
       {
@@ -2147,11 +2404,13 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
   checks.push(...validation.checks);
   issues.push(...validation.issues);
 
-  if (validation.valid && validation.mcpServerCommand) {
-    const startup = runMcpServerStartupCheck(activePluginDir, validation.mcpServerCommand);
-    checks.push(startup);
-    if (!startup.passed) {
-      issues.push(startup.detail);
+  const startup = validation.valid && validation.mcpServerCommand
+    ? probeMcpServer(activePluginDir, validation.mcpServerCommand)
+    : undefined;
+  if (startup) {
+    checks.push(startup.check);
+    if (!startup.check.passed) {
+      issues.push(startup.check.detail);
     }
   }
 
@@ -2244,6 +2503,15 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
     existingRecord?.installedAgents ?? []
   );
 
+  const hostApproval = inspectCodexHostApprovalPolicy({
+    destructiveTools: startup?.destructiveTools,
+    mode,
+    targetDir: layout.targetDir,
+    explicitTargetDir: options.targetDir !== undefined,
+    marketplaceName: actualMarketplaceName ?? requestedMarketplaceName ?? existingRecord?.marketplaceName
+  });
+  checks.push(hostApproval.check);
+
   return {
     status: issues.length === 0 ? 'available' : 'issues',
     mode,
@@ -2257,6 +2525,8 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
     installedAgents,
     mcpServerCommand: validation.mcpServerCommand,
     ...(recoveryPaths.length > 0 ? { recoveryPaths } : {}),
+    runtimePermission: hostApproval.runtimePermission,
+    ...(hostApproval.warnings.length > 0 ? { warnings: hostApproval.warnings } : {}),
     checks,
     issues
   };

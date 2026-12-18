@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { executeUnifiedAction, UnifiedActionReport, UnifiedCommandOptions } from './commands.js';
+import { executeUnifiedAction, setupGuidance, UnifiedActionReport, UnifiedCommandOptions } from './commands.js';
 import { detectEnvironment, HostSelector, UnifiedScope } from './detect.js';
 
 interface ParsedCliArgs {
@@ -210,9 +210,17 @@ function resolveHostFlag(flags: Record<string, string | boolean>): HostSelector 
   throw new Error(`Invalid --host "${raw}". Expected auto, codex, antigravity, or all.`);
 }
 
+const SHELL_GUIDANCE = process.platform === 'win32' ? ['Run the following commands in PowerShell.'] : [];
+
 function formatHelp(): string {
+  const runner = process.platform === 'win32' ? 'npx.cmd' : 'npx';
   return [
     'Secondnature CLI — Install, verify, upgrade, and remove Secondnature plugins',
+    '',
+    'Choose an app to get started:',
+    ...SHELL_GUIDANCE,
+    `  ${runner} @secondnature/cli install --host codex          ChatGPT with Codex`,
+    `  ${runner} @secondnature/cli install --host antigravity    Google Antigravity`,
     '',
     'Usage:',
     '  secondnature install [options]',
@@ -222,7 +230,7 @@ function formatHelp(): string {
     '  secondnature detect [--target-dir <dir>] [--json]',
     '',
     'Options:',
-    '  --host <auto|codex|antigravity|all>   Target host(s) (default: auto-detect)',
+    '  --host <auto|codex|antigravity|all>   Target host(s) (default: auto, can select both apps)',
     '  --scope <personal|project>            Install scope (aliases: --mode global|workspace|repo)',
     '  --target-dir <dir>                    Project directory (requires --scope project)',
     '  --marketplace-name <name>             Explicit Codex marketplace name (optional; reuses existing catalog if present)',
@@ -238,19 +246,12 @@ function formatHelp(): string {
 function formatActionReport(report: UnifiedActionReport): string {
   const lines: string[] = [
     `Secondnature ${report.action} (${report.scope} scope) — ${report.ok ? 'OK' : 'ISSUES FOUND'}`,
-    `Node.js: v${report.environment.nodeVersion} (${report.environment.nodeSupported ? 'supported' : 'requires >= 22'})`
+    `Node.js: v${report.environment.nodeVersion} (${report.environment.nodeSupported ? 'supported' : 'requires >= 22'})`,
+    ...SHELL_GUIDANCE
   ];
 
-  if (report.selectedHosts.length === 0) {
-    lines.push(
-      '',
-      'No local Codex or Google Antigravity host was auto-detected.',
-      'Re-run with an explicit host:',
-      '  secondnature install --host codex',
-      '  secondnature install --host antigravity',
-      '  secondnature install --host all'
-    );
-    return lines.join('\n');
+  if (report.nextSteps?.length) {
+    lines.push('', ...report.nextSteps);
   }
 
   for (const outcome of report.results) {
@@ -260,9 +261,17 @@ function formatActionReport(report: UnifiedActionReport): string {
     } else if (outcome.doctor) {
       lines.push(`  Location: ${outcome.doctor.pluginDir}`);
     }
-    if (outcome.doctor) {
+    if (outcome.doctor?.checks) {
       const passed = outcome.doctor.checks.filter((c) => c.passed).length;
-      lines.push(`  Doctor: ${outcome.doctor.status} (${passed}/${outcome.doctor.checks.length} checks passed)`);
+      lines.push(`  Doctor: ${outcome.doctor.status} (${passed}/${outcome.doctor.checks.length} local checks passed)`);
+    }
+    if (outcome.doctor?.runtimePermission?.detail) {
+      lines.push(`  Permissions: ${outcome.doctor.runtimePermission.detail}`);
+    }
+    if (outcome.doctor?.warnings?.length) {
+      for (const warning of outcome.doctor.warnings) {
+        lines.push(`  Warning: ${warning}`);
+      }
     }
     if (outcome.error) {
       lines.push(`  Error: ${outcome.error}`);
@@ -273,7 +282,13 @@ function formatActionReport(report: UnifiedActionReport): string {
   }
 
   if (report.ok && report.firstUsePrompt) {
-    lines.push('', 'First-use scratch exercise (open an empty folder and send):', `  ${report.firstUsePrompt}`);
+    const folder = report.scope === 'project' ? report.environment.targetDir : 'an empty project folder';
+    lines.push(
+      '',
+      `After enabling Secondnature, open ${folder} and start a new chat. Try this prompt:`,
+      `  ${report.firstUsePrompt}`,
+      'Review the preview and request changes or approve the plan. Your usual AI usage limits apply.'
+    );
   }
 
   return lines.join('\n');
@@ -299,6 +314,10 @@ export function runCli(argv: string[]): { exitCode: number; stdout: string; stde
         `Codex: ${env.hosts.codex.detected ? 'detected' : 'not detected'}${env.hosts.codex.reasons.length > 0 ? ` (${env.hosts.codex.reasons.join(', ')})` : ''}`,
         `Antigravity: ${env.hosts.antigravity.detected ? 'detected' : 'not detected'}${env.hosts.antigravity.reasons.length > 0 ? ` (${env.hosts.antigravity.reasons.join(', ')})` : ''}`
       ];
+      const guidance = setupGuidance(env, 'detect', targetDir ? { scope: 'project' } : {});
+      if (guidance.length > 0) {
+        lines.push('', ...SHELL_GUIDANCE, ...guidance);
+      }
       return { exitCode: 0, stdout: `${lines.join('\n')}\n`, stderr: '' };
     }
 

@@ -1,4 +1,12 @@
 import {
+  assessRequirementCoverage,
+  assessWorkerIndependence,
+  IndependenceAssessment,
+  RequirementCoverage,
+  reviewApproved,
+  testReferenceError
+} from './evidence.js';
+import {
   ArtifactRemovalAudit,
   CarryoverAudit,
   DeliveryManifest,
@@ -29,14 +37,8 @@ export interface ReceiptCheckItem {
   details?: Record<string, unknown>;
 }
 
-export interface ReceiptRequirementRow {
-  id: string;
-  text: string;
-  status: string;
-  revision: number;
+export interface ReceiptRequirementRow extends RequirementCoverage {
   ticketIds: string[];
-  passingTestSuites: string[];
-  failingTestSuites: string[];
   coveredByPassingTest: boolean;
 }
 
@@ -186,6 +188,7 @@ export interface BuildDeliveryReceiptInput {
   previewIntegrityValid: boolean;
   proposalHash: string | null;
   previewHash: string | null;
+  workerIndependence?: IndependenceAssessment;
   testsCurrent: boolean;
   testsEvidenceFilesValid: boolean;
   maintainerAccepted: boolean;
@@ -254,31 +257,37 @@ export function buildDeliveryReceipt(input: BuildDeliveryReceiptInput): Delivery
     (t) => t.status === 'INTEGRATED' || t.status === 'VERIFIED'
   );
 
-  const testsValid = Boolean(testsCurrent && testsEvidenceFilesValid);
-  const testsPassing = Boolean(testsValid && tests?.passed);
-
+  const independence = input.workerIndependence ?? assessWorkerIndependence(
+    state,
+    scope,
+    testsCurrent ? tests : undefined,
+    {
+      maintainer: maintainerAccepted ? maintainerReview : undefined,
+      edge_cases: edgeCasesAccepted ? edgeCasesReview : undefined
+    },
+    visualAccepted ? visualQa : undefined
+  );
+  const testsValid = Boolean(
+    tests && testsCurrent && testsEvidenceFilesValid && workspaceMatchesManifest &&
+    !testReferenceError(activeReqs, tests.suites)
+  );
+  const coverage = assessRequirementCoverage(
+    activeReqs,
+    tests?.suites ?? [],
+    scope === 'standalone' ? 'not_applicable' : tests && !testsValid ? 'stale' : 'current'
+  );
+  const requirementRows: ReceiptRequirementRow[] = coverage.map(row => ({
+    ...row,
+    ticketIds: nonWithdrawnTickets.filter(ticket => ticket.requirementIds.includes(row.id)).map(ticket => ticket.id),
+    coveredByPassingTest: row.testStatus === 'passed'
+  }));
+  const testsPassing = Boolean(testsValid && tests?.passed && requirementRows.every(row => row.coveredByPassingTest));
   const maintainerValid = Boolean(
-    maintainerAccepted &&
-      maintainerEvidenceFilesValid &&
-      maintainerReview &&
-      maintainerReview.verdict === 'approve' &&
-      !maintainerReview.findings.some((f) => f.severity === 'blocking' && !f.resolved) &&
-      maintainerReview.productFidelityChecked &&
-      maintainerReview.engineeringEconomyChecked &&
-      maintainerReview.usabilityChecked
+    maintainerAccepted && maintainerEvidenceFilesValid && maintainerReview && reviewApproved(maintainerReview)
   );
-
   const edgeCasesValid = Boolean(
-    edgeCasesAccepted &&
-      edgeCasesEvidenceFilesValid &&
-      edgeCasesReview &&
-      edgeCasesReview.verdict === 'approve' &&
-      !edgeCasesReview.findings.some((f) => f.severity === 'blocking' && !f.resolved) &&
-      edgeCasesReview.productFidelityChecked &&
-      edgeCasesReview.engineeringEconomyChecked &&
-      edgeCasesReview.usabilityChecked
+    edgeCasesAccepted && edgeCasesEvidenceFilesValid && edgeCasesReview && reviewApproved(edgeCasesReview)
   );
-
   const visualValid = Boolean(
     visualAccepted &&
       visualEvidenceFilesValid &&
@@ -288,29 +297,6 @@ export function buildDeliveryReceipt(input: BuildDeliveryReceiptInput): Delivery
       visualRubricPassed &&
       !visualSurfaceUnverified
   );
-
-  const requirementRows: ReceiptRequirementRow[] = activeReqs.map((req) => {
-    const ticketIds = nonWithdrawnTickets
-      .filter((t) => t.requirementIds.includes(req.id))
-      .map((t) => t.id);
-    const suites = testsValid && tests ? tests.suites : [];
-    const passingTestSuites = suites
-      .filter((s) => s.passed && s.requirementIds.includes(req.id))
-      .map((s) => s.name);
-    const failingTestSuites = suites
-      .filter((s) => !s.passed && s.requirementIds.includes(req.id))
-      .map((s) => s.name);
-    return {
-      id: req.id,
-      text: req.text,
-      status: req.status,
-      revision: req.revision,
-      ticketIds,
-      passingTestSuites,
-      failingTestSuites,
-      coveredByPassingTest: passingTestSuites.length > 0
-    };
-  });
 
   const residualRisks: ReceiptResidualRisk[] = [];
   for (const [sourceKey, review] of [
@@ -377,7 +363,7 @@ export function buildDeliveryReceipt(input: BuildDeliveryReceiptInput): Delivery
       ? 'not_applicable'
       : !tests
         ? 'unverified'
-        : testsCurrent && testsEvidenceFilesValid
+        : testsValid
           ? 'agent_reported'
           : 'stale';
 
@@ -397,7 +383,7 @@ export function buildDeliveryReceipt(input: BuildDeliveryReceiptInput): Delivery
         : 'agent_reported'
       : 'stale';
 
-  const visualApplicable = scope === 'standalone' ? Boolean(state.hasUi || visualQa?.applicable) : state.hasUi;
+  const visualApplicable = state.hasUi || Boolean(visualQa?.applicable);
   const visualEvidenceLevel: EvidenceLevel = !visualApplicable
     ? 'not_applicable'
     : !visualQa
@@ -508,17 +494,19 @@ export function buildDeliveryReceipt(input: BuildDeliveryReceiptInput): Delivery
       : `${hygieneReport.commentViolations.length} comment violation(s), ${hygieneReport.duplicateRepoDirs.length} duplicate repo dir(s)`
   });
 
-  const independenceUnmet = unmetConditions.filter((c) => /distinct|independent|author|integrator/i.test(c));
   checks.push({
     id: 'worker_independence',
     label: 'Contributor & reviewer distinctness',
-    status: independenceUnmet.length === 0 ? 'pass' : 'fail',
-    evidenceLevel: 'engine_verified',
-    summary:
-      independenceUnmet.length === 0
-        ? 'Pairwise distinct host-reported worker IDs enforced across contributors, QA, tester, and reviewers.'
-        : independenceUnmet[0] ?? 'Worker independence check failed.',
-    details: { identityBasis: 'host_reported_worker_ids' }
+    status: independence.status,
+    evidenceLevel: independence.status === 'open' ? 'unverified' : 'engine_verified',
+    summary: independence.conflicts[0] ?? (independence.missing.length
+      ? `Awaiting worker IDs for ${independence.missing.join(', ')}.`
+      : 'Required reviewer IDs are distinct from one another and from any excluded workers.'),
+    details: {
+      identityBasis: 'host_reported_worker_ids',
+      missing: independence.missing,
+      conflicts: independence.conflicts
+    }
   });
 
   if (scope === 'build') {
@@ -542,19 +530,34 @@ export function buildDeliveryReceipt(input: BuildDeliveryReceiptInput): Delivery
           : `Validated carryover from ${targetedReopenSummary.priorRevisionId ?? 'prior'} -> ${targetedReopenSummary.targetRevisionId ?? 'pending'} (invalidated: ${targetedReopenSummary.invalidatedGates.join(', ')})`
     });
 
+    const failedSuites = testsValid && tests ? tests.suites.filter(suite => !suite.passed) : [];
+    const incomplete = requirementRows.filter(row => row.testStatus === 'unverified');
+    let testStatus: ReceiptCheckItem['status'] = 'open';
+    let testSummary = 'No test results recorded.';
+    if (testsPassing && tests) {
+      testStatus = 'pass';
+      const count = tests.suites.length;
+      testSummary = `${count} test ${count === 1 ? 'suite' : 'suites'} passed (tester: ${tests.testerWorkerId})`;
+    } else if (tests && !testsValid) {
+      testStatus = 'fail';
+      testSummary = testsCurrent && !testsEvidenceFilesValid
+        ? 'Referenced test evidence files changed or are missing. Run the tests again.'
+        : 'The recorded tests no longer apply to this version.';
+    } else if (failedSuites.length) {
+      testStatus = 'fail';
+      testSummary = `Failed suites: ${failedSuites.map(suite => suite.name).join(', ')}.`;
+    } else if (tests && incomplete.length) {
+      testSummary = `Missing coverage for ${incomplete.map(row => row.id).join(', ')}.`;
+    } else if (tests) {
+      testStatus = 'fail';
+      testSummary = 'The test report did not pass.';
+    }
     checks.push({
       id: 'end_of_phase_tests',
       label: 'End-of-phase high-value tests',
-      status: testsPassing ? 'pass' : tests ? 'fail' : 'open',
+      status: testStatus,
       evidenceLevel: testsEvidenceLevel,
-      summary:
-        testsPassing && tests
-          ? `${tests.suites.filter((s) => s.passed).length}/${tests.suites.length} suite(s) passed (tester: ${tests.testerWorkerId})`
-          : tests && testsCurrent && !testsEvidenceFilesValid
-            ? 'Referenced test evidence file(s) changed or are missing; re-run tests.'
-            : tests
-              ? 'Recorded test evidence is failing or stale for the current manifest.'
-              : 'End-of-phase high-value tests not yet recorded.'
+      summary: testSummary
     });
   }
 
@@ -601,17 +604,17 @@ export function buildDeliveryReceipt(input: BuildDeliveryReceiptInput): Delivery
     evidenceLevel: visualEvidenceLevel,
     summary: !visualApplicable
       ? 'Not applicable (hasUi=false).'
-      : !visualApplicableSatisfied
-        ? 'Visual QA was marked inapplicable on a UI project (hasUi=true).'
-        : visualSurfaceUnverified
-          ? `Explicitly unverified (${visualQa?.surface ?? 'UNVERIFIED_VISUAL'}).`
-          : visualValid && visualQa
-            ? `passed on ${visualQa.surface} by ${visualQa.reviewerWorkerId}`
-            : visualQa && visualAccepted && !visualEvidenceFilesValid
-              ? 'Referenced visual QA evidence file(s) changed or are missing; visual QA is stale.'
-              : visualQa
-                ? `failed or stale on ${visualQa.surface} by ${visualQa.reviewerWorkerId}`
-                : 'Visual UX/UI inspection not yet recorded.'
+      : !visualQa
+        ? 'Visual UX/UI inspection not yet recorded.'
+        : !visualApplicableSatisfied
+          ? 'Visual QA was marked inapplicable on a UI project (hasUi=true).'
+          : visualSurfaceUnverified
+            ? `Explicitly unverified (${visualQa.surface}).`
+            : visualValid
+              ? `passed on ${visualQa.surface} by ${visualQa.reviewerWorkerId}`
+              : visualAccepted && !visualEvidenceFilesValid
+                ? 'Referenced visual QA evidence file(s) changed or are missing; visual QA is stale.'
+                : `failed or stale on ${visualQa.surface} by ${visualQa.reviewerWorkerId}`
   });
 
   const reviewsApproved = (maintainerValid ? 1 : 0) + (edgeCasesValid ? 1 : 0);
@@ -680,7 +683,7 @@ export function buildDeliveryReceipt(input: BuildDeliveryReceiptInput): Delivery
           testerWorkerId: tests.testerWorkerId,
           revisionId: tests.revisionId,
           manifestToken: tests.manifestToken ?? null,
-          passed: tests.passed,
+          passed: testsPassing,
           summary: tests.summary,
           recordedAt: tests.recordedAt,
           evidenceFileHashes: { ...(tests.evidenceFileHashes ?? {}) },
@@ -741,9 +744,71 @@ function escapeCell(value: string): string {
   return value.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
 }
 
+function renderSummary(receipt: DeliveryReceipt): string[] {
+  const { summary } = receipt;
+  const headline = {
+    VERIFIED: 'The approved build passed its required checks.',
+    OPEN: 'The build still needs verification.',
+    REVIEW_PASSED: 'The independent review passed.',
+    REVIEW_OPEN: 'The independent review remains open.'
+  }[receipt.verdict];
+  const lines = [`**${headline}**`, ''];
+  if (receipt.scope === 'build') {
+    const noun = summary.requirementsTotal === 1 ? 'requirement' : 'requirements';
+    lines.push(`Reported tests passed for ${summary.requirementsVerifiedByPassingTests} of ${summary.requirementsTotal} ${noun}.`, '');
+    for (const row of receipt.requirements) {
+      lines.push(`- **${row.testStatus}** — ${escapeCell(row.text)}`);
+    }
+    lines.push('');
+  }
+  lines.push(`${summary.reviewsApproved} of ${summary.reviewsRequired} required approvals apply to this version.`);
+  if (summary.visualQaStatus !== 'not_applicable') {
+    const inspection = {
+      passed: 'The running app passed visual inspection.',
+      failed: 'The app needs another visual inspection.',
+      missing: 'No visual inspection has been recorded.',
+      unverified_visual: 'No live app inspection could be verified.'
+    }[summary.visualQaStatus];
+    lines.push(inspection);
+  }
+  if (receipt.residualRisks.length || !receipt.currentlyVerified) {
+    lines.push('', '### What remains', '');
+    for (const risk of receipt.residualRisks) {
+      lines.push(`- ${escapeCell(risk.summary)}`);
+    }
+    if (receipt.readyToEvaluate && !receipt.currentlyVerified) {
+      lines.push('- Run the final evaluation to confirm this version.');
+    } else if (receipt.unmetConditions.length) {
+      if (receipt.integrity.workspaceMatchesManifest === false) {
+        lines.push('- The files have changed. Repeat the checks on the current version.');
+      } else if (receipt.tests?.evidenceLevel === 'stale') {
+        lines.push('- Replace outdated test results with a fresh run.');
+      } else if (receipt.requirements.some(row => row.testStatus === 'failed')) {
+        lines.push('- Resolve the failures and rerun the affected tests.');
+      } else if (receipt.requirements.some(row => row.testStatus === 'unverified')) {
+        lines.push('- Add test evidence for the remaining requirements and acceptance checks.');
+      }
+      if (summary.openBlockingFindingsCount) {
+        lines.push('- Resolve the blocking findings from the reviews.');
+      }
+      lines.push('- See [all open issues](#open-blockers--unverified-behavior) for details.');
+    }
+  }
+  lines.push('', 'Agents report test and review outcomes. Secondnature checks that their records match the files and version being evaluated.');
+  return lines;
+}
+
+function suiteList(names: string[]): string {
+  return names.length ? names.map(escapeCell).join(', ') : '_none_';
+}
+
 export function renderDeliveryReceiptMarkdown(receipt: DeliveryReceipt): string {
   const lines: string[] = [
     '# Secondnature Delivery Receipt',
+    '',
+    ...renderSummary(receipt),
+    '',
+    '## Engineering details',
     '',
     `- Verdict: \`${receipt.verdict}\``,
     `- Currently Verified: \`${receipt.currentlyVerified ? 'yes' : 'no'}\` · Ready to Evaluate: \`${receipt.readyToEvaluate ? 'yes' : 'no'}\``,
@@ -806,13 +871,30 @@ export function renderDeliveryReceiptMarkdown(receipt: DeliveryReceipt): string 
       '',
       '## Requirement Traceability',
       '',
-      '| Requirement | Tickets | Passing Test Suites | Verified |',
-      '| --- | --- | --- | --- |'
+      '| Requirement | Tickets | Passing Test Suites | Failing Test Suites | Test outcome |',
+      '| --- | --- | --- | --- | --- |'
     );
     for (const row of receipt.requirements) {
+      const tickets = row.ticketIds.map(id => `\`${id}\``);
       lines.push(
-        `| \`${row.id}\` ${escapeCell(row.text)} | ${row.ticketIds.length > 0 ? row.ticketIds.map((id) => `\`${id}\``).join(', ') : '_none_'} | ${row.passingTestSuites.length > 0 ? row.passingTestSuites.map((s) => escapeCell(s)).join(', ') : '_none_'} | \`${row.coveredByPassingTest ? 'yes' : 'no'}\` |`
+        `| \`${row.id}\` ${escapeCell(row.text)} | ${suiteList(tickets)} | ${suiteList(row.passingTestSuites)} | ${suiteList(row.failingTestSuites)} | \`${row.testStatus}\` |`
       );
+    }
+    if (receipt.scope === 'build' && receipt.requirements.some(row => row.criteria.length)) {
+      lines.push('', '### Acceptance checks', '');
+      for (const row of receipt.requirements) {
+        if (!row.criteria.length) {
+          continue;
+        }
+        if (row.traceability === 'requirement') {
+          lines.push(`- \`${row.id}\` — Tests linked to the requirement only. Individual criteria are unverified.`);
+          continue;
+        }
+        for (const check of row.criteria) {
+          const suites = [...check.passingTestSuites, ...check.failingTestSuites];
+          lines.push(`- \`${row.id}\` ${escapeCell(check.criterion)} — \`${check.testStatus}\` (${suiteList(suites)})`);
+        }
+      }
     }
   }
 

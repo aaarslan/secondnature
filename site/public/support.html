@@ -19,15 +19,14 @@
   <header class="site-header">
     <div class="container header-inner">
       <a class="brand" href="/">
-        <img class="brand-icon" src="/assets/icon.svg" alt="" width="28" height="28">
+        <img class="brand-icon" src="/assets/icon.svg" alt="" width="35" height="35">
         <span class="brand-name">Secondnature</span>
       </a>
 
       <nav class="site-nav" aria-label="Primary">
-        <a href="/#demo">Demo</a>
-        <a href="/#guardrails">Guardrails</a>
-        <a href="/install">Install</a>
-        <a href="/#customize">Customize</a>
+        <a href="/#how">How it works</a>
+        <a href="/engineering">Engineering</a>
+        <a href="/#faq">FAQ</a>
         <a href="/support" aria-current="page">Support</a>
       </nav>
 
@@ -48,7 +47,13 @@
           </span>
         </button>
 
-        <a class="btn btn-secondary btn-sm" href="https://github.com/aaarslan/secondnature" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a class="gh" aria-label="GitHub repository" href="https://github.com/aaarslan/secondnature" target="_blank" rel="noopener noreferrer">
+          <svg viewBox="0 0 20 20" width="16" height="16" fill="currentColor" aria-hidden="true">
+            <path fill-rule="evenodd" clip-rule="evenodd" d="M10 1.8a8.2 8.2 0 0 0-2.59 15.98c.41.08.56-.18.56-.39v-1.5c-2.28.5-2.76-.97-2.76-.97-.37-.95-.91-1.2-.91-1.2-.75-.51.06-.5.06-.5.83.06 1.26.85 1.26.85.74 1.26 1.93.9 2.4.69.07-.53.29-.9.52-1.1-1.82-.21-3.73-.91-3.73-4.05 0-.89.32-1.63.84-2.2-.08-.21-.36-1.04.08-2.17 0 0 .69-.22 2.26.84a7.84 7.84 0 0 1 4.1 0c1.57-1.06 2.25-.84 2.25-.84.45 1.13.17 1.96.09 2.17.52.57.84 1.31.84 2.2 0 3.15-1.92 3.84-3.74 4.04.3.26.56.76.56 1.54v2.28c0 .22.15.48.57.39A8.2 8.2 0 0 0 10 1.8Z"/>
+          </svg>
+          <span>GitHub</span>
+        </a>
+        <a class="btn btn-primary btn-sm" href="/install">Get started <span aria-hidden="true">↗</span></a>
       </div>
     </div>
   </header>
@@ -57,8 +62,8 @@
     <div class="container">
       <div class="doc-header">
         <p class="eyebrow">Support</p>
-        <h1>Help, diagnostics, redaction, and troubleshooting.</h1>
-        <p class="doc-meta">Secondnature is maintained openly on GitHub. Run a local health check first, redact private machine details, and report issues directly to the repository.</p>
+        <h1>Get help with Secondnature.</h1>
+        <p class="doc-meta">Start with the <a href="/install#maintenance">check for your app</a>. If you need more help, remove private details from the results before sharing them on GitHub.</p>
       </div>
 
       <article class="doc-article">
@@ -67,7 +72,7 @@
           <ul>
             <li><strong>Bug reports &amp; installation help:</strong> <a href="https://github.com/aaarslan/secondnature/issues" target="_blank" rel="noopener noreferrer">GitHub Issues</a> — include your OS, Node.js version (<code>node -v</code>), host version (Codex or Antigravity), installation route (release archive vs. source checkout), and redacted <code>doctor</code> output.</li>
             <li><strong>Security reports:</strong> <a href="https://github.com/aaarslan/secondnature/security" target="_blank" rel="noopener noreferrer">GitHub Security Advisories</a> — report security vulnerabilities privately before public disclosure.</li>
-            <li><strong>Documentation &amp; releases:</strong> <a href="https://github.com/aaarslan/secondnature/blob/main/README.md" target="_blank" rel="noopener noreferrer">README</a>, <a href="https://github.com/aaarslan/secondnature/blob/main/ARCHITECTURE.md" target="_blank" rel="noopener noreferrer">ARCHITECTURE.md</a>, and <a href="https://github.com/aaarslan/secondnature/releases" target="_blank" rel="noopener noreferrer">GitHub Releases</a>.</li>
+            <li><strong>Documentation &amp; releases:</strong> <a href="https://github.com/aaarslan/secondnature/blob/main/README.md" target="_blank" rel="noopener noreferrer">README</a>, <a href="https://github.com/aaarslan/secondnature/blob/main/ARCHITECTURE.md" target="_blank" rel="noopener noreferrer">ARCHITECTURE.md</a>, and <a href="https://github.com/aaarslan/secondnature/releases/tag/v0.2.0" target="_blank" rel="noopener noreferrer">Secondnature v0.2.0</a>.</li>
           </ul>
           <p>
             <strong>Before posting logs:</strong> Redact local usernames/home paths (for example, replace <code>/Users/&lt;name&gt;/</code> or <code>C:\Users\&lt;name&gt;\</code> with <code>~/</code>), private repository names, proprietary code snippets, environment variables, and any tokens or credentials. Never attach raw <code>brief.md</code> or <code>tasks.json</code> files from confidential repositories without reviewing and scrubbing them first.
@@ -77,7 +82,7 @@
         <section class="doc-card">
           <h2 id="diagnostics-heading">2. Quick local health checks</h2>
           <p>
-            Confirm Node.js 22 or newer is on <code>PATH</code> and run <code>doctor</code> for the host you installed (each block checks one host and one scope):
+            Confirm Node.js 22 or newer is on <code>PATH</code> and run <code>doctor</code> for the host you installed (each block checks one host and one scope; local <code>doctor</code> checks plugin files and stdio server startup separately from host runtime MCP tool approvals):
           </p>
 
           <div class="install-step">
@@ -119,7 +124,9 @@
           </div>
 
           <p>
-            For repository or workspace installs, invoke <code>/path/to/your-repo/.codex/plugins/secondnature/cli/cli.js doctor --mode repo --target-dir /path/to/your-repo</code> (Codex) or <code>/path/to/your-repo/.agents/plugins/secondnature/cli/cli.js doctor --mode workspace --target-dir /path/to/your-repo</code> (Antigravity). If the target directory is absent after an interrupted install, run <code>doctor</code> from your extracted release folder (<code>./secondnature-*-v0.1.6/cli/cli.js</code>) or via <code>npx @secondnature/cli doctor</code> to inspect recovery paths.
+            For a project install, replace <code>/path/to/your-repo</code> with your project folder and run
+            <code>npx @secondnature/cli@0.2.0 doctor --host codex --scope project --target-dir /path/to/your-repo</code>.
+            For Antigravity, use <code>--host antigravity</code>. If an interrupted install left the plugin folder missing, the same command checks for recovery files.
           </p>
         </section>
 
@@ -138,6 +145,15 @@
               <p>
                 Yes in v0.1.2+. Codex repository installs live at <code>&lt;repo&gt;/.codex/plugins/secondnature</code> (referenced from <code>&lt;repo&gt;/.agents/plugins/marketplace.json</code>), while Antigravity workspace installs live at <code>&lt;repo&gt;/.agents/plugins/secondnature</code>. If a repository still has a legacy v0.1.1 Codex install in <code>.agents/plugins/secondnature</code>, Antigravity refuses to overwrite it; run Codex <code>upgrade --mode repo</code> to migrate Codex cleanly first, or install Antigravity globally (<code>--mode global</code>).
               </p>
+            </details>
+
+            <details name="support-faq">
+              <summary>Why did Codex reject sn_project_init under approval_policy="never"?</summary>
+              <p>
+                Eleven mutating <code>sn_*</code> tools declare <code>destructiveHint: true</code> so hosts can prompt appropriately before creating or modifying workflow state. Interactive Codex prompts on use. Under non-interactive <code>codex exec</code> with <code>approval_policy="never"</code>, either pass <code>--approve-for-me</code> (without <code>-s workspace-write</code>) or add an explicit server approval block in your Codex <code>config.toml</code> (replace <code>@secondnature</code> if using a custom marketplace name):
+              </p>
+              <pre><code>[plugins."secondnature@secondnature".mcp_servers.secondnature]
+default_tools_approval_mode = "approve"</code></pre>
             </details>
 
             <details name="support-faq">

@@ -1,0 +1,3 @@
+Use Secondnature to build a small scheduling module for one shared room. People can reserve overlapping times by mistake, especially if they both click at once. Show me how the rules work and wait for approval before writing project code.
+
+Use Node.js 22 and export `createSchedule()` from `schedule.mjs`. Each schedule starts empty and lives in memory. Its async `book(start, end)` takes integer minutes in a single day, with 0 ≤ start < end ≤ 1440. It must reject invalid inputs with a RangeError. Return true when booked and false on conflict. Adjacent reservations are fine. Simultaneous requests for the same slot must produce exactly one winner. Its synchronous `list()` returns a snapshot of accepted [start, end] pairs sorted by start time.

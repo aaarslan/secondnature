@@ -49,9 +49,9 @@ A specification sheet tailors craft style, stack preferences, and bounded limits
 ## Visual Quality Bar
 
 - Enforce all 7 dimensions, the Shipped Product Test, and the 7-Point AI Slop Audit defined in the Secondnature Visual UX/UI Rubric — disallowing both sterile dark-box utilities and AI-slop clichés
-- Default to crisp neutral light-first surfaces (`#ffffff` / `#f8fafc`, plus clean neutral dark with zero-flash theme initialization unless dark-only is requested), one coherent modern sans-serif font family, logical top-level navigation IA, borderless softly-tinted pills, whisper-subtle hairline borders, and subtle tinted active states
-- Meet accurate WCAG 2.2 AA contrast (`4.5:1` normal text; `3.0:1` strictly where SC 1.4.11 applies — never over-enforcing `3:1` borders on decorative cards, dividers, pills, or active toggles) across supported themes
-- Style all select/dropdown/form controls and open menus cohesively with balanced chevron inset (`>= 10-12px`) and full keyboard accessibility, inspected in both closed and open states across Light and Dark themes
+- Match the approved identity and platform. Choose typography, hierarchy, navigation, surfaces, accents and interaction states for the people using this product. Initialize the correct theme before paint.
+- Check WCAG 2.2 AA contrast in every supported theme. Require 4.5:1 for normal text and 3:1 for large text, essential controls, meaningful icons and visible focus indicators. Do not impose contrast thresholds on decorative borders.
+- Use native controls where they suit the platform. Verify labels, spacing, open menus, touch and keyboard operation, contrast and focus across supported themes.
 - Maintain in-place CSS consolidation on fixes, zero demo-only artwork bias, mathematically coherent cross-view KPIs/badges/filters/inline validation, visible stacked metrics on mobile, clean understated on-canvas empty states, concise human copy, zero `/favicon.ico` 404s, and reversible forgiving defaults with lossless plus plain-file portability where applicable
 
 ## Configurable Values Reference
