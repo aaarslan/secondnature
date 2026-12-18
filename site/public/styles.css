@@ -588,10 +588,56 @@ li {
   background: var(--surface);
 }
 
-.hero-media img {
+.hero-media img,
+.hero-video {
+  display: block;
   width: 100%;
+  height: auto;
   aspect-ratio: 16 / 9;
   object-fit: cover;
+  background: #070c09;
+}
+
+.hero-media-caption {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 10px 14px;
+  border-block-start: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 0.79rem;
+  color: var(--muted);
+}
+
+.hero-caption-note code,
+.transcript-list code {
+  font-size: 0.88em;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.video-transcript summary {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 26px;
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--accent-ink);
+}
+
+.transcript-list {
+  margin: 8px 0 2px;
+  padding-inline-start: 18px;
+  display: grid;
+  gap: 6px;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.transcript-list strong {
+  color: var(--ink);
 }
 
 .section {

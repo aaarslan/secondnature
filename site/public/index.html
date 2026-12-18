@@ -17,6 +17,7 @@
   <meta name="twitter:description" content="Free, MIT-licensed engineering workflow plugin for Local Codex and Google Antigravity App.">
   <meta name="twitter:image" content="https://secondnature.dev/assets/banner.jpg">
   <link rel="canonical" href="https://secondnature.dev/">
+  <link rel="preload" as="image" href="/assets/live-session-poster.webp" fetchpriority="high">
   <link rel="icon" type="image/svg+xml" href="/assets/icon.svg">
   <link rel="apple-touch-icon" href="/assets/icon.png">
   <link rel="stylesheet" href="/styles.css">
@@ -102,29 +103,49 @@
 
         <div class="hero-side">
           <figure class="hero-media">
-            <img
-              src="/assets/banner.jpg"
-              alt="Secondnature pixel-nature illustration showing a sunlit retro terminal growing a lush green canopy"
-              width="1344"
-              height="756"
-              fetchpriority="high"
-              decoding="async"
+            <video
+              class="hero-video"
+              controls
+              playsinline
+              width="1280"
+              height="720"
+              poster="/assets/live-session-poster.webp"
+              preload="none"
+              aria-describedby="hero-video-caption"
+              aria-details="hero-video-transcript"
             >
+              <source src="/assets/live-session-v016.webm" type="video/webm">
+              <source src="/assets/live-session-v016.mp4" type="video/mp4">
+              <track src="/assets/live-session-v016.vtt" kind="captions" srclang="en" label="English">
+            </video>
+            <figcaption class="hero-media-caption" id="hero-video-caption">
+              <span class="hero-caption-note">Real <code>codex-cli 0.178.0</code> run on <code>@secondnature/cli@0.1.6</code> (thread <code>01a28983</code>, paced playback)</span>
+              <details class="video-transcript" id="hero-video-transcript">
+                <summary>Transcript</summary>
+                <ol class="transcript-list">
+                  <li><strong>0:00–0:07 · Proposal Lock:</strong> Focused mode initializes, locks the <code>applyDiscount</code> fix to <code>proposalHash 4302b4e5…bfa89755</code>, and stops with <code>0</code> files modified.</li>
+                  <li><strong>0:07–0:15 · Approve &amp; Review:</strong> Approving the exact hash runs implementation, independent Ticket QA (<code>author != reviewer</code>), <code>npm test</code> (<code>2/2</code>), and Maintainer + Edge-Case final reviews.</li>
+                  <li><strong>0:15–0:22 · Verified Receipt:</strong> Secondnature certifies <code>VERIFIED</code> and exports external <code>receipt.md</code> separating <code>engine_verified</code> digests and hygiene from <code>agent_reported</code> tests and reviews.</li>
+                  <li><strong>0:22–0:28 · Silent Edit:</strong> A post-approval edit changes <code>return a + b;</code> to <code>return a + b + 1;</code> in <code>src/calculator.js</code> without re-approving or re-testing.</li>
+                  <li><strong>0:28–0:38 · Drift Caught:</strong> Read-only <code>sn_project_status</code> and <code>sn_delivery_receipt</code> immediately report <code>UNVERIFIED</code> / <code>OPEN</code> (<code>currentlyVerified: false</code>) while leaving workspace files untouched.</li>
+                </ol>
+              </details>
+            </figcaption>
           </figure>
 
-          <aside class="hero-proof" aria-label="Compact verification gate proof">
+          <aside class="hero-proof" aria-label="Live host qualification proof">
             <div class="hero-proof-head">
-              <span class="hero-proof-title">Engine verification proof (<code>v0.1.6</code>)</span>
-              <span class="verdict-badge verdict-badge-open">DRIFT &amp; CARRYOVER CAUGHT</span>
+              <span class="hero-proof-title">Live host qualification (<code>v0.1.6</code> · <code>codex-cli 0.178.0</code>)</span>
+              <span class="verdict-badge verdict-badge-pass">8/8 SCENARIOS PASSED</span>
             </div>
             <ol class="hero-proof-steps">
-              <li><strong>1.</strong><span><code>rev-1</code> pinned to <code>mf_02ff1260…</code> &rarr; <code>VERIFIED</code> + external <code>receipt.md</code></span></li>
-              <li class="proof-bad"><strong>2.</strong><span>UI reopen edits <code>src/button.css</code> + sneaks edit into <code>src/payments.ts</code> &rarr; carryover revoked, <code>verdict: "OPEN"</code></span></li>
-              <li class="proof-bad"><strong>3.</strong><span>Post-approval edit breaks <code>add(1, 2)</code> (&minus;1) &rarr; <code>workspace_digest: "stale"</code>, <code>phase: "UNVERIFIED"</code></span></li>
+              <li><strong>1.</strong><span>Full mode (<code>01a2898a</code>): blind <code>planner-a</code> + <code>planner-b</code>, Critic <code>combine</code>, byte-hashed preview, <code>5/5</code> CLI tests &rarr; <code>VERIFIED</code> + <code>receipt.md</code></span></li>
+              <li class="proof-bad"><strong>2.</strong><span>Focused mode + drift (<code>01a28983</code>): <code>0</code> pre-approval edits &rarr; <code>VERIFIED</code> &rarr; silent edit flips read-only check to <code>UNVERIFIED</code> / <code>OPEN</code></span></li>
+              <li><strong>3.</strong><span>Controls: <code>0</code> Secondnature calls on 3 unrelated prompts; <code>0</code> repo edits on standalone research run</span></li>
             </ol>
             <div class="hero-proof-foot">
-              <span>Captured locally from <code>secondnature-core</code> fixtures</span>
-              <a href="#demo">Step through outputs &rarr;</a>
+              <span>CLI qualification live on <code>v0.1.6</code> (Desktop GUI walkthrough separate)</span>
+              <a href="#demo">Inspect engine outputs &rarr;</a>
             </div>
           </aside>
         </div>

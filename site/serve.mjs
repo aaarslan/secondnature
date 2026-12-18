@@ -16,6 +16,9 @@ const MIME_TYPES = {
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
   '.webp': 'image/webp',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.vtt': 'text/vtt; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
   '.txt': 'text/plain; charset=utf-8'
 };
@@ -125,10 +128,38 @@ const server = http.createServer((req, res) => {
   const ext = path.extname(resolved).toLowerCase();
   const contentType = MIME_TYPES[ext] ?? 'application/octet-stream';
   const body = fs.readFileSync(resolved);
+  const totalLength = body.length;
+  const rangeHeader = req.headers.range;
+  if (typeof rangeHeader === 'string' && rangeHeader.startsWith('bytes=')) {
+    const [rawStart, rawEnd] = rangeHeader.slice(6).split('-');
+    const start = rawStart === '' ? Math.max(0, totalLength - Number.parseInt(rawEnd, 10)) : Number.parseInt(rawStart, 10);
+    const end = rawEnd === '' || rawStart === '' ? totalLength - 1 : Math.min(totalLength - 1, Number.parseInt(rawEnd, 10));
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start > end || start >= totalLength) {
+      res.writeHead(416, {
+        ...configuredHeaders,
+        'Content-Range': `bytes */${totalLength}`
+      });
+      res.end();
+      return;
+    }
+    const slice = body.subarray(start, end + 1);
+    res.writeHead(206, {
+      'Cache-Control': 'no-cache',
+      ...configuredHeaders,
+      'Content-Type': contentType,
+      'Accept-Ranges': 'bytes',
+      'Content-Range': `bytes ${start}-${end}/${totalLength}`,
+      'Content-Length': String(slice.length)
+    });
+    res.end(req.method === 'HEAD' ? undefined : slice);
+    return;
+  }
   res.writeHead(200, {
     'Cache-Control': 'no-cache',
     ...configuredHeaders,
-    'Content-Type': contentType
+    'Content-Type': contentType,
+    'Accept-Ranges': 'bytes',
+    'Content-Length': String(totalLength)
   });
   res.end(req.method === 'HEAD' ? undefined : body);
 });
