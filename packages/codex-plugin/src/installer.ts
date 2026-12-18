@@ -2041,7 +2041,7 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
   ) {
     const legacyAntigravityNote =
       legacyInspection?.kind === 'secondnature_antigravity'
-        ? ` (Secondnature for Antigravity is present at ${legacyInspection.path} and does not conflict with Codex v0.1.3 repo installs)`
+        ? ` (Secondnature for Antigravity is present at ${legacyInspection.path} and does not conflict with Codex v0.1.4 repo installs)`
         : '';
     const checks: DoctorCheck[] = [
       {

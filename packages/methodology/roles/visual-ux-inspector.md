@@ -46,11 +46,12 @@ Record results against the exact delivered revision via `sn_verify_delivery`:
   - `applicable`: `true` for UI products, `false` for non-UI products
   - `rubric`: `{ previewFidelity, visualHierarchyLayout, typographyContrast, realisticContentEdgeLengths, completeUiStates, responsiveKeyboardAccess, responsivenessPlatformFit }` (all booleans)
   - `findings`: concrete list of observed visual discrepancies (viewport, theme, state, element, and observed defect) — empty array only when all 7 dimensions cleanly pass
+  - `evidenceFiles` *(optional)*: existing local paths to host-verified screenshot captures — SHA-256 hashed at capture and re-verified at `evaluate` and `sn_delivery_receipt`
 
 ## Remediation Loop (Batched Wave & Targeted Reopens)
 
 - Visual QA runs in **ONE batched verification wave** alongside Final Reviews A and B on the same `deliveryManifest.revisionId` (`sn_verify_delivery` permits `action: "record_visual_qa"` as soon as `deliveryManifest` is recorded). Report every failing rubric dimension cleanly in one complete pass so the orchestrator can batch all blocking visual and code defects into **ONE** correction pass rather than serial reopen loops.
 - If any rubric dimension is `false` on an inspectable UI build:
   1. Reopen (or recommend reopening) only the affected UI ticket(s) via `sn_ticket_transition` with `targetStatus: "REOPENED"`, concrete visual findings, a concise stable `issueId` per distinct finding (e.g., `"visual-dropdown-open-state"`, `"visual-shipped-product-bar"`), and a deterministic `failureSignature`.
-  2. For localized UI/CSS/DOM fixes after unaffected final reviews already approved `revisionId`, use `reopenScope: "targeted"` and `invalidateGates: ["visual_qa"]` (adding `"maintainer"` or `"edge_cases"` only if non-localized application logic also failed or changed); reserve `reopenScope: "full"` for architectural or cross-cutting changes.
+  2. For pure visual style, raster, or font asset fixes inside reopened ticket ownership after unaffected final reviews already approved `revisionId`, use `reopenScope: "targeted"` and `invalidateGates: ["visual_qa"]` (the engine deterministically audits the per-file snapshot diff and automatically revokes carried-over code reviews if any executable code, config, non-visual artifact, or out-of-scope file changes); reserve `reopenScope: "full"` for code, architectural, or cross-cutting changes.
   3. After fixes are re-integrated into a fresh `deliveryManifest.revisionId` and end-of-phase tests (`record_tests`) re-pass, perform a fresh visual inspection against the new `revisionId` while unaffected final review approvals carry forward strictly for that authorized replacement revision (and retire for any subsequent revision).

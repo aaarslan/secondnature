@@ -17,7 +17,7 @@ Use this skill when the user specifically asks to design a feature, compare arch
 ## Workflow
 
 1. **Initialize or Attach (`sn_project_init` / `sn_project_status`):**
-   - Call `sn_project_init` with `workspacePath`, verbatim `originalRequest`, `assignmentType: "design"`, and `hasUi` (`true` for UI products, `false` for non-UI products), obtaining exact `recordPaths` (`brief`, `decisions`, `plan`, `tasks`, `previewsDir`) and effective `config.requireIndependentPlans` / `config.requireVisualPreview`. Warn before persisting pasted secrets and offer `sensitiveInputHandling: "redact" | "reject"` when appropriate.
+   - Call `sn_project_init` with `workspacePath`, verbatim `originalRequest`, `assignmentType: "design"`, and `hasUi` (`true` for UI products, `false` for non-UI products), obtaining exact `recordPaths` (`brief`, `decisions`, `plan`, `tasks`, `receipt`, `previewsDir`) and effective `config.requireIndependentPlans` / `config.requireVisualPreview`. Detected credentials are rejected before persistence by default (`sensitiveInputHandling: "reject"`; explicit `"redact"` masks detected secrets).
 2. **Targeted Discovery & Clarification (`sn_record_research`, `sn_update_brief`):**
    - Run a concise read-only check with [researcher.md](../secondnature/references/roles/researcher.md) if conventions, workspace layout, or platform constraints are unknown; record via `sn_record_research`.
    - Ask only consequential user-facing design trade-offs (Recommended + alternatives + consequences + custom); record via `sn_update_brief` (`mode: "clarify"`).

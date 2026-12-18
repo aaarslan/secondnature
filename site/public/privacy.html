@@ -26,7 +26,7 @@
       <nav class="site-nav" aria-label="Primary">
         <a href="/#demo">Demo</a>
         <a href="/#guardrails">Guardrails</a>
-        <a href="/#install">Install</a>
+        <a href="/install">Install</a>
         <a href="/#customize">Customize</a>
         <a href="/support">Support</a>
       </nav>
@@ -85,7 +85,7 @@
             Records resolve from explicit <code>dataRoot</code>, <code>$SECONDNATURE_DATA_DIR</code>, <code>$PLUGIN_DATA</code>, or <code>~/.local/share/secondnature/projects/&lt;repo-hash&gt;/</code>. Before creating any directory, lock, preview, archive, or record, <code>secondnature-core</code> validates that the resolved path (including across symlinks and non-existing descendants) does not reside inside your workspace, containing Git worktree, or <code>.git</code> directory — returning <code>UNSAFE_DATA_ROOT</code> rather than writing there, and never deleting or silently moving legacy files.
           </p>
           <p>
-            <strong>Sensitive input notice:</strong> Because <code>brief.md</code>, <code>decisions.md</code>, and <code>tasks.json</code> persist your request, requirement, and research text locally, avoid pasting passwords, API keys, or private tokens into prompts. On <code>sn_project_init</code>, <code>sn_update_brief</code>, and <code>sn_record_research</code>, you can pass explicit <code>sensitiveInputHandling: "redact"</code> (replaces detected secret patterns — including prefixed env vars, JSON-quoted secrets, and credentialed URIs — with deterministic placeholders while recording a redaction notice) or <code>"reject"</code> so you can resubmit sanitized input without silently distorting intent. Other tool fields (such as plan or ticket text) are not automatically scanned, so keep credentials out of prompts and tool arguments altogether.
+            <strong>Sensitive input notice:</strong> Because <code>brief.md</code>, <code>decisions.md</code>, <code>plan.md</code>, <code>tasks.json</code>, and <code>receipt.md</code> persist project records locally, avoid pasting passwords, API keys, or private tokens into prompts. By default (<code>sensitiveInputHandling: "reject"</code>), <code>secondnature-core</code> rejects detected credential-shaped patterns (including private keys, prefixed env vars, JSON-quoted secrets, Bearer tokens, provider tokens, and credentialed URIs) <strong>before writing anything to disk</strong> across all persisted tool inputs. On <code>sn_project_init</code>, <code>sn_update_brief</code>, and <code>sn_record_research</code>, you can pass explicit <code>sensitiveInputHandling: "redact"</code> to mask detected values with deterministic placeholders while recording a redaction notice, or <code>"warn"</code> only for verified non-secret placeholders.
           </p>
         </section>
 
@@ -105,7 +105,7 @@
             Secondnature runs inside your chosen coding host (such as OpenAI Codex / ChatGPT Desktop or Google Antigravity). Model prompts, tool call payloads, workspace reads, and account usage are processed by that host and its model providers under the host’s own privacy policy, terms, and workspace retention settings.
           </p>
           <p>
-            Secondnature requires no Secondnature account, separate subscription, or Secondnature-managed API key, and never transmits data to a Secondnature server. However, any secrets or credentials that you paste directly into a prompt are processed by your coding host and persisted locally in <code>brief.md</code>/<code>tasks.json</code> unless excluded or redacted via <code>sensitiveInputHandling</code>. Standard host model usage still applies.
+            Secondnature requires no Secondnature account, separate subscription, or Secondnature-managed API key, and never transmits data to a Secondnature server. Detected credential-shaped strings are rejected before local persistence by default (<code>sensitiveInputHandling: "reject"</code>), though any text you send to your coding host is still processed by that host under its standard privacy terms and usage limits.
           </p>
         </section>
 

@@ -27,8 +27,10 @@ import {
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../../../..');
 const EXPECTED_TOOLS = [
+  'sn_delivery_receipt',
   'sn_plan_finalize',
   'sn_plan_submit',
+  'sn_project_control',
   'sn_project_init',
   'sn_project_status',
   'sn_proposal_approve',
@@ -112,7 +114,7 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
     const temp = makeTempRoot('sn-bundle-test-');
     try {
       const result = buildCodexBundle({ outputDir: temp.dir });
-      assert.equal(result.version, '0.1.3');
+      assert.equal(result.version, '0.1.4');
       assert.deepEqual(result.skills, EXPECTED_SKILLS);
       assert.equal(result.stagedReferences.roles.length, 15);
       assert.equal(result.stagedReferences.rubrics.length, 1);
@@ -385,7 +387,7 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
         targetDir: personalHome,
         bundleDir: built.pluginDir
       });
-      assert.equal(personalInstall.version, '0.1.3');
+      assert.equal(personalInstall.version, '0.1.4');
       assert.deepEqual(personalInstall.installedAgents, []);
       assert.deepEqual(personalInstall.preservedMarketplacePlugins, ['custom-team-tool']);
       assert.equal(fs.readdirSync(path.join(personalHome, '.codex', 'agents')).length, 1);
@@ -515,20 +517,27 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
             'secondnature://references/visual-ux-rubric'
           ]
         );
+        const readOnlyTools = new Set(['sn_project_status', 'sn_delivery_receipt']);
         for (const tool of listed.tools) {
           assert.ok(tool.annotations, `Expected MCP annotations on tool ${tool.name}`);
-          assert.equal(tool.annotations.readOnlyHint, false, `${tool.name} readOnlyHint`);
-          assert.equal(
-            tool.annotations.destructiveHint,
-            tool.name !== 'sn_ticket_claim',
-            `${tool.name} destructiveHint`
-          );
           assert.equal(tool.annotations.openWorldHint, false, `${tool.name} openWorldHint`);
-          assert.equal(
-            tool.annotations.idempotentHint,
-            tool.name === 'sn_ticket_upsert',
-            `${tool.name} idempotentHint`
-          );
+          if (readOnlyTools.has(tool.name)) {
+            assert.equal(tool.annotations.readOnlyHint, true, `${tool.name} readOnlyHint`);
+            assert.equal(tool.annotations.destructiveHint, false, `${tool.name} destructiveHint`);
+            assert.equal(tool.annotations.idempotentHint, true, `${tool.name} idempotentHint`);
+          } else {
+            assert.equal(tool.annotations.readOnlyHint, false, `${tool.name} readOnlyHint`);
+            assert.equal(
+              tool.annotations.destructiveHint,
+              tool.name !== 'sn_ticket_claim',
+              `${tool.name} destructiveHint`
+            );
+            assert.equal(
+              tool.annotations.idempotentHint,
+              tool.name === 'sn_ticket_upsert',
+              `${tool.name} idempotentHint`
+            );
+          }
         }
 
         const originalRequest = 'Build an offline-first recipe organizer with tag filtering and print view.';
@@ -924,7 +933,7 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
     }
   });
 
-  it('preserves verbatim owner review prompts, accurate 12-tool methodology references, SECONDNATURE.md parsing, and zero stray code comments', () => {
+  it('preserves verbatim owner review prompts, accurate 14-tool methodology references, SECONDNATURE.md parsing, and zero stray code comments', () => {
     const { maintainerPrompt, edgeCasesPrompt } = readProductReviewPrompts();
     const bundlePluginDir = path.join(REPO_ROOT, 'packages', 'codex-plugin', 'dist', 'bundle', 'secondnature');
 
@@ -1486,7 +1495,7 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
     const temp = makeTempRoot('sn-codex-redteam-b-');
     try {
       const bundleV1 = buildCodexBundle({ outputDir: path.join(temp.dir, 'b-v1'), version: '0.1.2' });
-      const bundleV2 = buildCodexBundle({ outputDir: path.join(temp.dir, 'b-v2'), version: '0.1.3' });
+      const bundleV2 = buildCodexBundle({ outputDir: path.join(temp.dir, 'b-v2'), version: '0.1.4' });
       const cliBin = path.join(REPO_ROOT, 'packages', 'codex-plugin', 'dist', 'cli.js');
 
       const emptyPositional = spawnSync(process.execPath, [cliBin, ''], { encoding: 'utf8' });
@@ -1506,7 +1515,7 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
         targetDir: symlinkedHome,
         bundleDir: bundleV2.pluginDir
       });
-      assert.equal(symHomeInstall.version, '0.1.3');
+      assert.equal(symHomeInstall.version, '0.1.4');
       assert.equal(runDoctor({ mode: 'personal', targetDir: symlinkedHome }).status, 'available');
 
       const symParentHost = path.join(temp.dir, 'sym-parent-host');
@@ -1685,11 +1694,11 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
             targetDir: postCommitTarget,
             bundleDir: bundleV2.pluginDir
           });
-          assert.equal(upgraded.version, '0.1.3');
+          assert.equal(upgraded.version, '0.1.4');
           const installedManifest = JSON.parse(
             fs.readFileSync(path.join(upgraded.pluginDir, 'plugin.json'), 'utf8')
           ) as { version: string };
-          assert.equal(installedManifest.version, '0.1.3');
+          assert.equal(installedManifest.version, '0.1.4');
         } finally {
           const pluginsParent = path.dirname(v1Installed.pluginDir);
           for (const entry of fs.readdirSync(pluginsParent)) {

@@ -5,6 +5,8 @@ export type AssignmentType =
   | 'review'
   | 'optimize';
 
+export type WorkflowMode = 'full' | 'focused';
+
 export type ProjectPhase =
   | 'REQUESTED'
   | 'RESEARCHING'
@@ -279,15 +281,31 @@ export interface ArtifactIssue {
   reason: string;
 }
 
+export interface SnapshotDiffBase {
+  isGitRepo: boolean;
+  gitWorktreeRoot?: string;
+  workspaceSubpath?: string;
+  gitHead?: string;
+  headTree?: string;
+  dirtyFileHashes?: Record<string, string>;
+  workspaceFileHashes?: Record<string, string>;
+  declaredChangedHashes?: Record<string, string>;
+  artifactHashes: Record<string, string>;
+}
+
 export interface DeliverySnapshot {
   digest: string;
   artifactDigest: string;
   isGitRepo: boolean;
   gitWorktreeRoot?: string;
+  workspaceSubpath?: string;
   gitHead?: string;
   headTree?: string;
   dirty: boolean;
   dirtyPaths: string[];
+  dirtyFileHashes?: Record<string, string>;
+  workspaceFileHashes?: Record<string, string>;
+  declaredChangedHashes?: Record<string, string>;
   artifactHashes: Record<string, string>;
   artifactIssues: ArtifactIssue[];
   capturedAt: string;
@@ -314,6 +332,7 @@ export interface DeliveryManifest {
   artifactDigest?: string;
   artifactHashes?: Record<string, string>;
   artifactRemovals?: ArtifactRemovalAudit[];
+  snapshotDiffBase?: SnapshotDiffBase;
   isGitRepo?: boolean;
   dirtyAtRecord?: boolean;
   recordedAt: string;
@@ -348,6 +367,7 @@ export interface EndOfPhaseTestEvidence {
   workspaceDigest?: string;
   summary: string;
   suites: TestSuiteEvidence[];
+  evidenceFileHashes?: Record<string, string>;
   passed: boolean;
   recordedAt: string;
 }
@@ -373,6 +393,7 @@ export interface FinalReviewEvidence {
   engineeringEconomyChecked: boolean;
   usabilityChecked: boolean;
   findings: ReviewFinding[];
+  evidenceFileHashes?: Record<string, string>;
   recordedAt: string;
 }
 
@@ -398,6 +419,7 @@ export interface VisualQaEvidence {
   applicable: boolean;
   rubric: VisualRubric;
   findings: string[];
+  evidenceFileHashes?: Record<string, string>;
   passed: boolean;
   recordedAt: string;
 }
@@ -406,11 +428,22 @@ export type ReopenScope = 'full' | 'targeted';
 
 export type VerificationGate = 'maintainer' | 'edge_cases' | 'visual_qa';
 
+export interface CarryoverAudit {
+  changedWorkspacePaths: string[];
+  changedArtifactPaths: string[];
+  outOfScopePaths: string[];
+  nonVisualChangedPaths: string[];
+  autoInvalidatedGates: VerificationGate[];
+  carryoverRevoked: boolean;
+  reasons: string[];
+}
+
 export interface TargetedReopenState {
   priorManifestToken?: string;
   priorRevisionId?: string;
   priorWorkspaceDigest?: string;
   priorArtifactPaths?: string[];
+  priorSnapshot?: SnapshotDiffBase;
   proposalHash?: string;
   previewHash?: string;
   targetManifestToken?: string;
@@ -419,6 +452,7 @@ export interface TargetedReopenState {
   consumedAt?: string;
   invalidatedGates: VerificationGate[];
   reopenedTicketIds: string[];
+  carryoverAudit?: CarryoverAudit;
 }
 
 export interface StandaloneReviewState {
@@ -457,6 +491,7 @@ export interface ProjectState {
   manifestSequence?: number;
   workspacePath: string;
   assignmentType: AssignmentType;
+  workflowMode?: WorkflowMode;
   hasUi: boolean;
   phase: ProjectPhase;
   holdState?: ProjectHoldState;

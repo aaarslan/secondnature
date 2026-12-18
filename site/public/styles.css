@@ -1744,6 +1744,109 @@ pre code {
   }
 }
 
+.install-page-title {
+  font-size: clamp(1.9rem, 3.6vw, 2.65rem);
+  letter-spacing: -0.025em;
+  line-height: 1.15;
+  margin-block: 8px 14px;
+}
+
+.quick-install-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+}
+
+.mode-compare-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  margin-block-start: 22px;
+}
+
+.mode-card {
+  padding: 20px 22px;
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.mode-card h3 {
+  font-size: 1.02rem;
+  font-weight: 700;
+}
+
+.mode-card p {
+  margin: 10px 0 0;
+  font-size: 0.92rem;
+  color: var(--muted);
+}
+
+.mode-card code {
+  font-size: 0.87em;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.receipt-table-wrap {
+  margin-block-start: 14px;
+}
+
+.receipt-mini-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.86rem;
+}
+
+.receipt-mini-table th,
+.receipt-mini-table td {
+  padding: 9px 10px;
+  text-align: start;
+  border-block-end: 1px solid var(--border);
+  vertical-align: middle;
+}
+
+.receipt-mini-table thead th {
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.receipt-mini-table tbody tr:last-child th,
+.receipt-mini-table tbody tr:last-child td {
+  border-block-end: 0;
+}
+
+.ev-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.ev-engine {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.ev-agent {
+  background: var(--surface-alt);
+  color: var(--ink);
+}
+
+@media (max-width: 920px) {
+  .mode-compare-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;

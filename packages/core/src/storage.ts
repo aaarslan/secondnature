@@ -22,6 +22,7 @@ export interface ProjectPaths {
   decisionsPath: string;
   planPath: string;
   tasksPath: string;
+  receiptPath: string;
   lockPath: string;
   previewsDir: string;
   runsDir: string;
@@ -118,6 +119,7 @@ export function getProjectPaths(workspacePath: string, dataRoot?: string): Proje
     decisionsPath: path.join(projectDir, 'decisions.md'),
     planPath: path.join(projectDir, 'plan.md'),
     tasksPath: path.join(projectDir, 'tasks.json'),
+    receiptPath: path.join(projectDir, 'receipt.md'),
     lockPath: path.join(projectDir, '.lock'),
     previewsDir: path.join(projectDir, 'previews'),
     runsDir: path.join(projectDir, 'runs'),
@@ -160,7 +162,8 @@ export function archiveCurrentRun(paths: ProjectPaths): string {
       [paths.briefPath, 'brief.md'],
       [paths.decisionsPath, 'decisions.md'],
       [paths.planPath, 'plan.md'],
-      [paths.tasksPath, 'tasks.json']
+      [paths.tasksPath, 'tasks.json'],
+      [paths.receiptPath, 'receipt.md']
     ];
     for (const [src, name] of recordFiles) {
       if (fs.existsSync(src) && fs.statSync(src).isFile()) {
@@ -178,7 +181,13 @@ export function archiveCurrentRun(paths: ProjectPaths): string {
     throw error;
   }
 
-  for (const filePath of [paths.briefPath, paths.decisionsPath, paths.planPath, paths.tasksPath]) {
+  for (const filePath of [
+    paths.briefPath,
+    paths.decisionsPath,
+    paths.planPath,
+    paths.tasksPath,
+    paths.receiptPath
+  ]) {
     try {
       if (fs.existsSync(filePath)) {
         fs.unlinkSync(filePath);
@@ -316,6 +325,7 @@ export function renderBriefMarkdown(state: ProjectState): string {
     ...(state.runId ? [`- Run ID: \`${state.runId}\``] : []),
     `- Workspace: \`${state.workspacePath}\``,
     `- Assignment: \`${state.assignmentType}\``,
+    `- Workflow Mode: \`${state.workflowMode ?? 'full'}\``,
     `- Phase: \`${state.phase}\``,
     ...(state.holdState ? [`- Hold State: \`${state.holdState.reason}\``] : []),
     `- UI Product: \`${state.hasUi ? 'yes' : 'no'}\``,
@@ -540,6 +550,7 @@ export function loadProjectState(paths: ProjectPaths): ProjectState | undefined 
     const parsed = JSON.parse(raw) as ProjectState;
     parsed.totalProjectReopens = parsed.totalProjectReopens ?? 0;
     parsed.totalQaRejections = parsed.totalQaRejections ?? 0;
+    parsed.workflowMode = parsed.workflowMode ?? 'full';
     parsed.finalReviews = parsed.finalReviews ?? {};
     if (!parsed.runId) {
       parsed.runId = `legacy_${sha256Hex(`${parsed.projectId}:${parsed.createdAt}`).slice(0, 16)}`;
@@ -591,4 +602,9 @@ export function saveProjectState(paths: ProjectPaths, state: ProjectState): void
   atomicWriteFile(paths.briefPath, renderBriefMarkdown(state));
   atomicWriteFile(paths.decisionsPath, renderDecisionsMarkdown(state));
   atomicWriteFile(paths.planPath, renderPlanMarkdown(state));
+}
+
+export function saveReceiptMarkdown(paths: ProjectPaths, markdown: string): void {
+  ensureProjectLayout(paths);
+  atomicWriteFile(paths.receiptPath, markdown);
 }

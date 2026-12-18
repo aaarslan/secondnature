@@ -74,6 +74,15 @@ const REQUIRED_SERVER_DIST_MODULES = [
   'cli.js',
   'server.js',
   'engine.js',
+  'engine-inputs.js',
+  'engine-state.js',
+  'lifecycle.js',
+  'planning.js',
+  'execution.js',
+  'verification.js',
+  'carryover.js',
+  'privacy.js',
+  'receipt.js',
   'hygiene.js',
   'storage.js',
   'config.js',
@@ -1397,7 +1406,7 @@ export function runMcpServerStartupCheck(
       params: {
         protocolVersion: '2024-11-05',
         capabilities: {},
-        clientInfo: { name: 'secondnature-antigravity-doctor', version: '0.1.3' }
+        clientInfo: { name: 'secondnature-antigravity-doctor', version: '0.1.4' }
       }
     }),
     JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
@@ -1448,7 +1457,7 @@ export function runMcpServerStartupCheck(
       res.status !== 0 ||
       initRes?.serverInfo?.name !== 'secondnature-core' ||
       !Array.isArray(toolsRes?.tools) ||
-      toolsRes.tools.length !== 12 ||
+      toolsRes.tools.length !== 14 ||
       resourceCount !== 3
     ) {
       const stderrSummary = (res.stderr ?? '').trim().split(/\r?\n/).slice(0, 3).join(' | ');

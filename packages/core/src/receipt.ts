@@ -1,0 +1,759 @@
+import {
+  ArtifactRemovalAudit,
+  CarryoverAudit,
+  DeliveryManifest,
+  EndOfPhaseTestEvidence,
+  FinalReviewEvidence,
+  HygieneReport,
+  ProjectHoldState,
+  ProjectPhase,
+  ProjectState,
+  VerificationGate,
+  VisualQaEvidence
+} from './types.js';
+
+export type EvidenceLevel =
+  | 'engine_verified'
+  | 'agent_reported'
+  | 'carried_over'
+  | 'stale'
+  | 'unverified'
+  | 'not_applicable';
+
+export interface ReceiptCheckItem {
+  id: string;
+  label: string;
+  status: 'pass' | 'fail' | 'open' | 'not_applicable';
+  evidenceLevel: EvidenceLevel;
+  summary: string;
+  details?: Record<string, unknown>;
+}
+
+export interface ReceiptRequirementRow {
+  id: string;
+  text: string;
+  status: string;
+  revision: number;
+  ticketIds: string[];
+  passingTestSuites: string[];
+  failingTestSuites: string[];
+  coveredByPassingTest: boolean;
+}
+
+export interface ReceiptResidualRisk {
+  source: 'maintainer_review' | 'edge_cases_review' | 'visual_qa' | 'preview' | 'artifacts';
+  severity: 'non_blocking' | 'theoretical' | 'notice';
+  summary: string;
+  evidence: string;
+  preconditions?: string;
+  executionPath?: string;
+}
+
+export interface DeliveryReceipt {
+  schemaVersion: 1;
+  generatedAt: string;
+  scope: 'build' | 'standalone';
+  projectId: string;
+  runId: string | null;
+  workspacePath: string;
+  assignmentType: ProjectState['assignmentType'];
+  workflowMode: 'full' | 'focused';
+  hasUi: boolean;
+  verdict: 'VERIFIED' | 'OPEN';
+  phase: ProjectPhase;
+  holdState: ProjectHoldState | null;
+  receiptPath: string;
+  summary: {
+    requirementsTotal: number;
+    requirementsCoveredByTickets: number;
+    requirementsVerifiedByPassingTests: number;
+    ticketsTotal: number;
+    ticketsIntegratedOrVerified: number;
+    changedFilesCount: number;
+    artifactsCount: number;
+    testSuitesTotal: number;
+    testSuitesPassed: number;
+    reviewsApproved: number;
+    reviewsRequired: number;
+    visualQaStatus: 'passed' | 'failed' | 'unverified_visual' | 'missing' | 'not_applicable';
+    openBlockingFindingsCount: number;
+    residualRisksCount: number;
+    unmetConditionsCount: number;
+  };
+  checks: ReceiptCheckItem[];
+  integrity: {
+    proposalHash: string | null;
+    proposalApproved: boolean;
+    previewHash: string | null;
+    previewContentHash: string | null;
+    previewVerificationMode: string | null;
+    revisionId: string | null;
+    manifestToken: string | null;
+    gitHead: string | null;
+    workspaceDigest: string | null;
+    currentWorkspaceDigest: string | null;
+    workspaceMatchesManifest: boolean | null;
+    artifactDigest: string | null;
+    artifactPaths: string[];
+    artifactHashes: Record<string, string>;
+    artifactRemovals: ArtifactRemovalAudit[];
+    changedFiles: string[];
+    hygienePassed: boolean;
+    commentViolationsCount: number;
+    duplicateRepoDirs: string[];
+    diskDeltaMb: number;
+  };
+  requirements: ReceiptRequirementRow[];
+  tests: {
+    evidenceLevel: EvidenceLevel;
+    testerWorkerId: string;
+    revisionId: string;
+    manifestToken: string | null;
+    passed: boolean;
+    summary: string;
+    recordedAt: string;
+    evidenceFileHashes: Record<string, string>;
+    suites: EndOfPhaseTestEvidence['suites'];
+  } | null;
+  reviews: {
+    maintainer: {
+      evidenceLevel: EvidenceLevel;
+      carriedOver: boolean;
+      reviewerWorkerId: string;
+      revisionId: string;
+      manifestToken: string | null;
+      verdict: 'approve' | 'block';
+      evidenceFileHashes: Record<string, string>;
+      findings: FinalReviewEvidence['findings'];
+      recordedAt: string;
+    } | null;
+    edge_cases: {
+      evidenceLevel: EvidenceLevel;
+      carriedOver: boolean;
+      reviewerWorkerId: string;
+      revisionId: string;
+      manifestToken: string | null;
+      verdict: 'approve' | 'block';
+      evidenceFileHashes: Record<string, string>;
+      findings: FinalReviewEvidence['findings'];
+      recordedAt: string;
+    } | null;
+  };
+  visualQa: {
+    applicable: boolean;
+    evidenceLevel: EvidenceLevel;
+    carriedOver: boolean;
+    reviewerWorkerId: string;
+    revisionId: string;
+    manifestToken: string | null;
+    surface: string;
+    passed: boolean;
+    rubric: VisualQaEvidence['rubric'];
+    evidenceFileHashes: Record<string, string>;
+    findings: string[];
+    recordedAt: string;
+  } | null;
+  targetedReopen: {
+    priorManifestToken: string | null;
+    priorRevisionId: string | null;
+    targetManifestToken: string | null;
+    targetRevisionId: string | null;
+    invalidatedGates: VerificationGate[];
+    reopenedTicketIds: string[];
+    carryoverAudit: CarryoverAudit | null;
+  } | null;
+  residualRisks: ReceiptResidualRisk[];
+  unmetConditions: string[];
+}
+
+export interface BuildDeliveryReceiptInput {
+  scope: 'build' | 'standalone';
+  state: ProjectState;
+  receiptPath: string;
+  verdict: 'VERIFIED' | 'OPEN';
+  effectivePhase: ProjectPhase;
+  activeHold: ProjectHoldState | null;
+  manifest: DeliveryManifest | undefined;
+  currentWorkspace: Record<string, unknown> | null;
+  workspaceMatchesManifest: boolean | null;
+  hygieneReport: HygieneReport;
+  unmetConditions: string[];
+  proposalApproved: boolean;
+  proposalHash: string | null;
+  previewHash: string | null;
+  testsCurrent: boolean;
+  testsEvidenceFilesValid: boolean;
+  maintainerAccepted: boolean;
+  maintainerCarriedOver: boolean;
+  maintainerEvidenceFilesValid: boolean;
+  edgeCasesAccepted: boolean;
+  edgeCasesCarriedOver: boolean;
+  edgeCasesEvidenceFilesValid: boolean;
+  visualAccepted: boolean;
+  visualCarriedOver: boolean;
+  visualEvidenceFilesValid: boolean;
+  visualSurfaceUnverified: boolean;
+  tests: EndOfPhaseTestEvidence | undefined;
+  maintainerReview: FinalReviewEvidence | undefined;
+  edgeCasesReview: FinalReviewEvidence | undefined;
+  visualQa: VisualQaEvidence | undefined;
+  targetedReopenSummary: DeliveryReceipt['targetedReopen'];
+}
+
+export function buildDeliveryReceipt(input: BuildDeliveryReceiptInput): DeliveryReceipt {
+  const {
+    scope,
+    state,
+    receiptPath,
+    verdict,
+    effectivePhase,
+    activeHold,
+    manifest,
+    currentWorkspace,
+    workspaceMatchesManifest,
+    hygieneReport,
+    unmetConditions,
+    proposalApproved,
+    proposalHash,
+    previewHash,
+    testsCurrent,
+    testsEvidenceFilesValid,
+    maintainerAccepted,
+    maintainerCarriedOver,
+    maintainerEvidenceFilesValid,
+    edgeCasesAccepted,
+    edgeCasesCarriedOver,
+    edgeCasesEvidenceFilesValid,
+    visualAccepted,
+    visualCarriedOver,
+    visualEvidenceFilesValid,
+    visualSurfaceUnverified,
+    tests,
+    maintainerReview,
+    edgeCasesReview,
+    visualQa,
+    targetedReopenSummary
+  } = input;
+
+  const generatedAt = new Date().toISOString();
+  const activeReqs = state.requirements.filter((r) => r.status === 'active');
+  const nonWithdrawnTickets = state.tickets.filter((t) => t.status !== 'WITHDRAWN');
+  const integratedOrVerifiedTickets = nonWithdrawnTickets.filter(
+    (t) => t.status === 'INTEGRATED' || t.status === 'VERIFIED'
+  );
+
+  const requirementRows: ReceiptRequirementRow[] = activeReqs.map((req) => {
+    const ticketIds = nonWithdrawnTickets
+      .filter((t) => t.requirementIds.includes(req.id))
+      .map((t) => t.id);
+    const suites = testsCurrent && tests ? tests.suites : [];
+    const passingTestSuites = suites
+      .filter((s) => s.passed && s.requirementIds.includes(req.id))
+      .map((s) => s.name);
+    const failingTestSuites = suites
+      .filter((s) => !s.passed && s.requirementIds.includes(req.id))
+      .map((s) => s.name);
+    return {
+      id: req.id,
+      text: req.text,
+      status: req.status,
+      revision: req.revision,
+      ticketIds,
+      passingTestSuites,
+      failingTestSuites,
+      coveredByPassingTest: passingTestSuites.length > 0
+    };
+  });
+
+  const residualRisks: ReceiptResidualRisk[] = [];
+  for (const [sourceKey, review] of [
+    ['maintainer_review', maintainerReview],
+    ['edge_cases_review', edgeCasesReview]
+  ] as const) {
+    if (!review) {
+      continue;
+    }
+    for (const finding of review.findings) {
+      if (finding.severity !== 'blocking' && !finding.resolved) {
+        residualRisks.push({
+          source: sourceKey,
+          severity: finding.severity,
+          summary: finding.summary,
+          evidence: finding.evidence,
+          ...(finding.preconditions ? { preconditions: finding.preconditions } : {}),
+          ...(finding.executionPath ? { executionPath: finding.executionPath } : {})
+        });
+      }
+    }
+  }
+  if (visualQa && visualQa.passed && visualQa.findings.length > 0) {
+    for (const note of visualQa.findings) {
+      residualRisks.push({
+        source: 'visual_qa',
+        severity: 'notice',
+        summary: note,
+        evidence: `Visual QA surface: ${visualQa.surface}`
+      });
+    }
+  }
+  if (
+    scope === 'build' &&
+    (state.preview?.verificationMode === 'url_metadata_only' ||
+      state.preview?.verificationMode === 'inline_metadata_only')
+  ) {
+    residualRisks.push({
+      source: 'preview',
+      severity: 'notice',
+      summary: `Approved preview used ${state.preview.verificationMode} rather than verified local file bytes.`,
+      evidence: state.preview.verificationNote ?? state.preview.location
+    });
+  }
+  for (const removal of manifest?.artifactRemovals ?? []) {
+    residualRisks.push({
+      source: 'artifacts',
+      severity: 'notice',
+      summary: `Declared artifact(s) removed: ${removal.removedPaths.join(', ')}`,
+      evidence: removal.reason
+    });
+  }
+
+  let openBlockingFindingsCount = 0;
+  for (const rev of [maintainerReview, edgeCasesReview]) {
+    if (!rev) {
+      continue;
+    }
+    openBlockingFindingsCount += rev.findings.filter((f) => f.severity === 'blocking' && !f.resolved).length;
+  }
+
+  const testsEvidenceLevel: EvidenceLevel =
+    scope === 'standalone'
+      ? 'not_applicable'
+      : !tests
+        ? 'unverified'
+        : testsCurrent && testsEvidenceFilesValid
+          ? 'agent_reported'
+          : 'stale';
+
+  const maintainerEvidenceLevel: EvidenceLevel = !maintainerReview
+    ? 'unverified'
+    : maintainerAccepted && maintainerEvidenceFilesValid
+      ? maintainerCarriedOver
+        ? 'carried_over'
+        : 'agent_reported'
+      : 'stale';
+
+  const edgeCasesEvidenceLevel: EvidenceLevel = !edgeCasesReview
+    ? 'unverified'
+    : edgeCasesAccepted && edgeCasesEvidenceFilesValid
+      ? edgeCasesCarriedOver
+        ? 'carried_over'
+        : 'agent_reported'
+      : 'stale';
+
+  const visualApplicable = scope === 'standalone' ? Boolean(state.hasUi || visualQa?.applicable) : state.hasUi;
+  const visualEvidenceLevel: EvidenceLevel = !visualApplicable
+    ? 'not_applicable'
+    : !visualQa
+      ? 'unverified'
+      : visualSurfaceUnverified
+        ? 'unverified'
+        : visualAccepted && visualEvidenceFilesValid
+          ? visualCarriedOver
+            ? 'carried_over'
+            : 'agent_reported'
+          : 'stale';
+
+  const visualQaStatus: DeliveryReceipt['summary']['visualQaStatus'] = !visualApplicable
+    ? 'not_applicable'
+    : !visualQa
+      ? 'missing'
+      : visualSurfaceUnverified
+        ? 'unverified_visual'
+        : visualAccepted && visualQa.passed
+          ? 'passed'
+          : 'failed';
+
+  const checks: ReceiptCheckItem[] = [];
+
+  if (scope === 'build') {
+    checks.push({
+      id: 'proposal_approval',
+      label: 'Approved proposal hash lock',
+      status: proposalApproved ? 'pass' : 'open',
+      evidenceLevel: proposalApproved ? 'engine_verified' : proposalHash ? 'stale' : 'unverified',
+      summary: proposalApproved
+        ? `Locked to approved proposalHash ${proposalHash}`
+        : 'No active, non-invalidated approved proposal.'
+    });
+
+    const previewMode = state.preview?.verificationMode ?? null;
+    checks.push({
+      id: 'preview_integrity',
+      label: 'Preview integrity',
+      status: state.preview ? 'pass' : state.config.requireVisualPreview ? 'open' : 'not_applicable',
+      evidenceLevel: !state.preview
+        ? state.config.requireVisualPreview
+          ? 'unverified'
+          : 'not_applicable'
+        : previewMode === 'file_bytes'
+          ? 'engine_verified'
+          : 'agent_reported',
+      summary: state.preview
+        ? `${state.preview.kind} (${previewMode ?? 'verified'}) hash ${state.preview.contentHash}`
+        : 'No preview recorded.'
+    });
+  }
+
+  checks.push({
+    id: 'workspace_digest',
+    label: 'Live workspace & execution-bit digest',
+    status: !manifest ? 'open' : workspaceMatchesManifest ? 'pass' : 'fail',
+    evidenceLevel: !manifest ? 'unverified' : workspaceMatchesManifest ? 'engine_verified' : 'stale',
+    summary: !manifest
+      ? 'No deliveryManifest recorded.'
+      : workspaceMatchesManifest
+        ? `Live workspace matches ${manifest.revisionId} (${manifest.manifestToken ?? 'no-token'})`
+        : 'Live workspace digest drifted from recorded deliveryManifest.'
+  });
+
+  const artifactPaths = manifest?.artifactPaths ?? [];
+  const artifactIssues = Array.isArray(currentWorkspace?.artifactIssues)
+    ? (currentWorkspace.artifactIssues as unknown[])
+    : [];
+  checks.push({
+    id: 'artifact_integrity',
+    label: 'Declared delivery artifacts',
+    status:
+      artifactPaths.length === 0
+        ? 'not_applicable'
+        : workspaceMatchesManifest && artifactIssues.length === 0
+          ? 'pass'
+          : 'fail',
+    evidenceLevel:
+      artifactPaths.length === 0
+        ? 'not_applicable'
+        : workspaceMatchesManifest && artifactIssues.length === 0
+          ? 'engine_verified'
+          : 'stale',
+    summary:
+      artifactPaths.length === 0
+        ? 'No external/build artifactPaths declared.'
+        : `${artifactPaths.length} declared artifact(s), digest ${manifest?.artifactDigest ?? 'none'}`
+  });
+
+  checks.push({
+    id: 'code_hygiene',
+    label: 'Diff-only comment & repo hygiene',
+    status: hygieneReport.passed ? 'pass' : 'fail',
+    evidenceLevel: 'engine_verified',
+    summary: hygieneReport.passed
+      ? `Scanned ${hygieneReport.scannedFiles} file(s), 0 stray comments, 0 duplicate repo dirs`
+      : `${hygieneReport.commentViolations.length} comment violation(s), ${hygieneReport.duplicateRepoDirs.length} duplicate repo dir(s)`
+  });
+
+  const independenceUnmet = unmetConditions.filter((c) => /distinct|independent|author|integrator/i.test(c));
+  checks.push({
+    id: 'worker_independence',
+    label: 'Contributor & reviewer distinctness',
+    status: independenceUnmet.length === 0 ? 'pass' : 'fail',
+    evidenceLevel: 'engine_verified',
+    summary:
+      independenceUnmet.length === 0
+        ? 'Pairwise distinct host-reported worker IDs enforced across contributors, QA, tester, and reviewers.'
+        : independenceUnmet[0] ?? 'Worker independence check failed.',
+    details: { identityBasis: 'host_reported_worker_ids' }
+  });
+
+  if (scope === 'build') {
+    checks.push({
+      id: 'targeted_carryover',
+      label: 'Targeted carryover file-diff audit',
+      status: !targetedReopenSummary
+        ? 'not_applicable'
+        : targetedReopenSummary.carryoverAudit?.carryoverRevoked
+          ? 'open'
+          : 'pass',
+      evidenceLevel: !targetedReopenSummary
+        ? 'not_applicable'
+        : targetedReopenSummary.carryoverAudit?.carryoverRevoked
+          ? 'stale'
+          : 'engine_verified',
+      summary: !targetedReopenSummary
+        ? 'No targeted reopen carryover active.'
+        : targetedReopenSummary.carryoverAudit?.carryoverRevoked
+          ? targetedReopenSummary.carryoverAudit.reasons.join(' ')
+          : `Validated carryover from ${targetedReopenSummary.priorRevisionId ?? 'prior'} -> ${targetedReopenSummary.targetRevisionId ?? 'pending'} (invalidated: ${targetedReopenSummary.invalidatedGates.join(', ')})`
+    });
+
+    checks.push({
+      id: 'end_of_phase_tests',
+      label: 'End-of-phase high-value tests',
+      status: testsCurrent && tests?.passed ? 'pass' : tests ? 'fail' : 'open',
+      evidenceLevel: testsEvidenceLevel,
+      summary:
+        testsCurrent && tests
+          ? `${tests.suites.filter((s) => s.passed).length}/${tests.suites.length} suite(s) passed (tester: ${tests.testerWorkerId})`
+          : tests
+            ? 'Recorded test evidence is stale for the current manifest.'
+            : 'End-of-phase high-value tests not yet recorded.'
+    });
+  }
+
+  checks.push({
+    id: 'maintainer_review',
+    label: 'Independent Maintainer review',
+    status:
+      maintainerAccepted && maintainerReview?.verdict === 'approve'
+        ? 'pass'
+        : maintainerReview
+          ? 'fail'
+          : 'open',
+    evidenceLevel: maintainerEvidenceLevel,
+    summary:
+      maintainerAccepted && maintainerReview
+        ? `${maintainerReview.verdict} by ${maintainerReview.reviewerWorkerId}${maintainerCarriedOver ? ' (carried over across pure visual diff)' : ''}`
+        : maintainerReview
+          ? 'Maintainer review is stale or invalidated for current manifest.'
+          : 'Maintainer review not yet recorded.'
+  });
+
+  checks.push({
+    id: 'edge_cases_review',
+    label: 'Independent Edge-Case discovery review',
+    status:
+      edgeCasesAccepted && edgeCasesReview?.verdict === 'approve'
+        ? 'pass'
+        : edgeCasesReview
+          ? 'fail'
+          : 'open',
+    evidenceLevel: edgeCasesEvidenceLevel,
+    summary:
+      edgeCasesAccepted && edgeCasesReview
+        ? `${edgeCasesReview.verdict} by ${edgeCasesReview.reviewerWorkerId}${edgeCasesCarriedOver ? ' (carried over across pure visual diff)' : ''}`
+        : edgeCasesReview
+          ? 'Edge-case review is stale or invalidated for current manifest.'
+          : 'Edge-case review not yet recorded.'
+  });
+
+  checks.push({
+    id: 'visual_qa',
+    label: 'Running-app Visual UX/UI inspection',
+    status: !visualApplicable
+      ? 'not_applicable'
+      : visualAccepted && visualQa?.passed
+        ? 'pass'
+        : visualQa
+          ? 'fail'
+          : 'open',
+    evidenceLevel: visualEvidenceLevel,
+    summary: !visualApplicable
+      ? 'Not applicable (hasUi=false).'
+      : visualSurfaceUnverified
+        ? `Explicitly unverified (${visualQa?.surface ?? 'UNVERIFIED_VISUAL'}).`
+        : visualAccepted && visualQa
+          ? `${visualQa.passed ? 'passed' : 'failed'} on ${visualQa.surface} by ${visualQa.reviewerWorkerId}`
+          : visualQa
+            ? 'Visual QA evidence is stale for current manifest.'
+            : 'Visual UX/UI inspection not yet recorded.'
+  });
+
+  const reviewsApproved =
+    (maintainerAccepted && maintainerReview?.verdict === 'approve' ? 1 : 0) +
+    (edgeCasesAccepted && edgeCasesReview?.verdict === 'approve' ? 1 : 0);
+
+  return {
+    schemaVersion: 1,
+    generatedAt,
+    scope,
+    projectId: state.projectId,
+    runId: state.runId ?? null,
+    workspacePath: state.workspacePath,
+    assignmentType: state.assignmentType,
+    workflowMode: state.workflowMode ?? 'full',
+    hasUi: state.hasUi,
+    verdict,
+    phase: effectivePhase,
+    holdState: activeHold,
+    receiptPath,
+    summary: {
+      requirementsTotal: activeReqs.length,
+      requirementsCoveredByTickets: requirementRows.filter((r) => r.ticketIds.length > 0).length,
+      requirementsVerifiedByPassingTests: requirementRows.filter((r) => r.coveredByPassingTest).length,
+      ticketsTotal: nonWithdrawnTickets.length,
+      ticketsIntegratedOrVerified: integratedOrVerifiedTickets.length,
+      changedFilesCount: manifest?.changedFiles.length ?? 0,
+      artifactsCount: artifactPaths.length,
+      testSuitesTotal: testsCurrent && tests ? tests.suites.length : 0,
+      testSuitesPassed: testsCurrent && tests ? tests.suites.filter((s) => s.passed).length : 0,
+      reviewsApproved,
+      reviewsRequired: 2,
+      visualQaStatus,
+      openBlockingFindingsCount,
+      residualRisksCount: residualRisks.length,
+      unmetConditionsCount: unmetConditions.length
+    },
+    checks,
+    integrity: {
+      proposalHash,
+      proposalApproved,
+      previewHash,
+      previewContentHash: state.preview?.contentHash ?? null,
+      previewVerificationMode: state.preview?.verificationMode ?? null,
+      revisionId: manifest?.revisionId ?? null,
+      manifestToken: manifest?.manifestToken ?? null,
+      gitHead: manifest?.gitHead ?? null,
+      workspaceDigest: manifest?.workspaceDigest ?? null,
+      currentWorkspaceDigest:
+        typeof currentWorkspace?.currentDigest === 'string' ? currentWorkspace.currentDigest : null,
+      workspaceMatchesManifest,
+      artifactDigest: manifest?.artifactDigest ?? null,
+      artifactPaths: [...artifactPaths],
+      artifactHashes: { ...(manifest?.artifactHashes ?? {}) },
+      artifactRemovals: [...(manifest?.artifactRemovals ?? [])],
+      changedFiles: [...(manifest?.changedFiles ?? [])],
+      hygienePassed: hygieneReport.passed,
+      commentViolationsCount: hygieneReport.commentViolations.length,
+      duplicateRepoDirs: [...hygieneReport.duplicateRepoDirs],
+      diskDeltaMb: hygieneReport.diskDeltaMb
+    },
+    requirements: requirementRows,
+    tests: tests
+      ? {
+          evidenceLevel: testsEvidenceLevel,
+          testerWorkerId: tests.testerWorkerId,
+          revisionId: tests.revisionId,
+          manifestToken: tests.manifestToken ?? null,
+          passed: tests.passed,
+          summary: tests.summary,
+          recordedAt: tests.recordedAt,
+          evidenceFileHashes: { ...(tests.evidenceFileHashes ?? {}) },
+          suites: tests.suites
+        }
+      : null,
+    reviews: {
+      maintainer: maintainerReview
+        ? {
+            evidenceLevel: maintainerEvidenceLevel,
+            carriedOver: maintainerCarriedOver,
+            reviewerWorkerId: maintainerReview.reviewerWorkerId,
+            revisionId: maintainerReview.revisionId,
+            manifestToken: maintainerReview.manifestToken ?? null,
+            verdict: maintainerReview.verdict,
+            evidenceFileHashes: { ...(maintainerReview.evidenceFileHashes ?? {}) },
+            findings: maintainerReview.findings,
+            recordedAt: maintainerReview.recordedAt
+          }
+        : null,
+      edge_cases: edgeCasesReview
+        ? {
+            evidenceLevel: edgeCasesEvidenceLevel,
+            carriedOver: edgeCasesCarriedOver,
+            reviewerWorkerId: edgeCasesReview.reviewerWorkerId,
+            revisionId: edgeCasesReview.revisionId,
+            manifestToken: edgeCasesReview.manifestToken ?? null,
+            verdict: edgeCasesReview.verdict,
+            evidenceFileHashes: { ...(edgeCasesReview.evidenceFileHashes ?? {}) },
+            findings: edgeCasesReview.findings,
+            recordedAt: edgeCasesReview.recordedAt
+          }
+        : null
+    },
+    visualQa: visualQa
+      ? {
+          applicable: visualQa.applicable,
+          evidenceLevel: visualEvidenceLevel,
+          carriedOver: visualCarriedOver,
+          reviewerWorkerId: visualQa.reviewerWorkerId,
+          revisionId: visualQa.revisionId,
+          manifestToken: visualQa.manifestToken ?? null,
+          surface: visualQa.surface,
+          passed: visualQa.passed,
+          rubric: visualQa.rubric,
+          evidenceFileHashes: { ...(visualQa.evidenceFileHashes ?? {}) },
+          findings: visualQa.findings,
+          recordedAt: visualQa.recordedAt
+        }
+      : null,
+    targetedReopen: targetedReopenSummary,
+    residualRisks,
+    unmetConditions: [...unmetConditions]
+  };
+}
+
+function escapeCell(value: string): string {
+  return value.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+}
+
+export function renderDeliveryReceiptMarkdown(receipt: DeliveryReceipt): string {
+  const lines: string[] = [
+    '# Secondnature Delivery Receipt',
+    '',
+    `- Verdict: \`${receipt.verdict}\``,
+    `- Phase: \`${receipt.phase}\``,
+    `- Scope: \`${receipt.scope}\``,
+    `- Assignment: \`${receipt.assignmentType}\` (Workflow: \`${receipt.workflowMode}\`, UI: \`${receipt.hasUi ? 'yes' : 'no'}\`)`,
+    `- Project ID: \`${receipt.projectId}\`${receipt.runId ? ` · Run ID: \`${receipt.runId}\`` : ''}`,
+    `- Workspace: \`${receipt.workspacePath}\``,
+    `- Generated: \`${receipt.generatedAt}\``,
+    ...(receipt.holdState ? [`- Active Hold: \`${receipt.holdState.reason}\``] : []),
+    '',
+    '## Verification Matrix',
+    '',
+    '| Verification | Status | Evidence Level | Summary |',
+    '| --- | --- | --- | --- |'
+  ];
+
+  for (const check of receipt.checks) {
+    lines.push(
+      `| ${escapeCell(check.label)} | \`${check.status}\` | \`${check.evidenceLevel}\` | ${escapeCell(check.summary)} |`
+    );
+  }
+
+  lines.push(
+    '',
+    '## Integrity Digests',
+    '',
+    `- Revision ID: \`${receipt.integrity.revisionId ?? 'none'}\``,
+    `- Manifest Token: \`${receipt.integrity.manifestToken ?? 'none'}\``,
+    `- Proposal Hash: \`${receipt.integrity.proposalHash ?? 'none'}\` (approved: \`${receipt.integrity.proposalApproved ? 'yes' : 'no'}\`)`,
+    `- Preview Hash: \`${receipt.integrity.previewHash ?? 'none'}\` (mode: \`${receipt.integrity.previewVerificationMode ?? 'none'}\`)`,
+    `- Workspace Digest: \`${receipt.integrity.workspaceDigest ?? 'none'}\` (matches live: \`${receipt.integrity.workspaceMatchesManifest === null ? 'unknown' : receipt.integrity.workspaceMatchesManifest ? 'yes' : 'no'}\`)`,
+    `- Artifact Digest: \`${receipt.integrity.artifactDigest ?? 'none'}\` (${receipt.integrity.artifactPaths.length} artifact(s))`,
+    `- Changed Files (${receipt.integrity.changedFiles.length}): ${receipt.integrity.changedFiles.length > 0 ? receipt.integrity.changedFiles.map((f) => `\`${f}\``).join(', ') : '_none_'}`
+  );
+
+  if (receipt.requirements.length > 0) {
+    lines.push(
+      '',
+      '## Requirement Traceability',
+      '',
+      '| Requirement | Tickets | Passing Test Suites | Verified |',
+      '| --- | --- | --- | --- |'
+    );
+    for (const row of receipt.requirements) {
+      lines.push(
+        `| \`${row.id}\` ${escapeCell(row.text)} | ${row.ticketIds.length > 0 ? row.ticketIds.map((id) => `\`${id}\``).join(', ') : '_none_'} | ${row.passingTestSuites.length > 0 ? row.passingTestSuites.map((s) => escapeCell(s)).join(', ') : '_none_'} | \`${row.coveredByPassingTest ? 'yes' : 'no'}\` |`
+      );
+    }
+  }
+
+  lines.push('', '## Residual Risks', '');
+  if (receipt.residualRisks.length === 0) {
+    lines.push('_None recorded._');
+  } else {
+    for (const risk of receipt.residualRisks) {
+      lines.push(`- **[${risk.source} · ${risk.severity}]** ${risk.summary} — ${risk.evidence}`);
+    }
+  }
+
+  lines.push('', '## Open Blockers & Unverified Behavior', '');
+  if (receipt.unmetConditions.length === 0) {
+    lines.push('_None. All required delivery gates satisfied._');
+  } else {
+    for (const cond of receipt.unmetConditions) {
+      lines.push(`- ${cond}`);
+    }
+  }
+
+  return `${lines.join('\n').trimEnd()}\n`;
+}

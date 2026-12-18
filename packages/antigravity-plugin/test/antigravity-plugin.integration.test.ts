@@ -38,8 +38,10 @@ const REPO_ROOT = path.resolve(import.meta.dirname, '../../../..');
 const ANTIGRAVITY_PKG_ROOT = path.join(REPO_ROOT, 'packages', 'antigravity-plugin');
 const CLI_BIN = path.join(ANTIGRAVITY_PKG_ROOT, 'dist', 'cli.js');
 const EXPECTED_TOOLS = [
+  'sn_delivery_receipt',
   'sn_plan_finalize',
   'sn_plan_submit',
+  'sn_project_control',
   'sn_project_init',
   'sn_project_status',
   'sn_proposal_approve',
@@ -132,7 +134,7 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
     const temp = makeTempRoot('sn-agy-bundle-');
     try {
       const result = buildAntigravityBundle({ outputDir: temp.dir });
-      assert.equal(result.version, '0.1.3');
+      assert.equal(result.version, '0.1.4');
       assert.deepEqual(result.skills, [...EXPECTED_SKILL_NAMES]);
       assert.deepEqual(result.agents, EXPECTED_AGENTS);
       assert.equal(result.agents.length, 14);
@@ -151,7 +153,7 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
       assert.equal(pluginJson.$schema, PLUGIN_SCHEMA_URL);
       assert.equal(pluginJson.name, PLUGIN_NAME);
       assert.equal(pluginJson.displayName, 'Secondnature');
-      assert.equal(pluginJson.version, '0.1.3');
+      assert.equal(pluginJson.version, '0.1.4');
       assert.equal(pluginJson.logo, PLUGIN_LOGO);
       assert.equal(pluginJson.license, 'MIT');
       assert.equal(pluginJson.homepage, 'https://secondnature.dev');
@@ -277,20 +279,27 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
         const names = listed.tools.map((tool) => tool.name).sort();
         assert.deepEqual(names, EXPECTED_TOOLS);
 
+        const readOnlyTools = new Set(['sn_project_status', 'sn_delivery_receipt']);
         for (const tool of listed.tools) {
           assert.ok(tool.annotations, `Expected MCP annotations on tool ${tool.name}`);
-          assert.equal(tool.annotations.readOnlyHint, false, `${tool.name} readOnlyHint`);
-          assert.equal(
-            tool.annotations.destructiveHint,
-            tool.name !== 'sn_ticket_claim',
-            `${tool.name} destructiveHint`
-          );
           assert.equal(tool.annotations.openWorldHint, false, `${tool.name} openWorldHint`);
-          assert.equal(
-            tool.annotations.idempotentHint,
-            tool.name === 'sn_ticket_upsert',
-            `${tool.name} idempotentHint`
-          );
+          if (readOnlyTools.has(tool.name)) {
+            assert.equal(tool.annotations.readOnlyHint, true, `${tool.name} readOnlyHint`);
+            assert.equal(tool.annotations.destructiveHint, false, `${tool.name} destructiveHint`);
+            assert.equal(tool.annotations.idempotentHint, true, `${tool.name} idempotentHint`);
+          } else {
+            assert.equal(tool.annotations.readOnlyHint, false, `${tool.name} readOnlyHint`);
+            assert.equal(
+              tool.annotations.destructiveHint,
+              tool.name !== 'sn_ticket_claim',
+              `${tool.name} destructiveHint`
+            );
+            assert.equal(
+              tool.annotations.idempotentHint,
+              tool.name === 'sn_ticket_upsert',
+              `${tool.name} idempotentHint`
+            );
+          }
         }
 
         const listedResources = await client.listResources();
@@ -351,6 +360,7 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
           decisions: string;
           plan: string;
           tasks: string;
+          receipt: string;
           previewsDir: string;
         };
         assert.deepEqual(initRecordPaths, {
@@ -358,6 +368,7 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
           decisions: projectPaths.decisionsPath,
           plan: projectPaths.planPath,
           tasks: projectPaths.tasksPath,
+          receipt: projectPaths.receiptPath,
           previewsDir: projectPaths.previewsDir
         });
         assert.equal(fs.existsSync(initRecordPaths.previewsDir), true);
@@ -1410,7 +1421,7 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
       });
       const bundleV2 = buildAntigravityBundle({
         outputDir: path.join(temp.dir, 'b-v2'),
-        version: '0.1.3',
+        version: '0.1.4',
         runAgyValidate: false
       });
 
@@ -1514,7 +1525,7 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
         bundleDir: bundleV2.pluginDir,
         runAgyValidate: false
       });
-      assert.equal(symHomeInstall.version, '0.1.3');
+      assert.equal(symHomeInstall.version, '0.1.4');
       assert.equal(runDoctor({ mode: 'global', targetDir: symlinkedHome, runAgyValidate: false }).status, 'available');
 
       const symSegHost = path.join(temp.dir, 'sym-seg-host');
@@ -1591,11 +1602,11 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
             bundleDir: bundleV2.pluginDir,
             runAgyValidate: false
           });
-          assert.equal(upgraded.version, '0.1.3');
+          assert.equal(upgraded.version, '0.1.4');
           const installedManifest = JSON.parse(
             fs.readFileSync(path.join(upgraded.pluginDir, 'plugin.json'), 'utf8')
           ) as { version: string };
-          assert.equal(installedManifest.version, '0.1.3');
+          assert.equal(installedManifest.version, '0.1.4');
         } finally {
           const pluginsParent = path.dirname(v1Installed.pluginDir);
           for (const entry of fs.readdirSync(pluginsParent)) {

@@ -1461,7 +1461,7 @@ export function normalizeRepoPath(workspacePath: string, inputPath: string): str
   return relative.replace(/\/+$/, '');
 }
 
-function hashWorkspacePathForDigest(targetPath: string): string {
+export function hashWorkspacePathForDigest(targetPath: string): string {
   let lstat: fs.Stats;
   try {
     lstat = fs.lstatSync(targetPath);
@@ -1836,6 +1836,57 @@ function hashDeclaredChangedPaths(workspacePath: string, rawPaths: string[]): Re
   return sorted;
 }
 
+export function diffGitTrees(
+  gitWorktreeRoot: string,
+  priorHeadTree: string | undefined,
+  currentHeadTree: string | undefined
+): { ok: boolean; paths: string[]; reason?: string } {
+  if (priorHeadTree === currentHeadTree) {
+    return { ok: true, paths: [] };
+  }
+  if (priorHeadTree && currentHeadTree) {
+    const res = runGitDetailed(gitWorktreeRoot, [
+      '-c',
+      'core.quotepath=false',
+      'diff-tree',
+      '-r',
+      '--no-commit-id',
+      '--name-only',
+      '--no-renames',
+      '-z',
+      priorHeadTree,
+      currentHeadTree
+    ]);
+    if (!res.ok) {
+      return { ok: false, paths: [], reason: res.stderr.trim() || 'git diff-tree failed' };
+    }
+    return {
+      ok: true,
+      paths: res.stdout.split('\0').filter((entry) => entry.length > 0)
+    };
+  }
+  const treeRef = currentHeadTree ?? priorHeadTree;
+  if (!treeRef) {
+    return { ok: true, paths: [] };
+  }
+  const res = runGitDetailed(gitWorktreeRoot, [
+    '-c',
+    'core.quotepath=false',
+    'ls-tree',
+    '-r',
+    '--name-only',
+    '-z',
+    treeRef
+  ]);
+  if (!res.ok) {
+    return { ok: false, paths: [], reason: res.stderr.trim() || 'git ls-tree failed' };
+  }
+  return {
+    ok: true,
+    paths: res.stdout.split('\0').filter((entry) => entry.length > 0)
+  };
+}
+
 export function captureDeliverySnapshot(
   workspacePath: string,
   changedFiles: string[] = [],
@@ -1933,10 +1984,13 @@ export function captureDeliverySnapshot(
       artifactDigest,
       isGitRepo: true,
       gitWorktreeRoot: gitCtx.topLevel,
+      workspaceSubpath: gitCtx.relPrefix,
       gitHead,
       headTree,
       dirty: dirtyPaths.length > 0,
       dirtyPaths,
+      dirtyFileHashes,
+      declaredChangedHashes,
       artifactHashes,
       artifactIssues,
       capturedAt
@@ -1958,6 +2012,8 @@ export function captureDeliverySnapshot(
     isGitRepo: false,
     dirty: false,
     dirtyPaths: [],
+    workspaceFileHashes,
+    declaredChangedHashes,
     artifactHashes,
     artifactIssues,
     capturedAt

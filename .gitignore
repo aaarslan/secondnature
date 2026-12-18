@@ -9,5 +9,7 @@ node_modules/
 dist/
 dist-test/
 dist-release/
+packages/cli/bundles/
+*.tgz
 *.tsbuildinfo
 

@@ -35,6 +35,7 @@ Every active requirement in `brief.md` must be verified by at least one passing 
      - `manifestToken`: exact `deliveryManifest.manifestToken`
      - `summary`: concise summary of test strategy, commands executed, and pass/fail counts
      - `suites`: non-empty array of `{ name, kind: "e2e" | "integration" | "regression", requirementIds: ["REQ-..."], passed, details }`
+     - `evidenceFiles` *(optional)*: existing local paths to captured test output logs outside the repository — SHA-256 hashed at capture and re-verified at `evaluate` and `sn_delivery_receipt`
 
 ## Defect Handling & Re-Verification
 

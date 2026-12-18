@@ -5,8 +5,10 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { CallToolResult, ToolAnnotations } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import {
+  deliveryReceipt,
   planFinalize,
   planSubmit,
+  projectControl,
   projectInit,
   projectStatus,
   proposalApprove,
@@ -21,7 +23,7 @@ import {
 import { SecondnatureError } from './types.js';
 
 export const SERVER_NAME = 'secondnature-core';
-export const SERVER_VERSION = '0.1.3';
+export const SERVER_VERSION = '0.1.4';
 
 function okResult(payload: Record<string, unknown>): CallToolResult {
   return {
@@ -64,6 +66,13 @@ function runSafely(fn: () => Record<string, unknown>): CallToolResult {
     return errorResult(error);
   }
 }
+
+const LOCAL_STATE_READONLY_ANNOTATIONS: ToolAnnotations = {
+  readOnlyHint: true,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false
+};
 
 const LOCAL_STATE_ADDITIVE_ANNOTATIONS: ToolAnnotations = {
   readOnlyHint: false,
@@ -189,12 +198,13 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
     {
       title: 'Initialize or attach Secondnature project',
       description:
-        'Initialize external private 4-record project state outside the workspace and containing Git worktree, preserve the verbatim user request (with optional sensitiveInputHandling="warn"|"redact"|"reject"), load SECONDNATURE.md, and snapshot git/disk baseline. Passing startNewRun=true archives the previous run; untouched identical retries or matching runRequestId are deduplicated, while calls after progress archive again.',
+        'Initialize external private 4-record project state outside the workspace and containing Git worktree, preserve the verbatim user request (default sensitiveInputHandling="reject" blocks detected credentials before writing; explicit "redact" or "warn" overrides available), load SECONDNATURE.md, and snapshot git/disk baseline. Passing startNewRun=true archives the previous run; untouched identical retries or matching runRequestId are deduplicated, while calls after progress archive again.',
       annotations: LOCAL_STATE_DESTRUCTIVE_ANNOTATIONS,
       inputSchema: {
         workspacePath: z.string().min(1),
         originalRequest: z.string().min(1),
         assignmentType: z.enum(['full_build', 'research', 'design', 'review', 'optimize']).optional(),
+        workflowMode: z.enum(['full', 'focused']).optional(),
         hasUi: z.boolean().optional(),
         startNewRun: z.boolean().optional(),
         runRequestId: z.string().min(1).optional(),
@@ -218,9 +228,24 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
   server.registerTool(
     'sn_project_status',
     {
-      title: 'Get compact project status and manage hold/lease controls',
+      title: 'Inspect compact project status (read-only)',
       description:
-        'Return compact anti-drift summary, live policy/verification/manifest inputs, and hold state. Plain calls are read-only; optional control flags can revoke leases, set or clear explicit hold states, or unblock escalated tickets.',
+        'Read-only inspection returning compact anti-drift summary, exact recordPaths (including receipt.md), live policy/verification/manifest inputs, targeted carryover audit, and hold state without modifying any file or lock.',
+      annotations: LOCAL_STATE_READONLY_ANNOTATIONS,
+      inputSchema: {
+        workspacePath: z.string().min(1),
+        dataRoot: z.string().optional()
+      }
+    },
+    async (args) => runSafely(() => projectStatus(withDefaultRoot(args)))
+  );
+
+  server.registerTool(
+    'sn_project_control',
+    {
+      title: 'Manage project holds, leases, and escalated ticket recovery',
+      description:
+        'Mutating control-plane tool to reconcile expired worker leases, release a specific lease, set or clear explicit hold states (PAUSED_USER, STOPPED_LIMIT, BLOCKED_PERMISSION), or unblock escalated tickets with explicit humanApprovalNote.',
       annotations: LOCAL_STATE_DESTRUCTIVE_ANNOTATIONS,
       inputSchema: {
         workspacePath: z.string().min(1),
@@ -233,7 +258,24 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
         dataRoot: z.string().optional()
       }
     },
-    async (args) => runSafely(() => projectStatus(withDefaultRoot(args)))
+    async (args) => runSafely(() => projectControl(withDefaultRoot(args)))
+  );
+
+  server.registerTool(
+    'sn_delivery_receipt',
+    {
+      title: 'Generate inspectable delivery receipt with evidence provenance (read-only)',
+      description:
+        'Read-only tool returning a structured JSON and Markdown delivery receipt distinguishing engine_verified digests/hygiene/carryover checks from agent_reported tests/reviews/visual inspection, plus requirement traceability, residual risks, and unmet conditions.',
+      annotations: LOCAL_STATE_READONLY_ANNOTATIONS,
+      inputSchema: {
+        workspacePath: z.string().min(1),
+        scope: z.enum(['build', 'standalone']).optional(),
+        format: z.enum(['both', 'json', 'markdown']).optional(),
+        dataRoot: z.string().optional()
+      }
+    },
+    async (args) => runSafely(() => deliveryReceipt(withDefaultRoot(args)))
   );
 
   server.registerTool(
@@ -533,7 +575,8 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
                 passed: z.boolean(),
                 details: z.string().min(1)
               })
-            )
+            ),
+            evidenceFiles: z.array(z.string().min(1)).optional()
           })
           .optional(),
         review: z
@@ -555,7 +598,8 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
                 executionPath: z.string().optional(),
                 resolved: z.boolean()
               })
-            )
+            ),
+            evidenceFiles: z.array(z.string().min(1)).optional()
           })
           .optional(),
         visualQa: z
@@ -574,7 +618,8 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
               responsiveKeyboardAccess: z.boolean(),
               responsivenessPlatformFit: z.boolean()
             }),
-            findings: z.array(z.string())
+            findings: z.array(z.string()),
+            evidenceFiles: z.array(z.string().min(1)).optional()
           })
           .optional(),
         hygieneFiles: z.array(z.string()).optional(),

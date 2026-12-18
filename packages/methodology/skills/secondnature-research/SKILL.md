@@ -18,7 +18,7 @@ Use this skill when the user specifically requests technical discovery, feasibil
 
 1. **Initialize or Attach (`sn_project_init` / `sn_project_status`):**
    - If the workspace already has an active or pending build, inspect it with `sn_project_status` first; do not disturb active worker leases, proposal approval, or build phase.
-   - Otherwise call `sn_project_init` with `workspacePath`, verbatim `originalRequest`, `assignmentType: "research"`, and `hasUi: false` (or `true` if researching a UI product), warning before persisting pasted secrets and offering `sensitiveInputHandling: "redact" | "reject"` when appropriate.
+   - Otherwise call `sn_project_init` with `workspacePath`, verbatim `originalRequest`, `assignmentType: "research"`, and `hasUi: false` (or `true` if researching a UI product); detected credentials are rejected before persistence by default (`sensitiveInputHandling: "reject"`; explicit `"redact"` masks detected secrets).
 2. **Delegate Clean Discovery (`researcher`):**
    - Inspect permitted workspace structure, existing conventions, installed runtimes/tooling, uncommitted changes, and missing prerequisites.
    - Compare 2-3 viable approaches against the user's stated constraints, maintenance cost, privacy/security posture, and licensing.
