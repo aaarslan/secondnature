@@ -50,6 +50,8 @@ interface InstallLayout {
   pluginDir: string;
   legacyPluginDir?: string;
   codexAgentsDir: string;
+  codexAgentsStopDir: string;
+  effectiveCodexHome?: string;
   marketplaceRelativePluginPath: string;
 }
 
@@ -183,6 +185,9 @@ function resolveInstallLayout(mode: InstallMode, targetDir?: string): InstallLay
   const resolvedTarget = path.resolve(targetDir ?? (mode === 'personal' ? os.homedir() : process.cwd()));
   const agentsPluginsDir = path.join(resolvedTarget, '.agents', 'plugins');
   const codexPluginsDir = path.join(resolvedTarget, '.codex', 'plugins');
+  const envCodexHome = process.env.CODEX_HOME?.trim()
+    ? path.resolve(process.env.CODEX_HOME.trim())
+    : undefined;
   if (mode === 'repo') {
     const targetIsHome = resolveComparablePath(resolvedTarget) === resolveComparablePath(os.homedir());
     return {
@@ -193,16 +198,22 @@ function resolveInstallLayout(mode: InstallMode, targetDir?: string): InstallLay
       pluginDir: path.join(codexPluginsDir, PLUGIN_NAME),
       ...(targetIsHome ? {} : { legacyPluginDir: path.join(agentsPluginsDir, PLUGIN_NAME) }),
       codexAgentsDir: path.join(resolvedTarget, '.codex', 'agents'),
+      codexAgentsStopDir: resolvedTarget,
+      ...(envCodexHome ? { effectiveCodexHome: envCodexHome } : {}),
       marketplaceRelativePluginPath: `./.codex/plugins/${PLUGIN_NAME}`
     };
   }
+  const useEnvCodexHome = !targetDir && envCodexHome !== undefined;
+  const effectiveCodexHome = useEnvCodexHome ? envCodexHome : path.join(resolvedTarget, '.codex');
   return {
     mode,
     targetDir: resolvedTarget,
     agentsPluginsDir,
     marketplacePath: path.join(agentsPluginsDir, 'marketplace.json'),
     pluginDir: path.join(agentsPluginsDir, PLUGIN_NAME),
-    codexAgentsDir: path.join(resolvedTarget, '.codex', 'agents'),
+    codexAgentsDir: path.join(effectiveCodexHome, 'agents'),
+    codexAgentsStopDir: useEnvCodexHome ? effectiveCodexHome : resolvedTarget,
+    effectiveCodexHome,
     marketplaceRelativePluginPath: `./.agents/plugins/${PLUGIN_NAME}`
   };
 }
@@ -328,7 +339,7 @@ function preflightInstallDestinations(
   }
 
   if (willSyncAgents) {
-    assertCreatableDirectoryPath(layout.codexAgentsDir, layout.targetDir, 'Codex agents directory');
+    assertCreatableDirectoryPath(layout.codexAgentsDir, layout.codexAgentsStopDir, 'Codex agents directory');
     const templatesDir = path.join(bundleDir, 'agent-templates');
     if (isRegularDirectoryNoFollow(templatesDir) && isRegularDirectoryNoFollow(layout.codexAgentsDir)) {
       for (const name of fs.readdirSync(templatesDir).filter((n) => n.endsWith('.toml'))) {
@@ -1457,6 +1468,33 @@ export function installCodexPlugin(options: InstallOptions): InstallResult {
   };
 }
 
+function compareSemver(a: string | undefined, b: string | undefined): number | undefined {
+  if (!a || !b) {
+    return undefined;
+  }
+  const parse = (raw: string): number[] | undefined => {
+    const match = raw.trim().match(/^(\d+)\.(\d+)\.(\d+)/);
+    if (!match) {
+      return undefined;
+    }
+    return [Number(match[1]), Number(match[2]), Number(match[3])];
+  };
+  const pa = parse(a);
+  const pb = parse(b);
+  if (!pa || !pb) {
+    return undefined;
+  }
+  for (let i = 0; i < 3; i += 1) {
+    if (pa[i]! !== pb[i]!) {
+      return pa[i]! < pb[i]! ? -1 : 1;
+    }
+  }
+  if (a === b) {
+    return 0;
+  }
+  return a < b ? -1 : 1;
+}
+
 export function upgradeCodexPlugin(options: UpgradeOptions): UpgradeResult {
   const layout = resolveInstallLayout(options.mode, options.targetDir);
   const bundleDir = path.resolve(options.bundleDir ?? getDefaultBundlePluginDir());
@@ -1600,6 +1638,22 @@ export function upgradeCodexPlugin(options: UpgradeOptions): UpgradeResult {
     }
   );
 
+  const semverDelta = compareSemver(validation.version, previousVersion);
+  const versionChange: UpgradeResult['versionChange'] =
+    semverDelta === undefined
+      ? undefined
+      : semverDelta < 0
+        ? 'downgrade'
+        : semverDelta > 0
+          ? 'upgrade'
+          : 'reinstall';
+  const upgradeWarnings: string[] = [];
+  if (versionChange === 'downgrade' && previousVersion) {
+    upgradeWarnings.push(
+      `Bundle version ${validation.version} is older than previously installed version ${previousVersion}; a downgrade was performed.`
+    );
+  }
+
   return {
     action: 'upgrade',
     mode: layout.mode,
@@ -1609,6 +1663,8 @@ export function upgradeCodexPlugin(options: UpgradeOptions): UpgradeResult {
     marketplaceName: marketplaceUpdate.marketplaceName,
     previousVersion,
     version: validation.version,
+    ...(versionChange ? { versionChange } : {}),
+    ...(upgradeWarnings.length > 0 ? { warnings: upgradeWarnings } : {}),
     upgradedAgents,
     skippedAgents,
     agentConflicts,
@@ -1623,7 +1679,7 @@ export function uninstallCodexPlugin(options: UninstallOptions): UninstallResult
   assertCreatableDirectoryPath(path.dirname(layout.pluginDir), layout.targetDir, 'plugin parent');
   assertCreatableDirectoryPath(layout.agentsPluginsDir, layout.targetDir, 'marketplace parent');
   if (options.withAgents) {
-    assertCreatableDirectoryPath(layout.codexAgentsDir, layout.targetDir, 'Codex agents directory');
+    assertCreatableDirectoryPath(layout.codexAgentsDir, layout.codexAgentsStopDir, 'Codex agents directory');
   }
 
   const existingMarketplace = readExistingMarketplace(layout.marketplacePath);
@@ -1989,6 +2045,81 @@ function parseCodexApprovalConfig(
   return topLevelApprovalPolicy;
 }
 
+function inspectStaleLocalMarketplaces(configPath: string | undefined): string[] {
+  if (!configPath || !isRegularFileNoFollow(configPath)) {
+    return [];
+  }
+  let raw: string;
+  try {
+    raw = fs.readFileSync(configPath, 'utf8');
+  } catch {
+    return [];
+  }
+  const entries = new Map<string, { sourceType?: string; source?: string }>();
+  let currentName: string | undefined;
+  for (const rawLine of raw.split(/\r?\n/)) {
+    const line = stripTomlComment(rawLine).trim();
+    if (!line) {
+      continue;
+    }
+    if (line.startsWith('[') && line.endsWith(']')) {
+      const header = line.slice(1, -1).trim();
+      const headerSegments = parseTomlKey(header);
+      if (headerSegments.length === 2 && headerSegments[0] === 'marketplaces' && headerSegments[1]) {
+        currentName = headerSegments[1];
+        if (!entries.has(currentName)) {
+          entries.set(currentName, {});
+        }
+      } else {
+        currentName = undefined;
+      }
+      continue;
+    }
+    if (!currentName) {
+      continue;
+    }
+    const eqIndex = line.indexOf('=');
+    if (eqIndex <= 0) {
+      continue;
+    }
+    const keySegments = parseTomlKey(line.slice(0, eqIndex).trim());
+    const val = parseTomlStringValue(line.slice(eqIndex + 1).trim());
+    const entry = entries.get(currentName);
+    if (!entry || val === undefined || keySegments.length !== 1) {
+      continue;
+    }
+    if (keySegments[0] === 'source_type') {
+      entry.sourceType = val;
+    } else if (keySegments[0] === 'source') {
+      entry.source = val;
+    }
+  }
+  const warnings: string[] = [];
+  for (const [name, entry] of entries) {
+    if (entry.sourceType !== 'local' || !entry.source) {
+      continue;
+    }
+    const manifestPath = path.join(entry.source, '.agents', 'plugins', 'marketplace.json');
+    if (!pathEntryExistsNoFollow(manifestPath)) {
+      warnings.push(
+        `Registered local Codex marketplace "${name}" points to "${entry.source}", which is missing .agents/plugins/marketplace.json. Run "codex plugin marketplace remove ${name}" only if that dedicated marketplace is no longer used.`
+      );
+    }
+  }
+  return warnings;
+}
+
+function parseTomlStringValue(rawValue: string): string | undefined {
+  const trimmed = rawValue.trim();
+  if (trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2) {
+    return trimmed.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+  }
+  if (trimmed.startsWith("'") && trimmed.endsWith("'") && trimmed.length >= 2) {
+    return trimmed.slice(1, -1);
+  }
+  return undefined;
+}
+
 function inspectCodexHostApprovalPolicy(options: {
   destructiveTools?: string[];
   mode?: InstallMode;
@@ -2087,9 +2218,10 @@ function inspectCodexHostApprovalPolicy(options: {
     };
   }
 
+  const destructiveCount = options.destructiveTools?.length ?? 9;
   const detail = observedConfigPath
-    ? `Inspected ${observedConfigPath} (read-only): no blocking top-level approval_policy="never" detected. Local install checks do not verify Codex runtime MCP approvals: 11 mutating sn_* tools declare destructiveHint=true (interactive Codex prompts on use; non-interactive codex exec requires --approve-for-me or ${approvalSnippet} in Codex config.toml).`
-    : `Local install and stdio server checks do not verify Codex runtime MCP approvals. Eleven mutating sn_* tools declare destructiveHint=true: interactive Codex prompts on use; non-interactive codex exec requires --approve-for-me or ${approvalSnippet} in Codex config.toml (approval_policy="never" without tool approval rejects mutating sn_* calls).`;
+    ? `Inspected ${observedConfigPath} (read-only): no blocking top-level approval_policy="never" detected. Local install checks do not verify Codex runtime MCP approvals: ${destructiveCount} mutating sn_* tools declare destructiveHint=true (2 read-only and 7 strictly additive tools declare destructiveHint=false and auto-approve under mode="auto"; interactive Codex prompts on destructive tools; non-interactive codex exec requires --approve-for-me or ${approvalSnippet} in Codex config.toml).`
+    : `Local install and stdio server checks do not verify Codex runtime MCP approvals. ${destructiveCount} mutating sn_* tools declare destructiveHint=true (2 read-only and 7 strictly additive tools declare destructiveHint=false and auto-approve under mode="auto"): interactive Codex prompts on destructive tools; non-interactive codex exec requires --approve-for-me or ${approvalSnippet} in Codex config.toml (approval_policy="never" without tool approval rejects destructive sn_* calls).`;
 
   return {
     check: { name: 'host-approval-policy', passed: true, detail },
@@ -2502,6 +2634,23 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
     layout.codexAgentsDir,
     existingRecord?.installedAgents ?? []
   );
+  const trackedAgentCount = existingRecord?.installedAgents.length ?? 0;
+  if (trackedAgentCount > 0) {
+    const missingAgents = (existingRecord?.installedAgents ?? [])
+      .map((rec) => rec.filename)
+      .filter((filename) => !installedAgents.includes(filename));
+    checks.push({
+      name: 'agent-roles-dir',
+      passed: missingAgents.length === 0,
+      detail:
+        missingAgents.length === 0
+          ? `${installedAgents.length} role definition(s) verified in ${layout.codexAgentsDir}`
+          : `Missing ${missingAgents.length} tracked role definition(s) in ${layout.codexAgentsDir}: ${missingAgents.join(', ')}`
+    });
+    if (missingAgents.length > 0) {
+      issues.push(`Missing tracked role definition(s) in ${layout.codexAgentsDir}: ${missingAgents.join(', ')}`);
+    }
+  }
 
   const hostApproval = inspectCodexHostApprovalPolicy({
     destructiveTools: startup?.destructiveTools,
@@ -2512,6 +2661,12 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
   });
   checks.push(hostApproval.check);
 
+  const staleMarketplaceWarnings = inspectStaleLocalMarketplaces(
+    hostApproval.runtimePermission.configPath ??
+      (layout.effectiveCodexHome ? path.join(layout.effectiveCodexHome, 'config.toml') : undefined)
+  );
+  const combinedWarnings = [...hostApproval.warnings, ...staleMarketplaceWarnings];
+
   return {
     status: issues.length === 0 ? 'available' : 'issues',
     mode,
@@ -2520,13 +2675,15 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
     marketplacePath: layout.marketplacePath,
     marketplaceName: actualMarketplaceName ?? requestedMarketplaceName ?? existingRecord?.marketplaceName,
     version: validation.version,
+    ...(layout.effectiveCodexHome ? { effectiveCodexHome: layout.effectiveCodexHome } : {}),
+    agentsDir: layout.codexAgentsDir,
     skills: validation.skills,
     agentTemplates: validation.agentTemplates,
     installedAgents,
     mcpServerCommand: validation.mcpServerCommand,
     ...(recoveryPaths.length > 0 ? { recoveryPaths } : {}),
     runtimePermission: hostApproval.runtimePermission,
-    ...(hostApproval.warnings.length > 0 ? { warnings: hostApproval.warnings } : {}),
+    ...(combinedWarnings.length > 0 ? { warnings: combinedWarnings } : {}),
     checks,
     issues
   };

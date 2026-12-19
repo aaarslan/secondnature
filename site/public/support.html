@@ -72,7 +72,7 @@
           <ul>
             <li><strong>Bug reports &amp; installation help:</strong> <a href="https://github.com/aaarslan/secondnature/issues" target="_blank" rel="noopener noreferrer">GitHub Issues</a> — include your OS, Node.js version (<code>node -v</code>), host version (Codex or Antigravity), installation route (release archive vs. source checkout), and redacted <code>doctor</code> output.</li>
             <li><strong>Security reports:</strong> <a href="https://github.com/aaarslan/secondnature/security" target="_blank" rel="noopener noreferrer">GitHub Security Advisories</a> — report security vulnerabilities privately before public disclosure.</li>
-            <li><strong>Documentation &amp; releases:</strong> <a href="https://github.com/aaarslan/secondnature/blob/main/README.md" target="_blank" rel="noopener noreferrer">README</a>, <a href="https://github.com/aaarslan/secondnature/blob/main/ARCHITECTURE.md" target="_blank" rel="noopener noreferrer">ARCHITECTURE.md</a>, and <a href="https://github.com/aaarslan/secondnature/releases/tag/v0.2.0" target="_blank" rel="noopener noreferrer">Secondnature v0.2.0</a>.</li>
+            <li><strong>Documentation &amp; releases:</strong> <a href="https://github.com/aaarslan/secondnature/blob/main/README.md" target="_blank" rel="noopener noreferrer">README</a>, <a href="https://github.com/aaarslan/secondnature/blob/main/ARCHITECTURE.md" target="_blank" rel="noopener noreferrer">ARCHITECTURE.md</a>, and <a href="https://github.com/aaarslan/secondnature/releases/tag/v1.0.0-rc.1" target="_blank" rel="noopener noreferrer">Secondnature v1.0.0-rc.1</a>.</li>
           </ul>
           <p>
             <strong>Before posting logs:</strong> Redact local usernames/home paths (for example, replace <code>/Users/&lt;name&gt;/</code> or <code>C:\Users\&lt;name&gt;\</code> with <code>~/</code>), private repository names, proprietary code snippets, environment variables, and any tokens or credentials. Never attach raw <code>brief.md</code> or <code>tasks.json</code> files from confidential repositories without reviewing and scrubbing them first.
@@ -125,7 +125,7 @@
 
           <p>
             For a project install, replace <code>/path/to/your-repo</code> with your project folder and run
-            <code>npx @secondnature/cli@0.2.0 doctor --host codex --scope project --target-dir /path/to/your-repo</code>.
+            <code>npx @secondnature/cli@1.0.0-rc.1 doctor --host codex --scope project --target-dir /path/to/your-repo</code>.
             For Antigravity, use <code>--host antigravity</code>. If an interrupted install left the plugin folder missing, the same command checks for recovery files.
           </p>
         </section>
@@ -148,9 +148,9 @@
             </details>
 
             <details name="support-faq">
-              <summary>Why did Codex reject sn_project_init under approval_policy="never"?</summary>
+              <summary>Why did Codex reject destructive Secondnature tools under approval_policy="never"?</summary>
               <p>
-                Eleven mutating <code>sn_*</code> tools declare <code>destructiveHint: true</code> so hosts can prompt appropriately before creating or modifying workflow state. Interactive Codex prompts on use. Under non-interactive <code>codex exec</code> with <code>approval_policy="never"</code>, either pass <code>--approve-for-me</code> (without <code>-s workspace-write</code>) or add an explicit server approval block in your Codex <code>config.toml</code> (replace <code>@secondnature</code> if using a custom marketplace name):
+                Nine mutating <code>sn_*</code> tools (<code>sn_project_reset</code>, <code>sn_project_control</code>, <code>sn_update_brief</code>, <code>sn_plan_finalize</code>, <code>sn_ticket_upsert</code>, <code>sn_proposal_create</code>, <code>sn_proposal_approve</code>, <code>sn_ticket_transition</code>, and <code>sn_verify_delivery</code>) declare <code>destructiveHint: true</code> so hosts can prompt before archiving, amending, or updating workflow state. Two read-only and seven strictly additive tools (including <code>sn_project_init</code>) declare <code>destructiveHint: false</code> and auto-approve under Codex <code>mode = "auto"</code>. Interactive Codex prompts on destructive tools. Under non-interactive <code>codex exec</code> with <code>approval_policy="never"</code>, either pass <code>--approve-for-me</code> (without <code>-s workspace-write</code>) or add an explicit server approval block in your Codex <code>config.toml</code> (replace <code>@secondnature</code> if using a custom marketplace name):
               </p>
               <pre><code>[plugins."secondnature@secondnature".mcp_servers.secondnature]
 default_tools_approval_mode = "approve"</code></pre>

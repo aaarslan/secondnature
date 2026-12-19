@@ -1,27 +1,37 @@
 import {
   assessRequirementCoverage,
   assessWorkerIndependence,
+  canonicalWorkerId,
+  effectiveReviewTopology,
+  effectiveTicketQaMode,
   IndependenceAssessment,
   RequirementCoverage,
   reviewApproved,
   testReferenceError
 } from './evidence.js';
 import {
+  AntiRewardHackingReport,
   ArtifactRemovalAudit,
+  BrowserFacts,
+  BrowserHostSurface,
   CarryoverAudit,
   DeliveryManifest,
   EndOfPhaseTestEvidence,
   FinalReviewEvidence,
   HygieneReport,
+  ParsedTestReceipt,
   ProjectHoldState,
   ProjectPhase,
   ProjectState,
+  ReviewTopology,
+  TicketQaMode,
   VerificationGate,
   VisualQaEvidence
 } from './types.js';
 
 export type EvidenceLevel =
   | 'engine_verified'
+  | 'receipt_parsed'
   | 'agent_reported'
   | 'carried_over'
   | 'stale'
@@ -43,7 +53,7 @@ export interface ReceiptRequirementRow extends RequirementCoverage {
 }
 
 export interface ReceiptResidualRisk {
-  source: 'maintainer_review' | 'edge_cases_review' | 'visual_qa' | 'preview' | 'artifacts';
+  source: 'maintainer_review' | 'edge_cases_review' | 'visual_qa' | 'preview' | 'artifacts' | 'tests' | 'audit';
   severity: 'non_blocking' | 'theoretical' | 'notice';
   summary: string;
   evidence: string;
@@ -60,6 +70,8 @@ export interface DeliveryReceipt {
   workspacePath: string;
   assignmentType: ProjectState['assignmentType'];
   workflowMode: 'full' | 'focused';
+  reviewTopology: ReviewTopology;
+  ticketQaMode: TicketQaMode;
   hasUi: boolean;
   verdict: 'VERIFIED' | 'OPEN' | 'REVIEW_PASSED' | 'REVIEW_OPEN';
   readyToEvaluate: boolean;
@@ -71,6 +83,10 @@ export interface DeliveryReceipt {
     requirementsTotal: number;
     requirementsCoveredByTickets: number;
     requirementsVerifiedByPassingTests: number;
+    criteriaTotal: number;
+    criteriaPassed: number;
+    criteriaCoverageLabel: string;
+    legacyRequirementOnlyRequirementsCount: number;
     ticketsTotal: number;
     ticketsIntegratedOrVerified: number;
     changedFilesCount: number;
@@ -79,6 +95,7 @@ export interface DeliveryReceipt {
     testSuitesPassed: number;
     reviewsApproved: number;
     reviewsRequired: number;
+    distinctReviewersCount: number;
     visualQaStatus: 'passed' | 'failed' | 'unverified_visual' | 'missing' | 'not_applicable';
     openBlockingFindingsCount: number;
     residualRisksCount: number;
@@ -106,6 +123,7 @@ export interface DeliveryReceipt {
     commentViolationsCount: number;
     duplicateRepoDirs: string[];
     diskDeltaMb: number;
+    antiRewardHacking: AntiRewardHackingReport | null;
   };
   requirements: ReceiptRequirementRow[];
   tests: {
@@ -116,6 +134,7 @@ export interface DeliveryReceipt {
     passed: boolean;
     summary: string;
     recordedAt: string;
+    parsedReceipt: ParsedTestReceipt | null;
     evidenceFileHashes: Record<string, string>;
     suites: EndOfPhaseTestEvidence['suites'];
   } | null;
@@ -151,6 +170,8 @@ export interface DeliveryReceipt {
     revisionId: string;
     manifestToken: string | null;
     surface: string;
+    hostSurface: BrowserHostSurface | null;
+    browserFacts: BrowserFacts | null;
     passed: boolean;
     rubric: VisualQaEvidence['rubric'];
     evidenceFileHashes: Record<string, string>;
@@ -274,14 +295,29 @@ export function buildDeliveryReceipt(input: BuildDeliveryReceiptInput): Delivery
   const coverage = assessRequirementCoverage(
     activeReqs,
     tests?.suites ?? [],
-    scope === 'standalone' ? 'not_applicable' : tests && !testsValid ? 'stale' : 'current'
+    scope === 'standalone' ? 'not_applicable' : tests && !testsValid ? 'stale' : 'current',
+    Boolean(state.strictCriterionCoverage)
   );
   const requirementRows: ReceiptRequirementRow[] = coverage.map(row => ({
     ...row,
     ticketIds: nonWithdrawnTickets.filter(ticket => ticket.requirementIds.includes(row.id)).map(ticket => ticket.id),
     coveredByPassingTest: row.testStatus === 'passed'
   }));
-  const testsPassing = Boolean(testsValid && tests?.passed && requirementRows.every(row => row.coveredByPassingTest));
+  const criteriaTotal = requirementRows.reduce((sum, row) => sum + row.criteria.length, 0);
+  const criteriaPassed = requirementRows.reduce(
+    (sum, row) => sum + row.criteria.filter((item) => item.testStatus === 'passed').length,
+    0
+  );
+  const criteriaCoverageLabel = criteriaTotal === 0 ? 'N/A' : `${criteriaPassed}/${criteriaTotal}`;
+  const legacyRequirementOnlyRequirementsCount = requirementRows.filter(
+    (row) => row.criteria.length > 0 && row.traceability === 'requirement'
+  ).length;
+  const testsPassing = Boolean(
+    testsValid &&
+      tests?.passed &&
+      (!tests.parsedReceipt || tests.parsedReceipt.parsedPassed) &&
+      requirementRows.every(row => row.coveredByPassingTest)
+  );
   const maintainerValid = Boolean(
     maintainerAccepted && maintainerEvidenceFilesValid && maintainerReview && reviewApproved(maintainerReview)
   );
@@ -349,6 +385,35 @@ export function buildDeliveryReceipt(input: BuildDeliveryReceiptInput): Delivery
       evidence: removal.reason
     });
   }
+  if (tests?.parsedReceipt) {
+    for (const warning of tests.parsedReceipt.warnings) {
+      residualRisks.push({
+        source: 'tests',
+        severity: 'notice',
+        summary: warning,
+        evidence: `Parsed test receipt (${tests.parsedReceipt.format}): ${tests.parsedReceipt.command}`
+      });
+    }
+  }
+  if (hygieneReport.antiRewardHacking) {
+    for (const finding of hygieneReport.antiRewardHacking.findings) {
+      if (finding.waived) {
+        residualRisks.push({
+          source: 'audit',
+          severity: 'notice',
+          summary: `Waived audit finding ${finding.code} on ${finding.file}: ${finding.waiverReason ?? ''}`,
+          evidence: finding.snippet
+        });
+      } else if (finding.severity === 'warning') {
+        residualRisks.push({
+          source: 'audit',
+          severity: 'non_blocking',
+          summary: `${finding.code} on ${finding.file}: ${finding.reason}`,
+          evidence: finding.snippet
+        });
+      }
+    }
+  }
 
   let openBlockingFindingsCount = 0;
   for (const rev of [maintainerReview, edgeCasesReview]) {
@@ -364,7 +429,9 @@ export function buildDeliveryReceipt(input: BuildDeliveryReceiptInput): Delivery
       : !tests
         ? 'unverified'
         : testsValid
-          ? 'agent_reported'
+          ? tests.parsedReceipt?.parsedPassed
+            ? 'receipt_parsed'
+            : 'agent_reported'
           : 'stale';
 
   const maintainerEvidenceLevel: EvidenceLevel = !maintainerReview
@@ -487,11 +554,32 @@ export function buildDeliveryReceipt(input: BuildDeliveryReceiptInput): Delivery
   checks.push({
     id: 'code_hygiene',
     label: 'Diff-only comment & repo hygiene',
-    status: hygieneReport.passed ? 'pass' : 'fail',
-    evidenceLevel: 'engine_verified',
-    summary: hygieneReport.passed
-      ? `Scanned ${hygieneReport.scannedFiles} file(s), 0 stray comments, 0 duplicate repo dirs`
-      : `${hygieneReport.commentViolations.length} comment violation(s), ${hygieneReport.duplicateRepoDirs.length} duplicate repo dir(s)`
+    status: hygieneReport.scanStatus === 'diff_unavailable' ? 'open' : hygieneReport.passed ? 'pass' : 'fail',
+    evidenceLevel: hygieneReport.scanStatus === 'diff_unavailable' ? 'unverified' : 'engine_verified',
+    summary:
+      hygieneReport.scanStatus === 'diff_unavailable'
+        ? hygieneReport.scanNote ?? 'Diff comparison unavailable; hygiene scan did not run.'
+        : hygieneReport.passed
+          ? hygieneReport.scanStatus === 'no_changes'
+            ? 'No changed files to scan, 0 stray comments, 0 duplicate repo dirs'
+            : `Scanned ${hygieneReport.scannedFiles} file(s), 0 stray comments, 0 duplicate repo dirs`
+          : `${hygieneReport.commentViolations.length} comment violation(s), ${hygieneReport.duplicateRepoDirs.length} duplicate repo dir(s)`
+  });
+
+  checks.push({
+    id: 'anti_reward_hacking',
+    label: 'Anti-reward-hacking diff audit',
+    status: !hygieneReport.antiRewardHacking
+      ? 'not_applicable'
+      : hygieneReport.antiRewardHacking.passed
+        ? 'pass'
+        : 'fail',
+    evidenceLevel: !hygieneReport.antiRewardHacking ? 'not_applicable' : 'engine_verified',
+    summary: !hygieneReport.antiRewardHacking
+      ? 'Diff audit not executed.'
+      : hygieneReport.antiRewardHacking.passed
+        ? `Scanned ${hygieneReport.antiRewardHacking.scannedFiles} file(s), 0 unwaived blocking issues, ${hygieneReport.antiRewardHacking.warningCount} warning(s), ${hygieneReport.antiRewardHacking.waivedCount} waived`
+        : `${hygieneReport.antiRewardHacking.blockingCount} blocking finding(s), ${hygieneReport.antiRewardHacking.warningCount} warning(s), ${hygieneReport.antiRewardHacking.waivedCount} waived`
   });
 
   checks.push({
@@ -617,7 +705,23 @@ export function buildDeliveryReceipt(input: BuildDeliveryReceiptInput): Delivery
                 : `failed or stale on ${visualQa.surface} by ${visualQa.reviewerWorkerId}`
   });
 
-  const reviewsApproved = (maintainerValid ? 1 : 0) + (edgeCasesValid ? 1 : 0);
+  const reviewTopology = effectiveReviewTopology(state, scope);
+  const ticketQaMode = effectiveTicketQaMode(state);
+  const distinctReviewerSet = new Set<string>();
+  if (maintainerValid && maintainerReview) {
+    distinctReviewerSet.add(canonicalWorkerId(maintainerReview.reviewerWorkerId));
+  }
+  if (edgeCasesValid && edgeCasesReview) {
+    distinctReviewerSet.add(canonicalWorkerId(edgeCasesReview.reviewerWorkerId));
+  }
+  const distinctReviewersCount = distinctReviewerSet.size;
+  const reviewsApproved =
+    reviewTopology === 'combined_single'
+      ? maintainerValid && edgeCasesValid
+        ? 1
+        : 0
+      : (maintainerValid ? 1 : 0) + (edgeCasesValid ? 1 : 0);
+  const reviewsRequired = reviewTopology === 'combined_single' ? 1 : 2;
 
   return {
     schemaVersion: 1,
@@ -628,6 +732,8 @@ export function buildDeliveryReceipt(input: BuildDeliveryReceiptInput): Delivery
     workspacePath: state.workspacePath,
     assignmentType: state.assignmentType,
     workflowMode: state.workflowMode ?? 'full',
+    reviewTopology,
+    ticketQaMode,
     hasUi: state.hasUi,
     verdict,
     readyToEvaluate,
@@ -639,6 +745,10 @@ export function buildDeliveryReceipt(input: BuildDeliveryReceiptInput): Delivery
       requirementsTotal: activeReqs.length,
       requirementsCoveredByTickets: requirementRows.filter((r) => r.ticketIds.length > 0).length,
       requirementsVerifiedByPassingTests: requirementRows.filter((r) => r.coveredByPassingTest).length,
+      criteriaTotal,
+      criteriaPassed,
+      criteriaCoverageLabel,
+      legacyRequirementOnlyRequirementsCount,
       ticketsTotal: nonWithdrawnTickets.length,
       ticketsIntegratedOrVerified: integratedOrVerifiedTickets.length,
       changedFilesCount: manifest?.changedFiles.length ?? 0,
@@ -646,7 +756,8 @@ export function buildDeliveryReceipt(input: BuildDeliveryReceiptInput): Delivery
       testSuitesTotal: testsValid && tests ? tests.suites.length : 0,
       testSuitesPassed: testsValid && tests ? tests.suites.filter((s) => s.passed).length : 0,
       reviewsApproved,
-      reviewsRequired: 2,
+      reviewsRequired,
+      distinctReviewersCount,
       visualQaStatus,
       openBlockingFindingsCount,
       residualRisksCount: residualRisks.length,
@@ -674,7 +785,8 @@ export function buildDeliveryReceipt(input: BuildDeliveryReceiptInput): Delivery
       hygienePassed: hygieneReport.passed,
       commentViolationsCount: hygieneReport.commentViolations.length,
       duplicateRepoDirs: [...hygieneReport.duplicateRepoDirs],
-      diskDeltaMb: hygieneReport.diskDeltaMb
+      diskDeltaMb: hygieneReport.diskDeltaMb,
+      antiRewardHacking: hygieneReport.antiRewardHacking ?? null
     },
     requirements: requirementRows,
     tests: tests
@@ -686,6 +798,7 @@ export function buildDeliveryReceipt(input: BuildDeliveryReceiptInput): Delivery
           passed: testsPassing,
           summary: tests.summary,
           recordedAt: tests.recordedAt,
+          parsedReceipt: tests.parsedReceipt ?? null,
           evidenceFileHashes: { ...(tests.evidenceFileHashes ?? {}) },
           suites: tests.suites
         }
@@ -727,6 +840,8 @@ export function buildDeliveryReceipt(input: BuildDeliveryReceiptInput): Delivery
           revisionId: visualQa.revisionId,
           manifestToken: visualQa.manifestToken ?? null,
           surface: visualQa.surface,
+          hostSurface: visualQa.hostSurface ?? null,
+          browserFacts: visualQa.browserFacts ?? null,
           passed: visualQa.passed,
           rubric: visualQa.rubric,
           evidenceFileHashes: { ...(visualQa.evidenceFileHashes ?? {}) },
@@ -755,13 +870,37 @@ function renderSummary(receipt: DeliveryReceipt): string[] {
   const lines = [`**${headline}**`, ''];
   if (receipt.scope === 'build') {
     const noun = summary.requirementsTotal === 1 ? 'requirement' : 'requirements';
-    lines.push(`Reported tests passed for ${summary.requirementsVerifiedByPassingTests} of ${summary.requirementsTotal} ${noun}.`, '');
+    lines.push(`Reported tests passed for ${summary.requirementsVerifiedByPassingTests} of ${summary.requirementsTotal} ${noun}.`);
+    lines.push(`Criteria verified: ${summary.criteriaCoverageLabel}.`);
+    if (summary.legacyRequirementOnlyRequirementsCount > 0) {
+      const legacyNoun = summary.legacyRequirementOnlyRequirementsCount === 1 ? 'requirement has' : 'requirements have';
+      lines.push(
+        `Note: ${summary.legacyRequirementOnlyRequirementsCount} ${legacyNoun} unmapped acceptance criteria covered only by legacy requirement-level pass results.`
+      );
+    }
+    lines.push('');
     for (const row of receipt.requirements) {
       lines.push(`- **${row.testStatus}** — ${escapeCell(row.text)}`);
     }
     lines.push('');
   }
   lines.push(`${summary.reviewsApproved} of ${summary.reviewsRequired} required approvals apply to this version.`);
+  if (receipt.reviewTopology === 'combined_single') {
+    lines.push('Review mode: single fresh non-author dual-lens reviewer (Focused mode).');
+  }
+  if (receipt.tests?.parsedReceipt) {
+    const pr = receipt.tests.parsedReceipt;
+    lines.push(
+      `Parsed test receipt (${pr.format}): ${pr.passedTests}/${pr.totalTests} passed, ${pr.failedTests} failed, ${pr.skippedTests} skipped (exit ${pr.exitCode}).`
+    );
+  }
+  if (receipt.visualQa?.hostSurface) {
+    lines.push(
+      receipt.visualQa.browserFacts?.sandboxBlockedReason
+        ? `Visual inspection surface: \`${receipt.visualQa.hostSurface}\` (${escapeCell(receipt.visualQa.browserFacts.sandboxBlockedReason)}).`
+        : `Visual inspection surface: \`${receipt.visualQa.hostSurface}\`.`
+    );
+  }
   if (summary.visualQaStatus !== 'not_applicable') {
     const inspection = {
       passed: 'The running app passed visual inspection.',
@@ -814,7 +953,7 @@ export function renderDeliveryReceiptMarkdown(receipt: DeliveryReceipt): string 
     `- Currently Verified: \`${receipt.currentlyVerified ? 'yes' : 'no'}\` · Ready to Evaluate: \`${receipt.readyToEvaluate ? 'yes' : 'no'}\``,
     `- Phase: \`${receipt.phase}\``,
     `- Scope: \`${receipt.scope}\``,
-    `- Assignment: \`${receipt.assignmentType}\` (Workflow: \`${receipt.workflowMode}\`, UI: \`${receipt.hasUi ? 'yes' : 'no'}\`)`,
+    `- Assignment: \`${receipt.assignmentType}\` (Workflow: \`${receipt.workflowMode}\`, Review topology: \`${receipt.reviewTopology}\`, Ticket QA: \`${receipt.ticketQaMode}\`, UI: \`${receipt.hasUi ? 'yes' : 'no'}\`)`,
     `- Project ID: \`${receipt.projectId}\`${receipt.runId ? ` · Run ID: \`${receipt.runId}\`` : ''}`,
     `- Workspace: \`${receipt.workspacePath}\``,
     `- Generated: \`${receipt.generatedAt}\``,

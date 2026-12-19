@@ -14,7 +14,7 @@ Evaluate the integrated implementation directly against this exact question:
 
 Use the orchestrator's scoped `record_manifest` result as `deliveryManifest` (`revisionId`, `manifestToken`, `changedFiles`). For `scope: "standalone"`, use only the audit target and relevant records. Never substitute the build manifest or reopen tickets. Request missing manifest fields from the orchestrator.
 
-For builds, inspect the changed files and tests against `brief.md`, `plan.md` and `decisions.md` directly using supplied `recordPaths` without calling `sn_project_status`. If paths are missing, request them from the orchestrator or call `sn_project_status({ workspacePath })` once for paths only. Always use exact paths and **never run `find ..` or traverse parent directories**. Tool signature (avoid `ALL_TOOLS` lookups): `sn_verify_delivery({ workspacePath, action: "record_review", scope?, review: { reviewType: "maintainer", reviewerWorkerId, manifestToken, revisionId, verdict: "approve"|"block", productFidelityChecked, engineeringEconomyChecked, usabilityChecked, findings: [{ severity: "blocking"|"non_blocking"|"theoretical", summary, evidence, preconditions?, executionPath?, resolved }], evidenceFiles?: string[] } })`.
+For builds, inspect the changed files and tests against `brief.md`, `plan.md` and `decisions.md` directly using supplied `recordPaths` without calling `sn_project_status`. If paths are missing, request them from the orchestrator or call `sn_project_status({ workspacePath })` once for paths only. Always use exact paths and **never run `find ..` or traverse parent directories**. Tool signature (avoid `ALL_TOOLS` lookups): `sn_record_review({ workspacePath, scope?, reviewType: "maintainer"|"combined", reviewerWorkerId, manifestToken, revisionId, verdict: "approve"|"block", maintainerVerdict?, edgeCasesVerdict?, productFidelityChecked, engineeringEconomyChecked, usabilityChecked, findings: [{ severity: "blocking"|"non_blocking"|"theoretical", lens?: "maintainer"|"edge_cases", summary, evidence, preconditions?, executionPath?, refutationAttempted?, empiricalCheck?, resolved }], evidenceFiles?: string[] })`.
 
 1. **Product Fidelity (`productFidelityChecked`):**
    - Does the actual delivered behavior match the verbatim user request and every approved requirement with zero silent deferrals, demo shortcuts, stubbed core paths, or unapproved drift?
@@ -36,22 +36,29 @@ Classify every finding strictly before setting `verdict`:
 - **`non_blocking`** (Residual Risks — **MUST NOT** block delivery or reopen tickets): minor hover/focus micro-nits, extreme artificial stress payloads (e.g., 15,000+ row synthetic files when realistic limits work cleanly), rare theoretical race conditions, minor style preferences, or cosmetic tweaks that do not break usability or contrast. Record cleanly with concrete evidence so they appear under Residual Risks.
 - **`theoretical`**: unverified hypotheses without a reproduced execution path (never blocking).
 
-## Recording Your Verdict (`sn_verify_delivery`)
+## Focused Dual-Lens Mode (`reviewType: "combined"`)
 
-Submit your structured review via `sn_verify_delivery`:
+When dispatched on a **`focused`** build (`reviewTopology: "combined_single"`), evaluate **both** verbatim owner review prompts in one fresh non-author pass:
+1. Apply the Maintainer Review prompt above (`lens: "maintainer"`) and set `maintainerVerdict`.
+2. Apply this verbatim Edge Case Discovery prompt (`lens: "edge_cases"`) with the Refute-or-Promote adversarial kill mandate (`refutationAttempted`, `empiricalCheck`, preconditions + execution path + observable consequence) and set `edgeCasesVerdict`:
+   > Identify any edge cases, failure modes, or unintended behaviors that the implementation may have overlooked. For every finding, provide concrete evidence that a real user or system can encounter it. Trace the execution path, establish the necessary preconditions, and demonstrate the observable consequences. Clearly distinguish reproducible defects from theoretical concerns.
+3. Submit ONE `sn_record_review` call with `reviewType: "combined"`, `verdict: "approve"` only when both lenses have zero unresolved `blocking` findings. Full builds and standalone reviews always require two distinct parallel reviewers (`maintainer` and `edge_cases`).
+
+## Recording Your Verdict (`sn_record_review`)
+
+Submit your structured review via `sn_record_review`:
 - `workspacePath`: absolute workspace path
-- `action`: `"record_review"`
 - `scope`: preserve the supplied scope, `"standalone"` for every independent audit or `"build"` for build verification
-- `review`:
-  - `reviewType`: `"maintainer"`
-  - `reviewerWorkerId`: distinct independent maintainer reviewer ID
-  - `revisionId`: exact `deliveryManifest.revisionId`
-  - `manifestToken`: exact `deliveryManifest.manifestToken`
-  - `verdict`: `"approve"` (when zero unresolved `blocking` findings remain — `non_blocking` and `theoretical` findings do NOT block approval) or `"block"`
-  - `productFidelityChecked`: `true` (only after actually verifying fidelity)
-  - `engineeringEconomyChecked`: `true` (only after actually verifying economy & craft)
-  - `usabilityChecked`: `true` (only after actually verifying usability)
-  - `findings`: array of `{ severity: "blocking" | "non_blocking" | "theoretical", summary, evidence, preconditions?, executionPath?, resolved }` where every finding cites concrete files, symbols, or lines and explains practical maintenance or product implications
+- `reviewType`: `"maintainer"` (or `"combined"` solely in Focused build mode)
+- `reviewerWorkerId`: distinct independent reviewer ID
+- `revisionId`: exact `deliveryManifest.revisionId`
+- `manifestToken`: exact `deliveryManifest.manifestToken`
+- `verdict`: `"approve"` (when zero unresolved `blocking` findings remain — `non_blocking` and `theoretical` findings do NOT block approval) or `"block"`
+- `maintainerVerdict` / `edgeCasesVerdict`: optional per-lens verdicts when `reviewType: "combined"`
+- `productFidelityChecked`: `true` (only after actually verifying fidelity)
+- `engineeringEconomyChecked`: `true` (only after actually verifying economy & craft)
+- `usabilityChecked`: `true` (only after actually verifying usability)
+- `findings`: array of `{ severity: "blocking" | "non_blocking" | "theoretical", lens?, summary, evidence, preconditions?, executionPath?, refutationAttempted?, empiricalCheck?, resolved }` where every finding cites concrete files, symbols, or lines and explains practical maintenance or product implications
 
 ## Build-Only Blocking Findings Protocol (Batched Wave & Targeted Reopens)
 

@@ -104,7 +104,7 @@
 
           <aside class="hero-proof" aria-label="Local release checks">
             <div class="hero-proof-head">
-              <span class="hero-proof-title">Secondnature v0.2.0</span>
+              <span class="hero-proof-title">Secondnature v1.0.0-rc.1</span>
               <span class="verdict-badge verdict-badge-pass">LOCAL CHECKS PASSED</span>
             </div>
             <ol class="hero-proof-steps">
@@ -114,7 +114,7 @@
             </ol>
             <div class="hero-proof-foot">
               <span>Host permissions still apply.</span>
-              <a href="#demo">Inspect v0.2.0 outputs &rarr;</a>
+              <a href="#demo">Inspect walkthrough outputs &rarr;</a>
             </div>
           </aside>
         </div>
@@ -130,7 +130,7 @@
           </p>
         </div>
 
-        <p>In <code>v0.2.0</code>, the receipt shows which requirements passed, failed, or still need evidence. Once a test names an acceptance criterion, every criterion for that requirement needs a passing result. Tests linked only to a requirement leave its individual criteria unverified.</p>
+        <p>Since <code>v0.2.0</code>, the receipt shows which requirements passed, failed, or still need evidence. Once a test names an acceptance criterion, every criterion for that requirement needs a passing result. Tests linked only to a requirement leave its individual criteria unverified.</p>
         <p class="demo-disclosure">
           <strong>Local engine capture</strong> &middot; These abbreviated calls and responses come from <code>secondnature-core</code> <code>v0.2.0</code> running locally. A script tested a sample calculator and simulated the worker records, including code reviews and visual QA. The run used no AI model or host plugin.
         </p>
@@ -364,7 +364,7 @@ $ sn_delivery_receipt({ format: "json" })
                 </div>
 
                 <div class="demo-col">
-                  <pre role="region" aria-label="Abbreviated repaired verification output" tabindex="0"><code>$ sn_verify_delivery({ action: "record_tests", ... })
+                  <pre role="region" aria-label="Abbreviated repaired verification output" tabindex="0"><code>$ sn_record_tests({ ... })
 {
   "ok": false,
   "error": {
@@ -394,7 +394,7 @@ $ sn_verify_delivery({ action: "evaluate" })
           </div>
 
           <div class="demo-controls">
-            <span class="demo-step-counter" data-step-counter>Step 1 of 4</span>
+            <span class="demo-step-counter" data-step-counter aria-live="polite" aria-atomic="true">Step 1 of 4</span>
             <div class="demo-btn-group">
               <button type="button" class="btn btn-secondary btn-sm" data-step-nav="prev" disabled>Previous step</button>
               <button type="button" class="btn btn-primary btn-sm" data-step-nav="next">Next step</button>
@@ -437,7 +437,7 @@ $ sn_verify_delivery({ action: "evaluate" })
         <div class="section-head">
           <h2 id="guardrails-heading">What the local engine checks</h2>
           <p>
-            A modular local Node.js stdio MCP engine (<code>secondnature-core</code>, 14 tools including strictly read-only status &amp; delivery receipt queries, zero native addons) checks state, privacy, carryover diffs, and digest invariants at every gate.
+            A modular local Node.js stdio MCP engine (<code>secondnature-core</code>, 18 tools including strictly read-only status &amp; delivery receipt queries and 7 strictly additive write tools, plus 5 resources including 2 progressive SEP-1865 MCP Apps, zero native addons) checks state, privacy, anti-reward-hacking diffs, test receipts, carryover diffs, and digest invariants at every gate.
           </p>
         </div>
 

@@ -199,3 +199,12 @@ test('expanded guides follow host changes, preserve manual tabs and reveal expli
   assert.deepEqual(visible(), ['host-codex-tab', 'maint-codex-repo-tab']);
   assert.deepEqual(scrolled, ['host-codex-tab']);
 });
+
+test('engineering demo announces step changes, moves focus at boundaries, and repo coexistence names match', () => {
+  const engineering = readFileSync(new URL('../public/engineering.html', import.meta.url), 'utf8');
+  const appScript = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  assert.match(engineering, /data-step-counter[^>]*aria-live="polite"/);
+  assert.match(appScript, /activateTab\(tabs\[nextIndex\],\s*\{\s*focus:\s*nextIndex === 0\s*\}\)/);
+  assert.match(appScript, /activateTab\(tabs\[nextIndex\],\s*\{\s*focus:\s*nextIndex === tabs\.length - 1\s*\}\)/);
+  assert.match(guide, /secondnature@secondnature-repo/);
+});

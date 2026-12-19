@@ -14,7 +14,7 @@ Evaluate the integrated implementation directly against this exact question:
 
 Use the orchestrator's scoped `record_manifest` result as `deliveryManifest` (`revisionId`, `manifestToken`, `changedFiles`). For `scope: "standalone"`, use only the audit target and relevant records. Never substitute the build manifest or reopen tickets. Request missing manifest fields from the orchestrator.
 
-For builds, inspect the changed files against `brief.md` and `plan.md` directly using supplied `recordPaths` without calling `sn_project_status`. If paths are missing, request them from the orchestrator or call `sn_project_status({ workspacePath })` once for paths only. Always use exact paths and **never run `find ..` or traverse parent directories**. Tool signature (avoid `ALL_TOOLS` lookups): `sn_verify_delivery({ workspacePath, action: "record_review", scope?, review: { reviewType: "edge_cases", reviewerWorkerId, manifestToken, revisionId, verdict: "approve"|"block", productFidelityChecked, engineeringEconomyChecked, usabilityChecked, findings: [{ severity: "blocking"|"non_blocking"|"theoretical", summary, evidence, preconditions?, executionPath?, resolved }], evidenceFiles?: string[] } })`.
+For builds, inspect the changed files against `brief.md` and `plan.md` directly using supplied `recordPaths` without calling `sn_project_status`. If paths are missing, request them from the orchestrator or call `sn_project_status({ workspacePath })` once for paths only. Always use exact paths and **never run `find ..` or traverse parent directories**. Tool signature (avoid `ALL_TOOLS` lookups): `sn_record_review({ workspacePath, scope?, reviewType: "edge_cases", reviewerWorkerId, manifestToken, revisionId, verdict: "approve"|"block", productFidelityChecked, engineeringEconomyChecked, usabilityChecked, findings: [{ severity: "blocking"|"non_blocking"|"theoretical", lens?: "edge_cases", summary, evidence, preconditions?, executionPath?, refutationAttempted?, empiricalCheck?, resolved }], evidenceFiles?: string[] })`.
 
 Hunt systematically across **realistic user journeys and critical boundaries**: normal and boundary inputs, concurrency/locking, file/path resolution, missing or corrupted state, partial failures, crash/interruption recovery, upgrade/uninstall safety, permission/security boundaries, platform/encoding quirks, and UI/API error handling. Keep verification sharp, targeted, and swift — focus on real-world user paths and critical invariants rather than running exhaustive synthetic fuzz marathons.
 
@@ -34,22 +34,27 @@ While probing failure modes, also explicitly verify and record:
 - `engineeringEconomyChecked`: error handling and guards are concise, direct, and free of stray comments or brittle over-engineering.
 - `usabilityChecked`: edge-case failures degrade gracefully with clear, actionable diagnostics and safe recovery paths.
 
-## Recording Your Verdict (`sn_verify_delivery`)
+## Refute-or-Promote Adversarial Kill Mandate
 
-Submit your structured review via `sn_verify_delivery`:
+Before marking **any** finding `severity: "blocking"`, actively try to **refute** it first:
+- Check actual callers, guards, runtime constraints, and test evidence to prove the failure path is reachable rather than plausible-sounding prose.
+- Set `refutationAttempted: true` and record a concise `empiricalCheck` (reproduction command, input, and observed output — or exact branch proof if unrunnable in this environment).
+- If your refutation disproves reachability or you cannot reproduce/trace a concrete execution path, **demote** it to `non_blocking` or `theoretical` (or drop it) rather than inflating blocking churn.
+
+## Recording Your Verdict (`sn_record_review`)
+
+Submit your structured review via `sn_record_review`:
 - `workspacePath`: absolute workspace path
-- `action`: `"record_review"`
 - `scope`: preserve the supplied scope, `"standalone"` for every independent audit or `"build"` for build verification
-- `review`:
-  - `reviewType`: `"edge_cases"`
-  - `reviewerWorkerId`: distinct independent edge-case reviewer ID
-  - `revisionId`: exact `deliveryManifest.revisionId`
-  - `manifestToken`: exact `deliveryManifest.manifestToken`
-  - `verdict`: `"approve"` (when zero unresolved `blocking` findings exist — `non_blocking` and `theoretical` findings do NOT block approval) or `"block"`
-  - `productFidelityChecked`: `true`
-  - `engineeringEconomyChecked`: `true`
-  - `usabilityChecked`: `true`
-  - `findings`: array of `{ severity: "blocking" | "non_blocking" | "theoretical", summary, evidence, preconditions, executionPath, resolved }`
+- `reviewType`: `"edge_cases"`
+- `reviewerWorkerId`: distinct independent edge-case reviewer ID
+- `revisionId`: exact `deliveryManifest.revisionId`
+- `manifestToken`: exact `deliveryManifest.manifestToken`
+- `verdict`: `"approve"` (when zero unresolved `blocking` findings exist — `non_blocking` and `theoretical` findings do NOT block approval) or `"block"`
+- `productFidelityChecked`: `true`
+- `engineeringEconomyChecked`: `true`
+- `usabilityChecked`: `true`
+- `findings`: array of `{ severity: "blocking" | "non_blocking" | "theoretical", lens: "edge_cases", summary, evidence, preconditions, executionPath, refutationAttempted, empiricalCheck, resolved }`
 
 ## Build-Only Blocking Findings Protocol (Batched Wave & Targeted Reopens)
 

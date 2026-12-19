@@ -24,7 +24,7 @@ Use this skill when the user specifically requests technical discovery, feasibil
    - Inspect permitted workspace structure, existing conventions, installed runtimes/tooling, uncommitted changes, and missing prerequisites.
    - Compare 2-3 viable approaches against the user's stated constraints, maintenance cost, privacy/security posture, and licensing.
 3. **Record Structured Findings (`sn_record_research`):**
-   - Call `sn_record_research` for each distinct topic with `topic`, `conclusion`, dated `sources` (`url`, `title`, `retrievedAt`), `alternatives`, and `constraints`.
+   - Call `sn_record_research` for each distinct topic with `topic`, `conclusion`, dated `sources` (`url`, `title`, `retrievedAt`) and/or `localEvidence`, `alternatives`, and `constraints`.
    - When an active or pending build exists in the workspace, record standalone research with `scope: "standalone"` (the safe isolated default) so the active build is never forced into `CHANGE_REVIEW` or interrupted. Pass `scope: "build"` (or `attachToBuild: true`) ONLY when the user explicitly chooses to attach material findings to the active build.
    - If the user answers follow-up preference questions for a standalone research session (without an active build), persist them via `sn_update_brief` (`mode: "clarify"`).
 4. **Deliver Concise Research Brief:**

@@ -79,6 +79,6 @@ npx @secondnature/cli doctor --host codex --scope project --target-dir "/path/to
 - `--no-agents` skips the optional Codex role templates.
 - `--json` prints a machine-readable report.
 
-The CLI has no runtime dependencies. The bundled server runs a local startup check covering all 14 tools. Installation and removal preserve unrelated plugins, marketplace entries, Google settings, `SECONDNATURE.md`, and private project records.
+The CLI has no runtime dependencies. The bundled server runs a local startup check covering all 18 tools. Installation and removal preserve unrelated plugins, marketplace entries, Google settings, `SECONDNATURE.md`, and private project records.
 
 [Website](https://secondnature.dev) · [Manual ZIP installation](https://secondnature.dev/install) · [Source](https://github.com/aaarslan/secondnature) · [MIT license](LICENSE)

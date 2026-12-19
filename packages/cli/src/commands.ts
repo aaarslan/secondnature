@@ -8,6 +8,29 @@ export const FIRST_USE_PROMPT =
   'Use Secondnature to build a personal task board. Let me add tasks, mark them done and keep them after I refresh. Show me a preview before you write project code.';
 
 const DEFAULT_MARKETPLACE_NAME = 'secondnature';
+
+function readCliVersion(): string {
+  let cursor = path.dirname(fileURLToPath(import.meta.url));
+  for (let depth = 0; depth < 6; depth += 1) {
+    const pkgPath = path.join(cursor, 'package.json');
+    if (fs.existsSync(pkgPath)) {
+      try {
+        const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { name?: unknown; version?: unknown };
+        if (pkg.name === '@secondnature/cli' && typeof pkg.version === 'string' && pkg.version.trim()) {
+          return pkg.version.trim();
+        }
+      } catch {}
+    }
+    const parent = path.dirname(cursor);
+    if (parent === cursor) {
+      break;
+    }
+    cursor = parent;
+  }
+  return '0.0.0';
+}
+
+export const CLI_VERSION = readCliVersion();
 const HOST_SETUP = {
   codex: 'Sign in with ChatGPT in Codex on your computer. Get started at https://developers.openai.com/codex/quickstart/',
   antigravity: 'Open Google Antigravity and sign in with your Google account. Get the app at https://antigravity.google/download/'
@@ -64,6 +87,7 @@ export interface HostExecutionOutcome {
 }
 
 export interface UnifiedActionReport {
+  cliVersion: string;
   action: 'install' | 'upgrade' | 'uninstall' | 'doctor';
   ok: boolean;
   scope: UnifiedScope;
@@ -191,7 +215,13 @@ function nextCommand(
   env: Pick<EnvironmentDetection, 'targetDir' | 'platform'>,
   options: UnifiedCommandOptions
 ): string {
-  const args = [env.platform === 'win32' ? 'npx.cmd' : 'npx', '@secondnature/cli', action, '--host', host];
+  const args = [
+    env.platform === 'win32' ? 'npx.cmd' : 'npx',
+    `@secondnature/cli@${CLI_VERSION}`,
+    action,
+    '--host',
+    host
+  ];
   if (options.scope === 'project') {
     args.push('--scope', 'project', '--target-dir', env.targetDir);
   }
@@ -311,14 +341,32 @@ function bundledArgs(
 function uninstallNextSteps(
   host: SupportedHost,
   marketplaceName: string,
-  hasCodexCli: boolean
+  hasCodexCli: boolean,
+  options: {
+    scope?: UnifiedScope;
+    removedMarketplaceFile?: boolean;
+    preservedMarketplacePlugins?: string[];
+  } = {}
 ): string[] {
   if (host === 'antigravity') {
     return ['Existing unrelated plugins, ~/.gemini/config/config.json, SECONDNATURE.md, and private project records were preserved.'];
   }
-  return hasCodexCli
-    ? [`Remove Codex active cache and enabled setting: codex plugin remove ${quoteShellArg(`secondnature@${marketplaceName}`)}`]
-    : ['Restart or refresh the ChatGPT / Codex desktop app to refresh the local plugin list.'];
+  if (!hasCodexCli) {
+    return ['Restart or refresh the ChatGPT / Codex desktop app to refresh the local plugin list.'];
+  }
+  const steps = [
+    `Remove Codex active cache and enabled setting: codex plugin remove ${quoteShellArg(`secondnature@${marketplaceName}`)}`
+  ];
+  const shouldRemoveDedicatedMarketplace =
+    options.scope === 'project' &&
+    options.removedMarketplaceFile === true &&
+    (options.preservedMarketplacePlugins?.length ?? 0) === 0;
+  if (shouldRemoveDedicatedMarketplace) {
+    steps.push(
+      `If this repository marketplace is no longer used and is not shared with another plugin or location, deregister it so "codex plugin list" stays healthy: codex plugin marketplace remove ${quoteShellArg(marketplaceName)}`
+    );
+  }
+  return steps;
 }
 
 export function executeUnifiedAction(
@@ -337,7 +385,7 @@ export function executeUnifiedAction(
   const env = detectEnvironment({ targetDir });
   const selectedHosts = resolveSelectedHosts(options.host ?? 'auto', env, action, scope);
   const results: HostExecutionOutcome[] = [];
-  const report = { action, scope, selectedHosts, environment: env, results };
+  const report = { cliVersion: CLI_VERSION, action, scope, selectedHosts, environment: env, results };
   if (!env.nodeSupported || selectedHosts.length === 0) {
     return { ...report, ok: false, nextSteps: setupGuidance(env, action, options) };
   }
@@ -364,7 +412,13 @@ export function executeUnifiedAction(
         }
         if (action === 'uninstall') {
           const nextSteps = result.removedPlugin === true
-            ? uninstallNextSteps(host, marketplaceName, hasCodexCli)
+            ? uninstallNextSteps(host, marketplaceName, hasCodexCli, {
+                scope,
+                removedMarketplaceFile: result.removedMarketplaceFile === true,
+                preservedMarketplacePlugins: Array.isArray(result.preservedMarketplacePlugins)
+                  ? result.preservedMarketplacePlugins.map((item) => String(item))
+                  : []
+              })
             : ['No Secondnature plugin was removed from this scope. Check the app and project folder if you expected to find one.'];
           results.push({ ...outcome, ok: true, result, nextSteps });
           continue;

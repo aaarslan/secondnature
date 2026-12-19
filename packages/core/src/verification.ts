@@ -1,7 +1,8 @@
 import fs from 'node:fs';
-import { assessRequirementCoverage, testReferenceError } from './evidence.js';
+import { loadAndValidateBrowserFacts, parseTestReceipt } from './audit.js';
+import { assessRequirementCoverage, effectiveReviewTopology, testReferenceError } from './evidence.js';
 import { evaluateTargetedCarryover, toSnapshotDiffBase } from './carryover.js';
-import { captureDeliverySnapshot, normalizeRepoPath } from './hygiene.js';
+import { captureDeliverySnapshot, normalizeRepoPath, runWithGitContextCache } from './hygiene.js';
 import { assertNoSensitiveDataInToolInput } from './privacy.js';
 import { buildDeliveryReceipt, DeliveryReceipt, renderDeliveryReceiptMarkdown } from './receipt.js';
 import {
@@ -15,6 +16,7 @@ import {
 import { DeliveryReceiptInput, VerifyDeliveryInput } from './engine-inputs.js';
 import {
   activeLeases,
+  assertEvidenceFilesOutsidePreviewsDir,
   assertNoAmbiguousRequirementIds,
   assertNotHeld,
   assertProposalInputsFresh,
@@ -25,14 +27,19 @@ import {
   collectCodeContributorWorkerIds,
   collectTicketQaWorkerIds,
   computeConfigPolicyHash,
+  computeEffectiveBuildPhase,
   computeLiveEffectiveConfig,
   demoteVerifiedTickets,
   evaluateBuildSnapshot,
+  EvaluatedBuildSnapshot,
   evaluateStandaloneSnapshot,
+  EvaluatedStandaloneSnapshot,
   formatTargetedReopen,
   getFailedVisualRubricDimensions,
   getLatestProposal,
+  isBuildCurrentlyVerified,
   isReviewAcceptedForRevision,
+  isStandaloneCurrentlyVerified,
   isUnverifiedVisualSurface,
   isVisualQaAcceptedForRevision,
   mintManifestToken,
@@ -43,6 +50,7 @@ import {
 } from './engine-state.js';
 import {
   ArtifactRemovalAudit,
+  AuditWaiver,
   CarryoverAudit,
   DeliveryManifest,
   EndOfPhaseTestEvidence,
@@ -51,10 +59,66 @@ import {
   ProjectPhase,
   ProjectState,
   ProposalRecord,
+  RewardHackingFindingCode,
   SecondnatureError,
   StandaloneReviewState,
   VisualQaEvidence
 } from './types.js';
+
+const VALID_AUDIT_WAIVER_CODES = new Set<RewardHackingFindingCode>([
+  'SKIPPED_OR_FOCUSED_TEST',
+  'ADDED_SUPPRESSION_DIRECTIVE',
+  'DELETED_TEST_FILE',
+  'ADDED_TARGETED_SUPPRESSION',
+  'REMOVED_TEST_ASSERTIONS'
+]);
+
+function normalizeAndRecordAuditWaivers(
+  workspacePath: string,
+  state: ProjectState,
+  rawWaivers: Array<{ code: RewardHackingFindingCode; path: string; reason: string }> | undefined,
+  now: string
+): AuditWaiver[] {
+  if (!rawWaivers || rawWaivers.length === 0) {
+    return [];
+  }
+  const normalized: AuditWaiver[] = [];
+  for (const waiver of rawWaivers) {
+    if (!VALID_AUDIT_WAIVER_CODES.has(waiver.code)) {
+      throw new SecondnatureError('INVALID_AUDIT_WAIVER', `Unsupported audit waiver code: "${String(waiver.code)}".`);
+    }
+    const reason = waiver.reason.trim();
+    const rawPath = waiver.path.trim();
+    if (!reason || !rawPath) {
+      throw new SecondnatureError(
+        'INVALID_AUDIT_WAIVER',
+        'Each audit waiver requires a non-empty code, path, and reason.'
+      );
+    }
+    const relPath = normalizeRepoPath(workspacePath, rawPath);
+    normalized.push({ code: waiver.code, path: relPath, reason, recordedAt: now });
+    state.decisions.push({
+      id: `DEC-${String(state.decisions.length + 1).padStart(2, '0')}`,
+      question: `Waive anti-reward-hacking audit finding ${waiver.code} on ${relPath}`,
+      recommendation: 'Resolve blocking audit findings in code rather than waiving unless explicitly justified.',
+      chosen: `Waived ${waiver.code} on ${relPath}: ${reason}`,
+      alternatives: ['Fix the flagged test skip, deletion, or suppression directive'],
+      consequences: `Finding ${waiver.code} on ${relPath} is disclosed as waived in receipt.md.`,
+      decidedBy: 'engineering',
+      scope: 'operational',
+      createdAt: now
+    });
+  }
+  return normalized;
+}
+
+function mergeUniquePaths(
+  base: string[] | undefined,
+  extra: string[]
+): string[] | undefined {
+  const merged = [...new Set([...(base ?? []), ...extra].map((p) => p.trim()).filter(Boolean))];
+  return merged.length > 0 ? merged : undefined;
+}
 
 function requireActiveApprovedProposalForVerification(
   workspacePath: string,
@@ -166,13 +230,16 @@ function handleStandaloneVerifyDelivery(
       snapshot.digest,
       snapshot.artifactDigest
     );
+    const auditWaivers = normalizeAndRecordAuditWaivers(workspacePath, state, input.manifest.auditWaivers, now);
     const manifest: DeliveryManifest = {
       manifestToken,
       runId: state.runId,
       revisionId: input.manifest.revisionId,
+      ...(input.manifest.baseRef ? { baseRef: input.manifest.baseRef } : {}),
       gitHead: snapshot.gitHead ?? input.manifest.gitHead,
       changedFiles,
       artifactPaths,
+      ...(auditWaivers.length > 0 ? { auditWaivers } : {}),
       environment: input.manifest.environment,
       workspaceDigest: snapshot.digest,
       artifactDigest: snapshot.artifactDigest,
@@ -210,6 +277,12 @@ function handleStandaloneVerifyDelivery(
     if (!input.review) {
       throw new SecondnatureError('MISSING_REVIEW', 'review payload is required for record_review.');
     }
+    if (input.review.reviewType === 'combined') {
+      throw new SecondnatureError(
+        'COMBINED_REVIEW_NOT_ALLOWED',
+        'Standalone reviews require two distinct reviewers (maintainer and edge_cases); combined review is only permitted in focused build mode.'
+      );
+    }
     const reviewerWorkerId = normalizeWorkerId(input.review.reviewerWorkerId, 'review.reviewerWorkerId');
     const revKey = canonicalWorkerId(reviewerWorkerId);
     const manifest = assertManifestTokenMatches(
@@ -224,6 +297,15 @@ function handleStandaloneVerifyDelivery(
       );
     }
     assertWorkspaceMatchesManifest(workspacePath, manifest);
+    if (
+      input.allowOverwrite === false &&
+      standalone.finalReviews[input.review.reviewType]?.manifestToken === manifest.manifestToken
+    ) {
+      throw new SecondnatureError(
+        'EVIDENCE_ALREADY_RECORDED',
+        `Standalone ${input.review.reviewType} review is already recorded for this manifestToken.`
+      );
+    }
 
     const otherType = input.review.reviewType === 'maintainer' ? 'edge_cases' : 'maintainer';
     const otherReview = standalone.finalReviews[otherType];
@@ -252,6 +334,7 @@ function handleStandaloneVerifyDelivery(
     const evidenceFileHashes = captureEvidenceFileHashes(workspacePath, input.review.evidenceFiles);
     const evidence: FinalReviewEvidence = {
       ...input.review,
+      reviewType: input.review.reviewType,
       reviewerWorkerId,
       manifestToken: manifest.manifestToken,
       workspaceDigest: manifest.workspaceDigest,
@@ -296,6 +379,15 @@ function handleStandaloneVerifyDelivery(
       );
     }
     assertWorkspaceMatchesManifest(workspacePath, manifest);
+    if (
+      input.allowOverwrite === false &&
+      standalone.visualQa?.manifestToken === manifest.manifestToken
+    ) {
+      throw new SecondnatureError(
+        'EVIDENCE_ALREADY_RECORDED',
+        'Standalone visual QA is already recorded for this manifestToken.'
+      );
+    }
 
     if (input.visualQa.applicable) {
       for (const reviewKey of ['maintainer', 'edge_cases'] as const) {
@@ -313,20 +405,48 @@ function handleStandaloneVerifyDelivery(
       }
     }
 
+    const browserCheck =
+      input.visualQa.hostSurface !== undefined ||
+      input.visualQa.browserFacts !== undefined ||
+      input.visualQa.browserFactsFile !== undefined
+        ? loadAndValidateBrowserFacts(workspacePath, paths, {
+            hostSurface: input.visualQa.hostSurface,
+            browserFacts: input.visualQa.browserFacts,
+            browserFactsFile: input.visualQa.browserFactsFile,
+            surface: input.visualQa.surface,
+            applicable: input.visualQa.applicable
+          })
+        : undefined;
+    const combinedFindings = [...input.visualQa.findings];
+    for (const failure of browserCheck?.factFailures ?? []) {
+      if (!combinedFindings.includes(failure)) {
+        combinedFindings.push(failure);
+      }
+    }
     const passed = !input.visualQa.applicable
       ? !state.hasUi
       : !isUnverifiedVisualSurface(input.visualQa.surface) &&
+        !browserCheck?.isUnverifiedHostSurface &&
+        (browserCheck?.factFailures.length ?? 0) === 0 &&
         getFailedVisualRubricDimensions(input.visualQa.rubric).length === 0;
-    const evidenceFileHashes = captureEvidenceFileHashes(workspacePath, input.visualQa.evidenceFiles);
+    const mergedEvidenceFiles = mergeUniquePaths(
+      input.visualQa.evidenceFiles,
+      browserCheck?.extraEvidenceFiles ?? []
+    );
+    assertEvidenceFilesOutsidePreviewsDir(workspacePath, paths, mergedEvidenceFiles);
+    const evidenceFileHashes = captureEvidenceFileHashes(workspacePath, mergedEvidenceFiles);
     standalone.visualQa = {
       reviewerWorkerId,
       manifestToken: manifest.manifestToken,
       revisionId: input.visualQa.revisionId,
       workspaceDigest: manifest.workspaceDigest,
       surface: input.visualQa.surface,
+      ...(browserCheck?.hostSurface ? { hostSurface: browserCheck.hostSurface } : {}),
+      ...(browserCheck?.browserFacts ? { browserFacts: browserCheck.browserFacts } : {}),
+      ...(browserCheck?.browserFactsFile ? { browserFactsFile: browserCheck.browserFactsFile } : {}),
       applicable: input.visualQa.applicable,
       rubric: input.visualQa.rubric,
-      findings: input.visualQa.findings,
+      findings: combinedFindings,
       ...(evidenceFileHashes ? { evidenceFileHashes } : {}),
       passed,
       recordedAt: now
@@ -379,13 +499,27 @@ function handleStandaloneVerifyDelivery(
   state.standaloneReview = standalone;
   saveProjectState(paths, state);
 
+  const postCurrentlyVerified = isStandaloneCurrentlyVerified(
+    state,
+    computeConfigPolicyHash(effectiveConfig),
+    manifest,
+    evaluated.readyToEvaluate,
+    evaluated.evidenceFingerprint,
+    evaluated.hygieneScopeHash
+  );
   const receipt = computeProjectDeliveryReceipt(
     workspacePath,
     paths,
     state,
     'standalone',
     paths.standaloneReceiptPath,
-    input.hygieneFiles
+    input.hygieneFiles,
+    {
+      standalone: {
+        ...evaluated,
+        currentlyVerified: postCurrentlyVerified
+      }
+    }
   );
   saveStandaloneReceiptMarkdown(paths, renderDeliveryReceiptMarkdown(receipt));
 
@@ -405,13 +539,14 @@ function handleStandaloneVerifyDelivery(
 }
 
 export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unknown> {
-  const workspacePath = assertWorkspaceDir(input.workspacePath);
-  const paths = getProjectPaths(workspacePath, input.dataRoot);
-  if (input.action !== 'evaluate') {
-    assertNoSensitiveDataInToolInput(input, 'verification evidence');
-  }
+  return runWithGitContextCache(() => {
+    const workspacePath = assertWorkspaceDir(input.workspacePath);
+    const paths = getProjectPaths(workspacePath, input.dataRoot);
+    if (input.action !== 'evaluate') {
+      assertNoSensitiveDataInToolInput(input, 'verification evidence');
+    }
 
-  return withProjectLock(paths, () => {
+    return withProjectLock(paths, () => {
     const state = requireState(paths);
     const now = new Date().toISOString();
 
@@ -611,14 +746,17 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
           : [];
       const artifactRemovals = artifactRemoval ? [...priorRemovals, artifactRemoval] : priorRemovals;
 
+      const auditWaivers = normalizeAndRecordAuditWaivers(workspacePath, state, input.manifest.auditWaivers, now);
       const manifest: DeliveryManifest = {
         manifestToken,
         runId: state.runId,
         revisionId: input.manifest.revisionId,
+        ...(input.manifest.baseRef ? { baseRef: input.manifest.baseRef } : {}),
         gitHead: snapshot.gitHead ?? input.manifest.gitHead,
         changedFiles,
         artifactPaths,
         ...(artifactRemovals.length > 0 ? { artifactRemovals } : {}),
+        ...(auditWaivers.length > 0 ? { auditWaivers } : {}),
         environment: input.manifest.environment,
         proposalHash: activeProposal?.proposalHash,
         previewHash: activeProposal?.previewHash,
@@ -687,6 +825,12 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
         );
       }
       assertWorkspaceMatchesManifest(workspacePath, manifest);
+      if (input.allowOverwrite === false && state.endOfPhaseTests?.manifestToken === manifest.manifestToken) {
+        throw new SecondnatureError(
+          'EVIDENCE_ALREADY_RECORDED',
+          'End-of-phase tests are already recorded for this manifestToken. Record a fresh deliveryManifest after changes before submitting replacement tests.'
+        );
+      }
       if (collectCodeContributorWorkerIds(state).has(testerKey)) {
         throw new SecondnatureError(
           'TESTER_NOT_INDEPENDENT',
@@ -750,9 +894,41 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
       if (referenceError) {
         throw referenceError;
       }
-      const evidenceFileHashes = captureEvidenceFileHashes(workspacePath, input.tests.evidenceFiles);
-      const coverage = assessRequirementCoverage(state.requirements, input.tests.suites);
-      const passed = input.tests.suites.every(suite => suite.passed) && coverage.every(row => row.testStatus === 'passed');
+      const receiptResult = input.tests.testReceipt
+        ? parseTestReceipt(workspacePath, input.tests.testReceipt)
+        : undefined;
+      if (
+        receiptResult &&
+        input.tests.suites.every((suite) => suite.passed) &&
+        !receiptResult.parsedReceipt.parsedPassed
+      ) {
+        throw new SecondnatureError(
+          'TEST_RECEIPT_MISMATCH',
+          `Claimed passing test suites contradict the parsed test receipt (exitCode=${receiptResult.parsedReceipt.exitCode}, total=${receiptResult.parsedReceipt.totalTests}, failed=${receiptResult.parsedReceipt.failedTests}).`,
+          {
+            format: receiptResult.parsedReceipt.format,
+            exitCode: receiptResult.parsedReceipt.exitCode,
+            totalTests: receiptResult.parsedReceipt.totalTests,
+            failedTests: receiptResult.parsedReceipt.failedTests
+          }
+        );
+      }
+      const mergedTestEvidenceFiles = mergeUniquePaths(
+        input.tests.evidenceFiles,
+        receiptResult?.evidenceFilePaths ?? []
+      );
+      const evidenceFileHashes = captureEvidenceFileHashes(workspacePath, mergedTestEvidenceFiles);
+      const coverage = assessRequirementCoverage(
+        state.requirements,
+        input.tests.suites,
+        'current',
+        Boolean(state.strictCriterionCoverage)
+      );
+      const receiptOk = receiptResult ? receiptResult.parsedReceipt.parsedPassed : true;
+      const passed =
+        receiptOk &&
+        input.tests.suites.every(suite => suite.passed) &&
+        coverage.every(row => row.testStatus === 'passed');
       const evidence: EndOfPhaseTestEvidence = {
         testerWorkerId,
         manifestToken: manifest.manifestToken,
@@ -761,6 +937,7 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
         workspaceDigest: manifest.workspaceDigest,
         summary: input.tests.summary,
         suites: input.tests.suites,
+        ...(receiptResult ? { parsedReceipt: receiptResult.parsedReceipt } : {}),
         ...(evidenceFileHashes ? { evidenceFileHashes } : {}),
         passed,
         recordedAt: now
@@ -857,6 +1034,33 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
       const currentPropHash = activeProposal?.proposalHash;
       const currentPreviewHash = activeProposal?.previewHash;
       const currentToken = manifest.manifestToken;
+      const topology = effectiveReviewTopology(state, 'build');
+      if (input.review.reviewType === 'combined') {
+        if (topology !== 'combined_single') {
+          throw new SecondnatureError(
+            'COMBINED_REVIEW_NOT_ALLOWED',
+            'Combined single-reviewer submissions are only permitted in focused build mode; full builds require two distinct parallel reviewers (maintainer and edge_cases).'
+          );
+        }
+        if (
+          input.allowOverwrite === false &&
+          (state.finalReviews.maintainer?.manifestToken === currentToken ||
+            state.finalReviews.edge_cases?.manifestToken === currentToken)
+        ) {
+          throw new SecondnatureError(
+            'EVIDENCE_ALREADY_RECORDED',
+            'Review evidence is already recorded for this manifestToken. Record a fresh deliveryManifest after changes before submitting a new review.'
+          );
+        }
+      } else if (
+        input.allowOverwrite === false &&
+        state.finalReviews[input.review.reviewType]?.manifestToken === currentToken
+      ) {
+        throw new SecondnatureError(
+          'EVIDENCE_ALREADY_RECORDED',
+          `Final review (${input.review.reviewType}) is already recorded for this manifestToken. Record a fresh deliveryManifest after changes before submitting a new review.`
+        );
+      }
       if (
         state.endOfPhaseTests &&
         state.endOfPhaseTests.manifestToken === currentToken &&
@@ -867,17 +1071,19 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
           `Independent final review (${input.review.reviewType}) must be performed by a reviewer distinct from the end-of-phase tester.`
         );
       }
-      const otherType = input.review.reviewType === 'maintainer' ? 'edge_cases' : 'maintainer';
-      const otherReview = state.finalReviews[otherType];
-      if (
-        otherReview &&
-        isReviewAcceptedForRevision(state, otherType, currentRev, currentDigest, currentPropHash, currentToken) &&
-        canonicalWorkerId(otherReview.reviewerWorkerId) === revKey
-      ) {
-        throw new SecondnatureError(
-          'REVIEWS_NOT_DISTINCT',
-          'Maintainer review and edge-case discovery review must be performed by two distinct independent reviewers.'
-        );
+      if (input.review.reviewType !== 'combined' && topology === 'dual_parallel') {
+        const otherType = input.review.reviewType === 'maintainer' ? 'edge_cases' : 'maintainer';
+        const otherReview = state.finalReviews[otherType];
+        if (
+          otherReview &&
+          isReviewAcceptedForRevision(state, otherType, currentRev, currentDigest, currentPropHash, currentToken) &&
+          canonicalWorkerId(otherReview.reviewerWorkerId) === revKey
+        ) {
+          throw new SecondnatureError(
+            'REVIEWS_NOT_DISTINCT',
+            'Maintainer review and edge-case discovery review must be performed by two distinct independent reviewers.'
+          );
+        }
       }
 
       if (
@@ -900,16 +1106,58 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
       }
 
       const evidenceFileHashes = captureEvidenceFileHashes(workspacePath, input.review.evidenceFiles);
-      const evidence: FinalReviewEvidence = {
-        ...input.review,
-        reviewerWorkerId,
-        manifestToken: currentToken,
-        proposalHash: currentPropHash,
-        workspaceDigest: currentDigest,
-        ...(evidenceFileHashes ? { evidenceFileHashes } : {}),
-        recordedAt: now
-      };
-      state.finalReviews[input.review.reviewType] = evidence;
+      let recordedVerdict = input.review.verdict;
+      if (input.review.reviewType === 'combined') {
+        const maintFindings = input.review.findings.filter((f) => f.lens !== 'edge_cases');
+        const edgeFindings = input.review.findings.filter((f) => f.lens === 'edge_cases');
+        const maintVerdict = input.review.maintainerVerdict ?? input.review.verdict;
+        const edgeVerdict = input.review.edgeCasesVerdict ?? input.review.verdict;
+        recordedVerdict = maintVerdict === 'block' || edgeVerdict === 'block' ? 'block' : 'approve';
+        state.finalReviews.maintainer = {
+          reviewType: 'maintainer',
+          reviewerWorkerId,
+          combinedReview: true,
+          manifestToken: currentToken,
+          proposalHash: currentPropHash,
+          workspaceDigest: currentDigest,
+          revisionId: input.review.revisionId,
+          verdict: maintVerdict,
+          productFidelityChecked: input.review.productFidelityChecked,
+          engineeringEconomyChecked: input.review.engineeringEconomyChecked,
+          usabilityChecked: input.review.usabilityChecked,
+          findings: maintFindings,
+          ...(evidenceFileHashes ? { evidenceFileHashes } : {}),
+          recordedAt: now
+        };
+        state.finalReviews.edge_cases = {
+          reviewType: 'edge_cases',
+          reviewerWorkerId,
+          combinedReview: true,
+          manifestToken: currentToken,
+          proposalHash: currentPropHash,
+          workspaceDigest: currentDigest,
+          revisionId: input.review.revisionId,
+          verdict: edgeVerdict,
+          productFidelityChecked: input.review.productFidelityChecked,
+          engineeringEconomyChecked: input.review.engineeringEconomyChecked,
+          usabilityChecked: input.review.usabilityChecked,
+          findings: edgeFindings,
+          ...(evidenceFileHashes ? { evidenceFileHashes } : {}),
+          recordedAt: now
+        };
+      } else {
+        const evidence: FinalReviewEvidence = {
+          ...input.review,
+          reviewType: input.review.reviewType,
+          reviewerWorkerId,
+          manifestToken: currentToken,
+          proposalHash: currentPropHash,
+          workspaceDigest: currentDigest,
+          ...(evidenceFileHashes ? { evidenceFileHashes } : {}),
+          recordedAt: now
+        };
+        state.finalReviews[input.review.reviewType] = evidence;
+      }
 
       const maintainerReview = isReviewAcceptedForRevision(
         state,
@@ -957,15 +1205,16 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
       }
       if (state.lastVerifiedDelivery && !state.lastVerifiedDelivery.supersededAt) {
         state.lastVerifiedDelivery.supersededAt = now;
-        state.lastVerifiedDelivery.supersededReason = `Superseded by updated ${evidence.reviewType} review evidence.`;
+        state.lastVerifiedDelivery.supersededReason = `Superseded by updated ${input.review.reviewType} review evidence.`;
       }
       saveProjectState(paths, state);
       return {
         recorded: 'review',
-        reviewType: evidence.reviewType,
-        manifestToken: evidence.manifestToken ?? null,
-        verdict: evidence.verdict,
-        workspaceDigest: evidence.workspaceDigest ?? null,
+        reviewType: input.review.reviewType,
+        reviewTopology: topology,
+        manifestToken: currentToken ?? null,
+        verdict: recordedVerdict,
+        workspaceDigest: currentDigest ?? null,
         bothReviewsRecorded,
         phase: state.phase
       };
@@ -997,6 +1246,12 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
         );
       }
       assertWorkspaceMatchesManifest(workspacePath, manifest);
+      if (input.allowOverwrite === false && state.visualQa?.manifestToken === manifest.manifestToken) {
+        throw new SecondnatureError(
+          'EVIDENCE_ALREADY_RECORDED',
+          'Visual QA is already recorded for this manifestToken. Record a fresh deliveryManifest after changes before submitting a new visual inspection.'
+        );
+      }
       if (collectCodeContributorWorkerIds(state).has(visKey)) {
         throw new SecondnatureError(
           'VISUAL_REVIEWER_NOT_INDEPENDENT',
@@ -1050,13 +1305,39 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
       }
 
       const rubric = input.visualQa.rubric;
+      const effectiveApplicable = state.hasUi ? true : input.visualQa.applicable;
+      const browserCheck =
+        input.visualQa.hostSurface !== undefined ||
+        input.visualQa.browserFacts !== undefined ||
+        input.visualQa.browserFactsFile !== undefined
+          ? loadAndValidateBrowserFacts(workspacePath, paths, {
+              hostSurface: input.visualQa.hostSurface,
+              browserFacts: input.visualQa.browserFacts,
+              browserFactsFile: input.visualQa.browserFactsFile,
+              surface: input.visualQa.surface,
+              applicable: effectiveApplicable
+            })
+          : undefined;
+      const combinedFindings = [...input.visualQa.findings];
+      for (const failure of browserCheck?.factFailures ?? []) {
+        if (!combinedFindings.includes(failure)) {
+          combinedFindings.push(failure);
+        }
+      }
       const passed =
         !state.hasUi && !input.visualQa.applicable
           ? true
           : !isUnverifiedVisualSurface(input.visualQa.surface) &&
+            !browserCheck?.isUnverifiedHostSurface &&
+            (browserCheck?.factFailures.length ?? 0) === 0 &&
             getFailedVisualRubricDimensions(rubric).length === 0;
 
-      const evidenceFileHashes = captureEvidenceFileHashes(workspacePath, input.visualQa.evidenceFiles);
+      const mergedVisualEvidenceFiles = mergeUniquePaths(
+        input.visualQa.evidenceFiles,
+        browserCheck?.extraEvidenceFiles ?? []
+      );
+      assertEvidenceFilesOutsidePreviewsDir(workspacePath, paths, mergedVisualEvidenceFiles);
+      const evidenceFileHashes = captureEvidenceFileHashes(workspacePath, mergedVisualEvidenceFiles);
       const evidence: VisualQaEvidence = {
         reviewerWorkerId,
         manifestToken: currentToken,
@@ -1066,9 +1347,12 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
         previewContentHash: state.preview?.contentHash,
         workspaceDigest: manifest.workspaceDigest,
         surface: input.visualQa.surface,
-        applicable: state.hasUi ? true : input.visualQa.applicable,
+        ...(browserCheck?.hostSurface ? { hostSurface: browserCheck.hostSurface } : {}),
+        ...(browserCheck?.browserFacts ? { browserFacts: browserCheck.browserFacts } : {}),
+        ...(browserCheck?.browserFactsFile ? { browserFactsFile: browserCheck.browserFactsFile } : {}),
+        applicable: effectiveApplicable,
         rubric,
-        findings: input.visualQa.findings,
+        findings: combinedFindings,
         ...(evidenceFileHashes ? { evidenceFileHashes } : {}),
         passed,
         recordedAt: now
@@ -1130,13 +1414,30 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
         };
       }
       saveProjectState(paths, state);
+      const postCurrentlyVerified = isBuildCurrentlyVerified(
+        state,
+        computeConfigPolicyHash(effectiveConfig),
+        manifest,
+        evaluated.proposalRequired,
+        evaluated.readyToEvaluate,
+        evaluated.evidenceFingerprint,
+        evaluated.hygieneScopeHash
+      );
+      const postEffectivePhase = computeEffectiveBuildPhase(state, activeHold, postCurrentlyVerified);
       const receipt = computeProjectDeliveryReceipt(
         workspacePath,
         paths,
         state,
         'build',
         paths.receiptPath,
-        input.hygieneFiles
+        input.hygieneFiles,
+        {
+          build: {
+            ...evaluated,
+            currentlyVerified: postCurrentlyVerified,
+            effectivePhase: postEffectivePhase
+          }
+        }
       );
       saveReceiptMarkdown(paths, renderDeliveryReceiptMarkdown(receipt));
       return {
@@ -1180,13 +1481,30 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
         evaluated.unmetConditions[0] ?? 'Delivery evaluation returned OPEN.';
     }
     saveProjectState(paths, state);
+    const postCurrentlyVerified = isBuildCurrentlyVerified(
+      state,
+      computeConfigPolicyHash(effectiveConfig),
+      manifest,
+      evaluated.proposalRequired,
+      evaluated.readyToEvaluate,
+      evaluated.evidenceFingerprint,
+      evaluated.hygieneScopeHash
+    );
+    const postEffectivePhase = computeEffectiveBuildPhase(state, activeHold, postCurrentlyVerified);
     const receipt = computeProjectDeliveryReceipt(
       workspacePath,
       paths,
       state,
       'build',
       paths.receiptPath,
-      input.hygieneFiles
+      input.hygieneFiles,
+      {
+        build: {
+          ...evaluated,
+          currentlyVerified: postCurrentlyVerified,
+          effectivePhase: postEffectivePhase
+        }
+      }
     );
     saveReceiptMarkdown(paths, renderDeliveryReceiptMarkdown(receipt));
     return {
@@ -1203,6 +1521,7 @@ export function verifyDelivery(input: VerifyDeliveryInput): Record<string, unkno
       targetedReopen: formatTargetedReopen(state.targetedReopen),
       receiptPath: paths.receiptPath
     };
+    });
   });
 }
 
@@ -1212,12 +1531,16 @@ function computeProjectDeliveryReceipt(
   state: ProjectState,
   scope: 'build' | 'standalone',
   exportedReceiptPath?: string,
-  hygieneFiles?: string[]
+  hygieneFiles?: string[],
+  precomputed?: {
+    build?: EvaluatedBuildSnapshot;
+    standalone?: EvaluatedStandaloneSnapshot;
+  }
 ): DeliveryReceipt {
-  const effectiveConfig = computeLiveEffectiveConfig(workspacePath, state);
-
   if (scope === 'standalone') {
-    const evaluated = evaluateStandaloneSnapshot(workspacePath, state, effectiveConfig, hygieneFiles);
+    const evaluated =
+      precomputed?.standalone ??
+      evaluateStandaloneSnapshot(workspacePath, state, computeLiveEffectiveConfig(workspacePath, state), hygieneFiles);
     const standalone = state.standaloneReview;
     const maint = standalone?.finalReviews.maintainer;
     const edge = standalone?.finalReviews.edge_cases;
@@ -1265,7 +1588,9 @@ function computeProjectDeliveryReceipt(
     });
   }
 
-  const evaluated = evaluateBuildSnapshot(workspacePath, state, effectiveConfig, hygieneFiles);
+  const evaluated =
+    precomputed?.build ??
+    evaluateBuildSnapshot(workspacePath, state, computeLiveEffectiveConfig(workspacePath, state), hygieneFiles);
   const manifest = state.deliveryManifest;
   const resolvedReceiptPath =
     exportedReceiptPath ?? (fs.existsSync(paths.receiptPath) ? paths.receiptPath : null);
@@ -1322,34 +1647,36 @@ function computeProjectDeliveryReceipt(
 }
 
 export function deliveryReceipt(input: DeliveryReceiptInput): Record<string, unknown> {
-  const workspacePath = assertWorkspaceDir(input.workspacePath);
-  const paths = getProjectPaths(workspacePath, input.dataRoot);
+  return runWithGitContextCache(() => {
+    const workspacePath = assertWorkspaceDir(input.workspacePath);
+    const paths = getProjectPaths(workspacePath, input.dataRoot);
 
-  if (!fs.existsSync(paths.tasksPath)) {
-    throw new SecondnatureError(
-      'PROJECT_NOT_INITIALIZED',
-      'No Secondnature project found for this workspace. Call sn_project_init first.',
-      { tasksPath: paths.tasksPath }
-    );
-  }
+    if (!fs.existsSync(paths.tasksPath)) {
+      throw new SecondnatureError(
+        'PROJECT_NOT_INITIALIZED',
+        'No Secondnature project found for this workspace. Call sn_project_init first.',
+        { tasksPath: paths.tasksPath }
+      );
+    }
 
-  const state = requireState(paths);
-  const scope: 'build' | 'standalone' =
-    input.scope ??
-    (state.assignmentType === 'review' && state.proposals.length === 0 && state.tickets.length === 0
-      ? 'standalone'
-      : 'build');
-  const format = input.format ?? 'both';
-  const receipt = computeProjectDeliveryReceipt(workspacePath, paths, state, scope);
-  const markdown = format === 'json' ? undefined : renderDeliveryReceiptMarkdown(receipt);
+    const state = requireState(paths);
+    const scope: 'build' | 'standalone' =
+      input.scope ??
+      (state.assignmentType === 'review' && state.proposals.length === 0 && state.tickets.length === 0
+        ? 'standalone'
+        : 'build');
+    const format = input.format ?? 'both';
+    const receipt = computeProjectDeliveryReceipt(workspacePath, paths, state, scope);
+    const markdown = format === 'json' ? undefined : renderDeliveryReceiptMarkdown(receipt);
 
-  return {
-    scope,
-    verdict: receipt.verdict,
-    readyToEvaluate: receipt.readyToEvaluate,
-    currentlyVerified: receipt.currentlyVerified,
-    receiptPath: receipt.receiptPath,
-    ...(format !== 'markdown' ? { receipt } : {}),
-    ...(markdown !== undefined ? { markdown } : {})
-  };
+    return {
+      scope,
+      verdict: receipt.verdict,
+      readyToEvaluate: receipt.readyToEvaluate,
+      currentlyVerified: receipt.currentlyVerified,
+      receiptPath: receipt.receiptPath,
+      ...(format !== 'markdown' ? { receipt } : {}),
+      ...(markdown !== undefined ? { markdown } : {})
+    };
+  });
 }

@@ -35,6 +35,10 @@ function runCliSubprocess(
   }
 }
 
+const { version: CLI_PKG_VERSION } = JSON.parse(
+  fs.readFileSync(path.join(REPO_ROOT, 'packages', 'cli', 'package.json'), 'utf8')
+) as { version: string };
+
 describe('@secondnature/cli unified installer', () => {
   it('preserves customized Codex templates when explicitly opting out of agents on a forced upgrade', () => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-cli-preserve-'));
@@ -97,7 +101,7 @@ describe('@secondnature/cli unified installer', () => {
       targetDir: String.raw`C:\My Work\Casey's tasks`
     }, 'install', { scope: 'project' });
     for (const host of ['codex', 'antigravity']) {
-      assert.ok(steps.includes(String.raw`npx.cmd @secondnature/cli install --host ${host} --scope project --target-dir 'C:\My Work\Casey''s tasks'`));
+      assert.ok(steps.includes(String.raw`npx.cmd @secondnature/cli@${CLI_PKG_VERSION} install --host ${host} --scope project --target-dir 'C:\My Work\Casey''s tasks'`));
     }
   });
 
@@ -119,8 +123,8 @@ describe('@secondnature/cli unified installer', () => {
       assert.equal(doctor.status, 1, doctor.stderr);
       assert.match(doctor.stdout, /developers\.openai\.com\/codex\/quickstart/);
       assert.match(doctor.stdout, /antigravity\.google\/download/);
-      assert.ok(doctor.stdout.includes(`${RUNNER} @secondnature/cli doctor --host codex`));
-      assert.ok(doctor.stdout.includes(`${RUNNER} @secondnature/cli doctor --host antigravity`));
+      assert.ok(doctor.stdout.includes(`${RUNNER} @secondnature/cli@${CLI_PKG_VERSION} doctor --host codex`));
+      assert.ok(doctor.stdout.includes(`${RUNNER} @secondnature/cli@${CLI_PKG_VERSION} doctor --host antigravity`));
       assert.doesNotMatch(doctor.stdout, /cli install|first.use|plugin add/i);
 
       const install = runCliSubprocess(['install', '--scope', 'project', '--target-dir', home, '--json'], env);
@@ -156,11 +160,11 @@ describe('@secondnature/cli unified installer', () => {
         assert.equal(outcome.doctor?.status, 'unavailable');
         assert.match(outcome.error ?? '', /not installed/i);
         const command = outcome.nextSteps.find((step) => step.startsWith(`${RUNNER} `));
-        assert.ok(command?.startsWith(`${RUNNER} @secondnature/cli install --host ${outcome.host} --scope project --target-dir `));
+        assert.ok(command?.startsWith(`${RUNNER} @secondnature/cli@${CLI_PKG_VERSION} install --host ${outcome.host} --scope project --target-dir `));
         if (process.platform !== 'win32') {
           const args = execFileSync('/bin/sh', ['-c', `set -- ${command}\nprintf '%s\\n' "$@"`], { encoding: 'utf8' }).trim().split('\n');
           assert.deepEqual(args, [
-            'npx', '@secondnature/cli', 'install', '--host', outcome.host,
+            'npx', `@secondnature/cli@${CLI_PKG_VERSION}`, 'install', '--host', outcome.host,
             '--scope', 'project', '--target-dir', target,
             ...(outcome.host === 'codex' ? ['--marketplace-name', 'tasks'] : [])
           ]);
@@ -192,7 +196,7 @@ describe('@secondnature/cli unified installer', () => {
         assert.equal(outcome.doctor?.status, 'issues');
         assert.match(outcome.error ?? '', /backup-interrupted/);
         const nextSteps = outcome.nextSteps.join('\n');
-        assert.ok(nextSteps.includes(`${RUNNER} @secondnature/cli doctor --host ${outcome.host} --scope project --target-dir '${project}'`));
+        assert.ok(nextSteps.includes(`${RUNNER} @secondnature/cli@${CLI_PKG_VERSION} doctor --host ${outcome.host} --scope project --target-dir '${project}'`));
         assert.doesNotMatch(nextSteps, /enable|toggle|plugin add|cli install|--force|--no-agy-validate/i);
       }
       assert.ok(fs.existsSync(leftover));
@@ -466,6 +470,59 @@ describe('@secondnature/cli unified installer', () => {
       assert.equal(permDocText.status, 0, permDocText.stdout + permDocText.stderr);
       assert.match(permDocText.stdout, /Permissions:/);
       assert.match(permDocText.stdout, /Warning:/);
+    } finally {
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('prints marketplace remove only when repo uninstall removes a dedicated manifest and reports cliVersion', () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-cli-mkt-cleanup-'));
+    const fakeBin = path.join(tempRoot, 'bin');
+    const dedicatedRepo = path.join(tempRoot, 'dedicated');
+    const sharedRepo = path.join(tempRoot, 'shared');
+    fs.mkdirSync(fakeBin, { recursive: true });
+    fs.mkdirSync(dedicatedRepo, { recursive: true });
+    fs.mkdirSync(sharedRepo, { recursive: true });
+    const fakeCodex = path.join(fakeBin, 'codex');
+    fs.writeFileSync(fakeCodex, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    const env = { HOME: tempRoot, USERPROFILE: tempRoot, PATH: `${fakeBin}:${path.dirname(process.execPath)}` };
+    try {
+      const installDedicated = runCliSubprocess(
+        ['install', '--host', 'codex', '--scope', 'project', '--target-dir', dedicatedRepo, '--marketplace-name', 'sn-ded', '--json'],
+        env
+      );
+      assert.equal(installDedicated.status, 0, installDedicated.stdout + installDedicated.stderr);
+      const installReport = JSON.parse(installDedicated.stdout) as UnifiedActionReport;
+      assert.equal(installReport.cliVersion, CLI_PKG_VERSION);
+
+      const removeDedicated = runCliSubprocess(
+        ['uninstall', '--host', 'codex', '--scope', 'project', '--target-dir', dedicatedRepo, '--marketplace-name', 'sn-ded', '--json'],
+        env
+      );
+      assert.equal(removeDedicated.status, 0, removeDedicated.stdout + removeDedicated.stderr);
+      const dedicatedSteps = (JSON.parse(removeDedicated.stdout) as UnifiedActionReport).results[0]?.nextSteps.join('\n') ?? '';
+      assert.match(dedicatedSteps, /codex plugin remove secondnature@sn-ded/);
+      assert.match(dedicatedSteps, /codex plugin marketplace remove sn-ded/);
+
+      const sharedMarketplace = path.join(sharedRepo, '.agents', 'plugins', 'marketplace.json');
+      fs.mkdirSync(path.dirname(sharedMarketplace), { recursive: true });
+      fs.writeFileSync(
+        sharedMarketplace,
+        JSON.stringify({ name: 'sn-shared', plugins: [{ name: 'other-plugin', source: { source: 'local', path: './other' } }] }, null, 2)
+      );
+      const installShared = runCliSubprocess(
+        ['install', '--host', 'codex', '--scope', 'project', '--target-dir', sharedRepo, '--marketplace-name', 'sn-shared', '--json'],
+        env
+      );
+      assert.equal(installShared.status, 0, installShared.stdout + installShared.stderr);
+      const removeShared = runCliSubprocess(
+        ['uninstall', '--host', 'codex', '--scope', 'project', '--target-dir', sharedRepo, '--marketplace-name', 'sn-shared', '--json'],
+        env
+      );
+      assert.equal(removeShared.status, 0, removeShared.stdout + removeShared.stderr);
+      const sharedSteps = (JSON.parse(removeShared.stdout) as UnifiedActionReport).results[0]?.nextSteps.join('\n') ?? '';
+      assert.match(sharedSteps, /codex plugin remove secondnature@sn-shared/);
+      assert.doesNotMatch(sharedSteps, /codex plugin marketplace remove/);
     } finally {
       fs.rmSync(tempRoot, { recursive: true, force: true });
     }

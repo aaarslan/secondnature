@@ -33,6 +33,9 @@ const MARKETPLACE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const PROMOTIONAL_PRICING_PATTERN =
   /(?:^\s*free\b|\bfree,|\bfree\s+to\s+use\b|\bsubscription\b|\bpricing\b|\bpaid\s+tier\b|\bdiscount\b|\bpromo(?:tion|tional)?\b)/i;
 const REQUIRED_SERVER_DIST_MODULES = [
+  'audit.js',
+  'mcp-apps.js',
+  'mcp-apps-assets.js',
   'cli.js',
   'server.js',
   'engine.js',
@@ -318,6 +321,14 @@ export function validateTomlAgentTemplate(content: string, filename: string): st
     }
   }
 
+  const effortMatch = content.match(/^model_reasoning_effort\s*=\s*"([^"]+)"\s*$/m);
+  if (effortMatch && effortMatch[1]) {
+    const allowedEfforts = new Set(['low', 'medium', 'high', 'max']);
+    if (!allowedEfforts.has(effortMatch[1])) {
+      errors.push(`${filename}: invalid model_reasoning_effort "${effortMatch[1]}"`);
+    }
+  }
+
   const instrStart = content.indexOf('developer_instructions = """');
   if (instrStart < 0) {
     errors.push(`${filename}: missing multiline "developer_instructions"`);
@@ -561,6 +572,30 @@ export function validatePluginBundle(pluginDir: string): BundleValidationResult 
       }
       const openAiInterface = rootManifest.extensions?.['com.openai']?.interface;
       manifestErrors.push(...validateInterfaceListingFields(openAiInterface, 'extensions["com.openai"].interface'));
+      const onboardingSkill = rootManifest.extensions?.['com.openai']?.onboardingSkill;
+      if (onboardingSkill !== undefined) {
+        if (typeof onboardingSkill !== 'string' || !onboardingSkill.startsWith('./')) {
+          manifestErrors.push('extensions["com.openai"].onboardingSkill must be a relative path starting with "./"');
+        } else {
+          const resolvedOnboarding = path.resolve(resolvedPluginDir, onboardingSkill);
+          if (!isPathInside(resolvedPluginDir, resolvedOnboarding)) {
+            manifestErrors.push('extensions["com.openai"].onboardingSkill escapes plugin bundle root');
+          } else {
+            let onboardingStat: fs.Stats | undefined;
+            try {
+              onboardingStat = fs.lstatSync(resolvedOnboarding);
+            } catch {}
+            if (!onboardingStat || onboardingStat.isSymbolicLink() || !onboardingStat.isFile()) {
+              manifestErrors.push(`onboardingSkill file missing or non-regular at ${onboardingSkill}`);
+            } else {
+              const fm = parseSkillFrontmatter(fs.readFileSync(resolvedOnboarding, 'utf8'));
+              if (!fm.name || !fm.description) {
+                manifestErrors.push(`onboardingSkill at ${onboardingSkill} is missing required name/description frontmatter`);
+              }
+            }
+          }
+        }
+      }
       const homepageErr = validateHttpsListingUrl(rootManifest.homepage, 'homepage');
       if (homepageErr) {
         manifestErrors.push(homepageErr);
@@ -777,7 +812,7 @@ export function validatePluginBundle(pluginDir: string): BundleValidationResult 
     const serverDistDir = path.join(resolvedPluginDir, 'server', 'dist');
     const legacyBundle = /^0\.1\.[4-6]$/.test(version ?? '');
     const serverModules = legacyBundle && !fs.lstatSync(path.join(serverDistDir, 'evidence.js'), { throwIfNoEntry: false })
-      ? REQUIRED_SERVER_DIST_MODULES.filter((name) => name !== 'evidence.js')
+      ? REQUIRED_SERVER_DIST_MODULES.filter((name) => name !== 'evidence.js' && name !== 'mcp-apps.js' && name !== 'mcp-apps-assets.js')
       : REQUIRED_SERVER_DIST_MODULES;
     for (const modName of serverModules) {
       checkTrustedRegularFile(path.join(serverDistDir, modName), `compiled MCP server module server/dist/${modName}`);
@@ -1049,9 +1084,9 @@ export function probeMcpServer(
       id: 1,
       method: 'initialize',
       params: {
-        protocolVersion: '2024-11-05',
+        protocolVersion: '2025-11-25',
         capabilities: {},
-        clientInfo: { name: 'secondnature-codex-doctor', version: '0.2.0' }
+        clientInfo: { name: 'secondnature-codex-doctor', version: '1.0.0-rc.1' }
       }
     }),
     JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
@@ -1090,22 +1125,51 @@ export function probeMcpServer(
         }
       } catch {}
     }
-    const initRes = byId.get(1) as { serverInfo?: { name?: string; version?: string } } | undefined;
+    const initRes = byId.get(1) as { protocolVersion?: string; serverInfo?: { name?: string; version?: string } } | undefined;
     const toolsRes = byId.get(2) as {
-      tools?: { name: string; annotations?: { destructiveHint?: boolean } }[];
+      tools?: {
+        name: string;
+        inputSchema?: Record<string, unknown>;
+        annotations?: { destructiveHint?: boolean };
+        _meta?: { ui?: { resourceUri?: string } };
+      }[];
     } | undefined;
-    const resourcesRes = byId.get(3) as { resources?: unknown[] } | undefined;
-    const resourceCount = Array.isArray(resourcesRes?.resources) ? resourcesRes.resources.length : 0;
+    const resourcesRes = byId.get(3) as {
+      resources?: { uri?: string; mimeType?: string }[];
+    } | undefined;
+    const resources = Array.isArray(resourcesRes?.resources) ? resourcesRes.resources : [];
+    const resourceCount = resources.length;
+    const oversizedTools = Array.isArray(toolsRes?.tools)
+      ? toolsRes.tools.filter((tool) => Buffer.byteLength(JSON.stringify(tool.inputSchema ?? {}), 'utf8') >= 4096)
+      : [];
+    const hasUiUri = (toolName: string, expectedUri: string): boolean =>
+      Boolean(
+        toolsRes?.tools?.some(
+          (tool) => tool.name === toolName && tool._meta?.ui?.resourceUri === expectedUri
+        )
+      );
+    const hasAppResource = (expectedUri: string): boolean =>
+      resources.some(
+        (res) => res.uri === expectedUri && res.mimeType === 'text/html;profile=mcp-app'
+      );
+    const uiContractOk =
+      hasUiUri('sn_proposal_create', 'ui://secondnature/proposal-review') &&
+      hasUiUri('sn_delivery_receipt', 'ui://secondnature/delivery-receipt') &&
+      hasAppResource('ui://secondnature/proposal-review') &&
+      hasAppResource('ui://secondnature/delivery-receipt');
     if (
       res.status !== 0 ||
+      initRes?.protocolVersion !== '2025-11-25' ||
       initRes?.serverInfo?.name !== 'secondnature-core' ||
       !Array.isArray(toolsRes?.tools) ||
-      toolsRes.tools.length !== 14 ||
-      resourceCount !== 3
+      toolsRes.tools.length !== 18 ||
+      oversizedTools.length > 0 ||
+      resourceCount !== 5 ||
+      !uiContractOk
     ) {
       const stderrSummary = (res.stderr ?? '').trim().split(/\r?\n/).slice(0, 3).join(' | ');
       return failure(
-        `Isolated stdio MCP startup probe failed (exit=${String(res.status)}, tools=${toolsRes?.tools?.length ?? 0}, resources=${resourceCount}${stderrSummary ? `, stderr=${stderrSummary}` : ''})`
+        `Isolated stdio MCP startup probe failed (exit=${String(res.status)}, proto=${initRes?.protocolVersion ?? 'unknown'}, tools=${toolsRes?.tools?.length ?? 0}, oversized=${oversizedTools.length}, resources=${resourceCount}, uiOk=${String(uiContractOk)}${stderrSummary ? `, stderr=${stderrSummary}` : ''})`
       );
     }
     const destructiveTools = toolsRes.tools.every((tool) => typeof tool?.name === 'string' && tool.name)
@@ -1116,7 +1180,7 @@ export function probeMcpServer(
       check: {
         name: 'mcp-server-startup',
         passed: true,
-        detail: `Isolated stdio MCP startup and tool discovery verified (${initRes.serverInfo.name}@${initRes.serverInfo.version ?? 'unknown'}, ${toolsRes.tools.length} tools, ${resourceCount} resources; local probe only — does not verify Codex runtime MCP approval policy)`
+        detail: `Isolated stdio MCP startup and tool discovery verified (${initRes.serverInfo.name}@${initRes.serverInfo.version ?? 'unknown'}, proto=${initRes.protocolVersion}, ${toolsRes.tools.length} tools, ${resourceCount} resources; local probe only — does not verify Codex runtime MCP approval policy)`
       }
     };
   } finally {

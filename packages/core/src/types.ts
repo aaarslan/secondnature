@@ -7,6 +7,91 @@ export type AssignmentType =
 
 export type WorkflowMode = 'full' | 'focused';
 
+export type ReviewTopology = 'dual_parallel' | 'combined_single';
+
+export type TicketQaMode = 'required_multi_ticket' | 'optional_single_ticket';
+
+export type TestReceiptFormat = 'auto' | 'tap' | 'junit' | 'vitest_json' | 'jest_json' | 'node_test_tap';
+
+export interface ParsedTestReceipt {
+  format: Exclude<TestReceiptFormat, 'auto'>;
+  command: string;
+  exitCode: number;
+  outputFile?: string;
+  outputSha256: string;
+  totalTests: number;
+  passedTests: number;
+  failedTests: number;
+  skippedTests: number;
+  parsedPassed: boolean;
+  warnings: string[];
+}
+
+export type BrowserHostSurface =
+  | 'host_browser_subagent'
+  | 'desktop_app_browser'
+  | 'host_mcp_browser'
+  | 'local_unsandboxed_browser'
+  | 'native_app_window'
+  | 'unverified_sandboxed_cli'
+  | 'unverified_headless'
+  | 'non_ui_product';
+
+export interface BrowserViewportFact {
+  label: string;
+  width: number;
+  height: number;
+  theme?: 'light' | 'dark' | 'system';
+  horizontalOverflow?: boolean;
+}
+
+export interface BrowserFacts {
+  hostSurface: BrowserHostSurface;
+  inspectedUrls: string[];
+  viewports: BrowserViewportFact[];
+  consoleErrors: number;
+  pageErrors: number;
+  failedNetworkRequests: number;
+  screenshots: string[];
+  sandboxBlockedReason?: string;
+  capturedAt?: string;
+}
+
+export type RewardHackingFindingCode =
+  | 'SKIPPED_OR_FOCUSED_TEST'
+  | 'ADDED_SUPPRESSION_DIRECTIVE'
+  | 'DELETED_TEST_FILE'
+  | 'ADDED_TARGETED_SUPPRESSION'
+  | 'REMOVED_TEST_ASSERTIONS';
+
+export interface RewardHackingFinding {
+  code: RewardHackingFindingCode;
+  severity: 'blocking' | 'warning';
+  file: string;
+  line?: number;
+  snippet: string;
+  reason: string;
+  waived?: boolean;
+  waiverReason?: string;
+}
+
+export interface AuditWaiver {
+  code: RewardHackingFindingCode;
+  path: string;
+  reason: string;
+  recordedAt?: string;
+}
+
+export interface AntiRewardHackingReport {
+  scannedFiles: number;
+  findings: RewardHackingFinding[];
+  blockingCount: number;
+  warningCount: number;
+  waivedCount: number;
+  passed: boolean;
+  scannedAt: string;
+}
+
 export type ProjectPhase =
   | 'REQUESTED'
   | 'RESEARCHING'
@@ -203,6 +288,9 @@ export interface ProposalRecord {
   testingTiming?: TestingTiming;
   requireIndependentPlans?: boolean;
   requireVisualPreview?: boolean;
+  workflowMode?: WorkflowMode;
+  reviewTopology?: ReviewTopology;
+  ticketQaMode?: TicketQaMode;
   declaredArtifactPaths?: string[];
   createdAt: string;
   approvedAt?: string;
@@ -219,6 +307,8 @@ export interface WorkerLease {
   ticketId: string;
   proposalHash?: string;
   parentLeaseId?: string;
+  worktreePath?: string;
+  branchName?: string;
   depth: number;
   claimedAt: string;
   expiresAt: string;
@@ -251,6 +341,8 @@ export interface TicketRecord {
   integratorWorkerIds?: string[];
   qaWorkerIds?: string[];
   lastQaWorkerId?: string;
+  lastWorktreePath?: string;
+  lastBranchName?: string;
   attemptCount: number;
   issueAttempts: Record<string, number>;
   failureFingerprints: string[];
@@ -264,6 +356,7 @@ export interface GitBaseline {
   isGitRepo: boolean;
   headCommit?: string;
   dirtyFiles: Record<string, string>;
+  dirtyFileLineHashes?: Record<string, string[]>;
   dirtyFileContents?: Record<string, string>;
   diskUsageMb: number;
   capturedAt: string;
@@ -324,6 +417,7 @@ export interface DeliveryManifest {
   manifestToken?: string;
   runId?: string;
   revisionId: string;
+  baseRef?: string;
   gitHead?: string;
   changedFiles: string[];
   artifactPaths: string[];
@@ -335,6 +429,7 @@ export interface DeliveryManifest {
   artifactDigest?: string;
   artifactHashes?: Record<string, string>;
   artifactRemovals?: ArtifactRemovalAudit[];
+  auditWaivers?: AuditWaiver[];
   snapshotDiffBase?: SnapshotDiffBase;
   isGitRepo?: boolean;
   dirtyAtRecord?: boolean;
@@ -380,6 +475,7 @@ export interface EndOfPhaseTestEvidence {
   workspaceDigest?: string;
   summary: string;
   suites: TestSuiteEvidence[];
+  parsedReceipt?: ParsedTestReceipt;
   evidenceFileHashes?: Record<string, string>;
   passed: boolean;
   recordedAt: string;
@@ -387,16 +483,20 @@ export interface EndOfPhaseTestEvidence {
 
 export interface ReviewFinding {
   severity: 'blocking' | 'non_blocking' | 'theoretical';
+  lens?: 'maintainer' | 'edge_cases';
   summary: string;
   evidence: string;
   preconditions?: string;
   executionPath?: string;
+  refutationAttempted?: boolean;
+  empiricalCheck?: string;
   resolved: boolean;
 }
 
 export interface FinalReviewEvidence {
   reviewType: 'maintainer' | 'edge_cases';
   reviewerWorkerId: string;
+  combinedReview?: boolean;
   manifestToken?: string;
   revisionId: string;
   proposalHash?: string;
@@ -429,6 +529,9 @@ export interface VisualQaEvidence {
   previewContentHash?: string;
   workspaceDigest?: string;
   surface: string;
+  hostSurface?: BrowserHostSurface;
+  browserFacts?: BrowserFacts;
+  browserFactsFile?: string;
   applicable: boolean;
   rubric: VisualRubric;
   findings: string[];
@@ -487,17 +590,35 @@ export interface CommentViolation {
   snippet: string;
 }
 
+export type HygieneScanStatus = 'scanned' | 'no_changes' | 'diff_unavailable';
+
 export interface HygieneReport {
   scannedFiles: number;
+  scanStatus?: HygieneScanStatus;
+  baseRef?: string;
+  scanNote?: string;
   commentViolations: CommentViolation[];
   duplicateRepoDirs: string[];
   diskDeltaMb: number;
+  antiRewardHacking?: AntiRewardHackingReport;
   passed: boolean;
   scannedAt: string;
 }
 
+export interface AcceptedRunRequestRecord {
+  runRequestId: string;
+  runId: string;
+  fingerprint: string;
+  archivedPreviousRunPath?: string;
+  createdAt: string;
+}
+
+export const CURRENT_STATE_SCHEMA_VERSION = 1;
+
 export interface ProjectState {
   schemaVersion: 1;
+  stateEpoch?: number;
+  strictCriterionCoverage?: boolean;
   projectId: string;
   runId?: string;
   runRequestId?: string;

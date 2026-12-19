@@ -3,10 +3,22 @@ import {
   FinalReviewEvidence,
   ProjectState,
   RequirementRecord,
+  ReviewTopology,
   SecondnatureError,
   TestSuiteEvidence,
+  TicketQaMode,
   VisualQaEvidence
 } from './types.js';
+
+export function effectiveReviewTopology(state: ProjectState, scope: 'build' | 'standalone'): ReviewTopology {
+  return scope === 'build' && state.workflowMode === 'focused' ? 'combined_single' : 'dual_parallel';
+}
+
+export function effectiveTicketQaMode(state: ProjectState): TicketQaMode {
+  return state.tickets.filter((t) => t.status !== 'WITHDRAWN').length >= 2
+    ? 'required_multi_ticket'
+    : 'optional_single_ticket';
+}
 
 export type TestOutcome = 'passed' | 'failed' | 'unverified' | 'stale' | 'not_applicable';
 
@@ -104,7 +116,8 @@ function suiteResults(suites: TestSuiteEvidence[], scope: 'current' | 'stale' | 
 export function assessRequirementCoverage(
   requirements: RequirementRecord[],
   suites: TestSuiteEvidence[],
-  scope: 'current' | 'stale' | 'not_applicable' = 'current'
+  scope: 'current' | 'stale' | 'not_applicable' = 'current',
+  strictCriteria = false
 ): RequirementCoverage[] {
   return requirements.filter(req => req.status === 'active').map(req => {
     const matches = suites.filter(suite => suite.requirementIds.includes(req.id));
@@ -116,7 +129,9 @@ export function assessRequirementCoverage(
       return { criterion, ...suiteResults(mapped, scope) };
     });
     const mapped = matches.some(suite => suite.criteria?.some(link => link.requirementId === req.id));
-    if (mapped && results.testStatus === 'passed' && criteria.some(row => row.testStatus !== 'passed')) {
+    const missingCriterionCoverage =
+      criteria.length > 0 && criteria.some(row => row.testStatus !== 'passed');
+    if (results.testStatus === 'passed' && missingCriterionCoverage && (mapped || strictCriteria)) {
       results.testStatus = 'unverified';
     }
     return {
@@ -182,8 +197,15 @@ export function assessWorkerIndependence(
     }
     check('End-of-phase tester', tests ? tests.testerWorkerId ?? '' : undefined);
   }
-  check('Maintainer reviewer', reviews.maintainer ? reviews.maintainer.reviewerWorkerId ?? '' : undefined);
-  check('Edge-case reviewer', reviews.edge_cases ? reviews.edge_cases.reviewerWorkerId ?? '' : undefined);
+  const topology = effectiveReviewTopology(state, scope);
+  const maintId = reviews.maintainer ? canonicalWorkerId(reviews.maintainer.reviewerWorkerId ?? '') : undefined;
+  const edgeId = reviews.edge_cases ? canonicalWorkerId(reviews.edge_cases.reviewerWorkerId ?? '') : undefined;
+  if (topology === 'combined_single' && reviews.maintainer && reviews.edge_cases && maintId && maintId === edgeId) {
+    check('Combined dual-lens reviewer', reviews.maintainer.reviewerWorkerId);
+  } else {
+    check('Maintainer reviewer', reviews.maintainer ? reviews.maintainer.reviewerWorkerId ?? '' : undefined);
+    check('Edge-case reviewer', reviews.edge_cases ? reviews.edge_cases.reviewerWorkerId ?? '' : undefined);
+  }
   if (state.hasUi || visual?.applicable) {
     check('Visual reviewer', visual ? visual.reviewerWorkerId ?? '' : undefined);
   }

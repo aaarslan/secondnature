@@ -226,8 +226,10 @@ it('separates reviewer dissent, missing IDs and actual conflicts across build an
   assert.equal(independence(read())?.status, 'fail');
   assert.equal(evaluate().verdict, 'OPEN');
   assert.equal(independence(read('standalone'))?.status, 'pass');
-  state.standaloneReview.finalReviews.maintainer.reviewerWorkerId = ' EDGE_CASES ';
-  saveProjectState(paths, state);
+  const refreshed = loadProjectState(paths);
+  assert.ok(refreshed?.standaloneReview?.finalReviews.maintainer);
+  refreshed.standaloneReview.finalReviews.maintainer.reviewerWorkerId = ' EDGE_CASES ';
+  saveProjectState(paths, refreshed);
   assert.equal(independence(read('standalone'))?.status, 'fail');
   assert.equal(read('standalone').readyToEvaluate, false);
 });

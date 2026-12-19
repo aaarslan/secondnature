@@ -82,9 +82,49 @@ function scanTreeForLeaks(rootDir) {
   }
 }
 
+const FIXED_EPOCH_DATE = new Date(Number(process.env.SOURCE_DATE_EPOCH || '1735689600') * 1000);
+
+function normalizeMtimes(dirPath) {
+  const entries = fs.readdirSync(dirPath, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+  for (const entry of entries) {
+    const fullPath = path.join(dirPath, entry.name);
+    if (entry.isDirectory()) {
+      normalizeMtimes(fullPath);
+    }
+    fs.utimesSync(fullPath, FIXED_EPOCH_DATE, FIXED_EPOCH_DATE);
+  }
+  fs.utimesSync(dirPath, FIXED_EPOCH_DATE, FIXED_EPOCH_DATE);
+}
+
+function collectSortedZipEntries(rootDir) {
+  const items = [];
+  const walk = (dir) => {
+    const entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    for (const entry of entries) {
+      const fullPath = path.join(dir, entry.name);
+      const rel = path.relative(rootDir, fullPath).split(path.sep).join('/');
+      if (entry.isDirectory()) {
+        items.push(`${rel}/`);
+        walk(fullPath);
+      } else if (entry.isFile()) {
+        items.push(rel);
+      }
+    }
+  };
+  walk(rootDir);
+  return items;
+}
+
 function createZip(sourceDir, zipPath) {
   fs.rmSync(zipPath, { force: true });
-  execFileSync('zip', ['-X', '-r', '-q', zipPath, '.'], { cwd: sourceDir, stdio: 'inherit' });
+  normalizeMtimes(sourceDir);
+  const entryList = collectSortedZipEntries(sourceDir);
+  execFileSync('zip', ['-X', '-q', zipPath, '-@'], {
+    cwd: sourceDir,
+    input: `${entryList.join('\n')}\n`,
+    env: { ...process.env, TZ: 'UTC', LC_ALL: 'C' },
+    stdio: ['pipe', 'inherit', 'inherit']
+  });
   execFileSync('unzip', ['-t', '-q', zipPath], { stdio: 'inherit' });
 }
 

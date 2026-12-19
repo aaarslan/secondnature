@@ -3,11 +3,18 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  evaluateBrowserFactFailures,
+  isUnverifiedHostSurfaceValue,
+  runAntiRewardHackingAudit
+} from './audit.js';
+import {
   assessRequirementCoverage,
   assessWorkerIndependence,
   canonicalWorkerId,
   collectCodeContributorWorkerIds,
   collectTicketQaWorkerIds,
+  effectiveReviewTopology,
+  effectiveTicketQaMode,
   IndependenceAssessment,
   reviewApproved,
   testReferenceError
@@ -18,7 +25,11 @@ import {
   findContainingGitRoots,
   hashWorkspacePathForDigest,
   isPathInsideDir,
+  measureWorkspaceFootprint,
+  resolveRealOrNormalized,
   runHygieneScan,
+  runStandaloneDiffHygieneScan,
+  runWithGitContextCache,
   sha256Hex
 } from './hygiene.js';
 import { loadProjectState, ProjectPaths } from './storage.js';
@@ -51,7 +62,13 @@ import {
   VisualRubric
 } from './types.js';
 
-export { canonicalWorkerId, collectCodeContributorWorkerIds, collectTicketQaWorkerIds } from './evidence.js';
+export {
+  canonicalWorkerId,
+  collectCodeContributorWorkerIds,
+  collectTicketQaWorkerIds,
+  effectiveReviewTopology,
+  effectiveTicketQaMode
+} from './evidence.js';
 
 export function canonicalHash(value: unknown): string {
   return sha256Hex(JSON.stringify(value));
@@ -135,9 +152,26 @@ export function computeConfigPolicyHash(config: ProjectConfig): string {
   });
 }
 
+export function canonicalPlanReviewPayload(review: PlanReview): Record<string, unknown> {
+  return {
+    reviewerWorkerId: review.reviewerWorkerId,
+    briefHash: review.briefHash,
+    amendmentCountAtReview: review.amendmentCountAtReview,
+    ...(review.planAHash !== undefined ? { planAHash: review.planAHash } : {}),
+    ...(review.planBHash !== undefined ? { planBHash: review.planBHash } : {}),
+    planningMode: review.planningMode,
+    decision: review.decision,
+    selectedTitle: review.selectedTitle,
+    selectedArchitecture: review.selectedArchitecture,
+    rationale: review.rationale,
+    criteriaAssessment: review.criteriaAssessment,
+    tradeOffs: review.tradeOffs
+  };
+}
+
 export function computePlanReviewHash(state: ProjectState): string {
   if (state.planReview) {
-    return canonicalHash(state.planReview);
+    return canonicalHash(canonicalPlanReviewPayload(state.planReview));
   }
   if (!state.config.requireIndependentPlans) {
     return canonicalHash({
@@ -636,6 +670,7 @@ export function buildRecordPaths(paths: ProjectPaths): {
   tasks: string;
   receipt: string;
   previewsDir: string;
+  visualQaDir: string;
 } {
   return {
     brief: paths.briefPath,
@@ -643,7 +678,8 @@ export function buildRecordPaths(paths: ProjectPaths): {
     plan: paths.planPath,
     tasks: paths.tasksPath,
     receipt: paths.receiptPath,
-    previewsDir: paths.previewsDir
+    previewsDir: paths.previewsDir,
+    visualQaDir: paths.visualQaDir
   };
 }
 
@@ -967,6 +1003,37 @@ export function computeLiveEffectiveConfig(
   }
 
   return loaded;
+}
+
+export function assertEvidenceFilesOutsidePreviewsDir(
+  workspacePath: string,
+  paths: ProjectPaths,
+  rawPaths: string[] | undefined
+): void {
+  if (!rawPaths || rawPaths.length === 0) {
+    return;
+  }
+  const realPreviewsDir = resolveRealOrNormalized(paths.previewsDir);
+  for (const raw of rawPaths) {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      continue;
+    }
+    const resolved = path.isAbsolute(trimmed) ? path.resolve(trimmed) : path.resolve(workspacePath, trimmed);
+    const realCandidate = resolveRealOrNormalized(resolved);
+    if (isPathInsideDir(realCandidate, realPreviewsDir)) {
+      throw new SecondnatureError(
+        'EVIDENCE_INSIDE_PREVIEW_DIR',
+        'Visual QA evidence files cannot reside inside the approved previewsDir because writing there invalidates the locked preview hash. Store captures in recordPaths.visualQaDir instead.',
+        {
+          path: trimmed,
+          resolvedPath: realCandidate,
+          previewsDir: paths.previewsDir,
+          visualQaDir: paths.visualQaDir
+        }
+      );
+    }
+  }
 }
 
 export function captureEvidenceFileHashes(
@@ -1327,6 +1394,28 @@ export function collectProposalDriftIssues(
       }
     });
   }
+  const currentReviewTopology = effectiveReviewTopology(state, 'build');
+  const currentTicketQaMode = effectiveTicketQaMode(state);
+  if (proposal.reviewTopology !== undefined && proposal.reviewTopology !== currentReviewTopology) {
+    issues.push({
+      code: 'PROPOSAL_INVALIDATED',
+      message: 'Review topology changed since this proposal was created; create and approve a fresh proposal.',
+      details: {
+        expectedReviewTopology: proposal.reviewTopology,
+        currentReviewTopology
+      }
+    });
+  }
+  if (proposal.ticketQaMode !== undefined && proposal.ticketQaMode !== currentTicketQaMode) {
+    issues.push({
+      code: 'PROPOSAL_INVALIDATED',
+      message: 'Ticket QA mode changed since this proposal was created; create and approve a fresh proposal.',
+      details: {
+        expectedTicketQaMode: proposal.ticketQaMode,
+        currentTicketQaMode
+      }
+    });
+  }
   if (state.preview) {
     const currentPreviewHash = canonicalHash(state.preview);
     if (currentPreviewHash !== proposal.previewHash) {
@@ -1392,19 +1481,32 @@ export function computeCurrentHygieneReport(
   workspacePath: string,
   state: ProjectState,
   effectiveConfig: ProjectConfig,
-  _manifest: DeliveryManifest | undefined,
+  manifest: DeliveryManifest | undefined,
   extraHygieneFiles?: string[]
 ): HygieneReport {
+  const hasExtraFiles = Boolean(extraHygieneFiles && extraHygieneFiles.length > 0);
+  const sharedFootprint = hasExtraFiles ? measureWorkspaceFootprint(workspacePath) : undefined;
   const baseHygiene = runHygieneScan(
     workspacePath,
     state.baseline,
     effectiveConfig.commentPolicy,
     effectiveConfig.structuralLimits.maxDiskGrowthMb,
     undefined,
-    state.baseline.isGitRepo
+    state.baseline.isGitRepo,
+    sharedFootprint
   );
-  if (!extraHygieneFiles || extraHygieneFiles.length === 0) {
-    return baseHygiene;
+  const antiRewardHacking = runAntiRewardHackingAudit(
+    workspacePath,
+    state.baseline,
+    'build',
+    manifest
+  );
+  if (!hasExtraFiles) {
+    return {
+      ...baseHygiene,
+      antiRewardHacking,
+      passed: baseHygiene.passed && antiRewardHacking.passed
+    };
   }
   const extraHygiene = runHygieneScan(
     workspacePath,
@@ -1412,7 +1514,8 @@ export function computeCurrentHygieneReport(
     effectiveConfig.commentPolicy,
     effectiveConfig.structuralLimits.maxDiskGrowthMb,
     extraHygieneFiles,
-    false
+    false,
+    sharedFootprint
   );
   const violationMap = new Map<string, HygieneReport['commentViolations'][number]>();
   for (const v of [...baseHygiene.commentViolations, ...extraHygiene.commentViolations]) {
@@ -1424,19 +1527,38 @@ export function computeCurrentHygieneReport(
     commentViolations: mergedViolations,
     duplicateRepoDirs: baseHygiene.duplicateRepoDirs,
     diskDeltaMb: baseHygiene.diskDeltaMb,
+    antiRewardHacking,
     passed:
       mergedViolations.length === 0 &&
       baseHygiene.duplicateRepoDirs.length === 0 &&
-      baseHygiene.diskDeltaMb <= effectiveConfig.structuralLimits.maxDiskGrowthMb,
+      baseHygiene.diskDeltaMb <= effectiveConfig.structuralLimits.maxDiskGrowthMb &&
+      antiRewardHacking.passed,
     scannedAt: baseHygiene.scannedAt
   };
 }
 
 export function collectHygieneUnmetConditions(hygieneReport: HygieneReport, effectiveConfig: ProjectConfig): string[] {
   const unmet: string[] = [];
+  if (hygieneReport.scanStatus === 'diff_unavailable') {
+    unmet.push(
+      hygieneReport.scanNote ?? 'Hygiene diff comparison could not be computed for the requested review scope.'
+    );
+  }
   if (effectiveConfig.commentPolicy === 'none' && hygieneReport.commentViolations.length > 0) {
     unmet.push(
       `Stray code comments detected in ${hygieneReport.commentViolations.length} location(s) under zero-comment policy.`
+    );
+  }
+  if (hygieneReport.antiRewardHacking && !hygieneReport.antiRewardHacking.passed) {
+    const blocking = hygieneReport.antiRewardHacking.findings.filter(
+      (f) => f.severity === 'blocking' && !f.waived
+    );
+    const details = blocking
+      .slice(0, 10)
+      .map((f) => `${f.code}(${f.file}${f.line ? `:${f.line}` : ''})`)
+      .join(', ');
+    unmet.push(
+      `Anti-reward-hacking diff audit found ${blocking.length} blocking issue(s): ${details}.`
     );
   }
   if (hygieneReport.duplicateRepoDirs.length > 0) {
@@ -1505,7 +1627,11 @@ export interface DeliveryEligibilityAssessment {
 export function assessDeliveryEligibility(
   workspacePath: string,
   state: ProjectState,
-  effectiveConfig: ProjectConfig = state.config
+  effectiveConfig: ProjectConfig = state.config,
+  options?: {
+    evidenceValidCache?: Map<Record<string, string>, boolean>;
+    proposalDrift?: ProposalDriftIssue[];
+  }
 ): DeliveryEligibilityAssessment {
   const unmetConditions: string[] = [];
   const activeHold = getActiveHold(state);
@@ -1533,7 +1659,10 @@ export function assessDeliveryEligibility(
     } else {
       activeProposalHash = latestProposal.proposalHash;
       activePreviewHash = latestProposal.previewHash;
-      for (const issue of collectProposalDriftIssues(workspacePath, state, latestProposal, true, effectiveConfig)) {
+      const proposalDriftIssues =
+        options?.proposalDrift ??
+        collectProposalDriftIssues(workspacePath, state, latestProposal, true, effectiveConfig);
+      for (const issue of proposalDriftIssues) {
         unmetConditions.push(issue.message);
       }
     }
@@ -1699,15 +1828,30 @@ export function assessDeliveryEligibility(
           `Referenced end-of-phase test evidence file(s) changed or are missing: ${driftedTestEvidence.join(', ')}.`
         );
       }
-      const coverage = assessRequirementCoverage(activeReqs, tests.suites);
+      const coverage = assessRequirementCoverage(
+        activeReqs,
+        tests.suites,
+        'current',
+        Boolean(state.strictCriterionCoverage)
+      );
       const untestedReqs = coverage.filter(row => row.testStatus !== 'passed').map(row => row.id);
-      const failed = tests.suites.some(suite => !suite.passed) || (!tests.passed && !untestedReqs.length);
+      const receiptFailed = Boolean(tests.parsedReceipt && !tests.parsedReceipt.parsedPassed);
+      const failed =
+        tests.suites.some(suite => !suite.passed) || receiptFailed || (!tests.passed && !untestedReqs.length);
       testsPassed = testsBound && testsEvidenceFilesValid && !failed && !untestedReqs.length;
-      if (failed) {
+      if (receiptFailed) {
+        unmetConditions.push(
+          `Attached test receipt did not pass (exitCode=${tests.parsedReceipt?.exitCode}, total=${tests.parsedReceipt?.totalTests}, failed=${tests.parsedReceipt?.failedTests}).`
+        );
+      } else if (failed) {
         unmetConditions.push('End-of-phase tests did not pass.');
       }
       if (untestedReqs.length > 0) {
-        unmetConditions.push(`Requirements lacking passing end-of-phase test evidence: ${untestedReqs.join(', ')}.`);
+        unmetConditions.push(
+          state.strictCriterionCoverage
+            ? `Requirements lacking passing criterion-level test evidence (strictCriterionCoverage=true): ${untestedReqs.join(', ')}.`
+            : `Requirements lacking passing end-of-phase test evidence: ${untestedReqs.join(', ')}.`
+        );
       }
     }
 
@@ -1744,6 +1888,9 @@ export function assessDeliveryEligibility(
           );
         }
         const driftedReviewEvidence = findDriftedEvidenceFiles(workspacePath, review.evidenceFileHashes);
+        if (review.evidenceFileHashes && options?.evidenceValidCache) {
+          options.evidenceValidCache.set(review.evidenceFileHashes, driftedReviewEvidence.length === 0);
+        }
         if (driftedReviewEvidence.length > 0) {
           unmetConditions.push(
             `Referenced ${reviewKey} review evidence file(s) changed or are missing: ${driftedReviewEvidence.join(', ')}.`
@@ -1792,16 +1939,28 @@ export function assessDeliveryEligibility(
 
     if (acceptedVisual && (state.hasUi || acceptedVisual.applicable)) {
       const driftedVisualEvidence = findDriftedEvidenceFiles(workspacePath, acceptedVisual.evidenceFileHashes);
+      if (acceptedVisual.evidenceFileHashes && options?.evidenceValidCache) {
+        options.evidenceValidCache.set(acceptedVisual.evidenceFileHashes, driftedVisualEvidence.length === 0);
+      }
       if (driftedVisualEvidence.length > 0) {
         unmetConditions.push(
           `Referenced visual QA evidence file(s) changed or are missing: ${driftedVisualEvidence.join(', ')}.`
         );
       }
       if (acceptedVisual.applicable) {
-        if (isUnverifiedVisualSurface(acceptedVisual.surface)) {
+        if (isUnverifiedVisualSurface(acceptedVisual.surface) || isUnverifiedHostSurfaceValue(acceptedVisual.hostSurface)) {
           unmetConditions.push(
-            'Running-app Visual UX/UI inspection recorded UNVERIFIED_VISUAL surface without live graphical inspection.'
+            acceptedVisual.browserFacts?.sandboxBlockedReason
+              ? `Running-app Visual UX/UI inspection recorded unverified surface (${acceptedVisual.hostSurface ?? acceptedVisual.surface}): ${acceptedVisual.browserFacts.sandboxBlockedReason}`
+              : 'Running-app Visual UX/UI inspection recorded UNVERIFIED_VISUAL surface without live graphical inspection.'
           );
+        }
+        for (const factFailure of evaluateBrowserFactFailures(
+          acceptedVisual.browserFacts,
+          acceptedVisual.applicable,
+          acceptedVisual.hostSurface
+        )) {
+          unmetConditions.push(factFailure);
         }
         const failedDims = getFailedVisualRubricDimensions(acceptedVisual.rubric);
         if (failedDims.length > 0 || !acceptedVisual.passed) {
@@ -1913,6 +2072,72 @@ export function computeStandaloneEvidenceFingerprint(standalone: StandaloneRevie
   );
 }
 
+export function isBuildCurrentlyVerified(
+  state: ProjectState,
+  effectivePolicyHash: string,
+  manifest: DeliveryManifest | undefined,
+  proposalRequired: boolean,
+  readyToEvaluate: boolean,
+  evidenceFingerprint: string,
+  hygieneScopeHash: string
+): boolean {
+  const lastVerified = state.lastVerifiedDelivery;
+  return Boolean(
+    readyToEvaluate &&
+      lastVerified &&
+      !lastVerified.supersededAt &&
+      manifest &&
+      manifest.manifestToken &&
+      lastVerified.manifestToken === manifest.manifestToken &&
+      lastVerified.revisionId === manifest.revisionId &&
+      lastVerified.workspaceDigest === manifest.workspaceDigest &&
+      lastVerified.artifactDigest === manifest.artifactDigest &&
+      (!proposalRequired ||
+        (lastVerified.proposalHash === manifest.proposalHash &&
+          lastVerified.previewHash === manifest.previewHash)) &&
+      lastVerified.configPolicyHash === effectivePolicyHash &&
+      (!lastVerified.evidenceFingerprint || lastVerified.evidenceFingerprint === evidenceFingerprint) &&
+      (!lastVerified.hygieneScopeHash || lastVerified.hygieneScopeHash === hygieneScopeHash)
+  );
+}
+
+export function computeEffectiveBuildPhase(
+  state: ProjectState,
+  activeHold: ProjectHoldState | null,
+  currentlyVerified: boolean
+): ProjectPhase {
+  return activeHold
+    ? activeHold.reason
+    : (state.phase === 'VERIFIED' || state.phase === 'DELIVERED') && !currentlyVerified
+      ? 'UNVERIFIED'
+      : state.phase;
+}
+
+export function isStandaloneCurrentlyVerified(
+  state: ProjectState,
+  effectivePolicyHash: string,
+  manifest: DeliveryManifest | undefined,
+  readyToEvaluate: boolean,
+  evidenceFingerprint: string,
+  hygieneScopeHash: string
+): boolean {
+  const lastVerified = state.standaloneReview?.lastVerifiedEvaluation;
+  return Boolean(
+    readyToEvaluate &&
+      lastVerified &&
+      !lastVerified.supersededAt &&
+      manifest &&
+      manifest.manifestToken &&
+      lastVerified.manifestToken === manifest.manifestToken &&
+      lastVerified.revisionId === manifest.revisionId &&
+      lastVerified.workspaceDigest === manifest.workspaceDigest &&
+      lastVerified.artifactDigest === manifest.artifactDigest &&
+      lastVerified.configPolicyHash === effectivePolicyHash &&
+      (!lastVerified.evidenceFingerprint || lastVerified.evidenceFingerprint === evidenceFingerprint) &&
+      (!lastVerified.hygieneScopeHash || lastVerified.hygieneScopeHash === hygieneScopeHash)
+  );
+}
+
 export function evaluateBuildSnapshot(
   workspacePath: string,
   state: ProjectState,
@@ -1921,7 +2146,16 @@ export function evaluateBuildSnapshot(
 ): EvaluatedBuildSnapshot {
   const effectivePolicyHash = computeConfigPolicyHash(effectiveConfig);
   const activeHold = getActiveHold(state) ?? null;
-  const assessment = assessDeliveryEligibility(workspacePath, state, effectiveConfig);
+  const latestProposal = getLatestProposal(state);
+  const proposalDrift =
+    latestProposal && !latestProposal.invalidatedReason
+      ? collectProposalDriftIssues(workspacePath, state, latestProposal, true, effectiveConfig)
+      : [];
+  const evidenceValidCache = new Map<Record<string, string>, boolean>();
+  const assessment = assessDeliveryEligibility(workspacePath, state, effectiveConfig, {
+    evidenceValidCache,
+    proposalDrift
+  });
   const manifest = state.deliveryManifest;
   const savedHygieneFiles =
     state.evaluatedHygieneScope &&
@@ -1946,11 +2180,6 @@ export function evaluateBuildSnapshot(
   const unmetConditions = [...assessment.unmetConditions, ...hygieneUnmet];
   const readyToEvaluate = !activeHold && unmetConditions.length === 0;
 
-  const latestProposal = getLatestProposal(state);
-  const proposalDrift =
-    latestProposal && !latestProposal.invalidatedReason
-      ? collectProposalDriftIssues(workspacePath, state, latestProposal, true, effectiveConfig)
-      : [];
   const proposalApproved = Boolean(
     latestProposal && latestProposal.approvedAt && !latestProposal.invalidatedReason && proposalDrift.length === 0
   );
@@ -1962,30 +2191,16 @@ export function evaluateBuildSnapshot(
   const activeProposalHash = proposalApproved ? latestProposal?.proposalHash : undefined;
   const activePreviewHash = proposalApproved ? latestProposal?.previewHash : undefined;
 
-  const lastVerified = state.lastVerifiedDelivery;
-  const currentlyVerified = Boolean(
-    readyToEvaluate &&
-      lastVerified &&
-      !lastVerified.supersededAt &&
-      manifest &&
-      manifest.manifestToken &&
-      lastVerified.manifestToken === manifest.manifestToken &&
-      lastVerified.revisionId === manifest.revisionId &&
-      lastVerified.workspaceDigest === manifest.workspaceDigest &&
-      lastVerified.artifactDigest === manifest.artifactDigest &&
-      (!proposalRequired ||
-        (lastVerified.proposalHash === manifest.proposalHash &&
-          lastVerified.previewHash === manifest.previewHash)) &&
-      lastVerified.configPolicyHash === effectivePolicyHash &&
-      (!lastVerified.evidenceFingerprint || lastVerified.evidenceFingerprint === evidenceFingerprint) &&
-      (!lastVerified.hygieneScopeHash || lastVerified.hygieneScopeHash === hygieneScopeHash)
+  const currentlyVerified = isBuildCurrentlyVerified(
+    state,
+    effectivePolicyHash,
+    manifest,
+    proposalRequired,
+    readyToEvaluate,
+    evidenceFingerprint,
+    hygieneScopeHash
   );
-
-  const effectivePhase: ProjectPhase = activeHold
-    ? activeHold.reason
-    : (state.phase === 'VERIFIED' || state.phase === 'DELIVERED') && !currentlyVerified
-      ? 'UNVERIFIED'
-      : state.phase;
+  const effectivePhase = computeEffectiveBuildPhase(state, activeHold, currentlyVerified);
 
   const live = assessment.workspaceMatchesManifest && (!proposalRequired || proposalApproved);
   const testsCurrent = Boolean(live && assessment.testsBound);
@@ -1994,6 +2209,19 @@ export function evaluateBuildSnapshot(
   const maint = state.finalReviews.maintainer;
   const edge = state.finalReviews.edge_cases;
   const vis = state.visualQa;
+
+  const isEvidenceHashesValid = (hashes: Record<string, string> | undefined): boolean => {
+    if (!hashes) {
+      return true;
+    }
+    const cached = evidenceValidCache.get(hashes);
+    if (cached !== undefined) {
+      return cached;
+    }
+    const valid = findDriftedEvidenceFiles(workspacePath, hashes).length === 0;
+    evidenceValidCache.set(hashes, valid);
+    return valid;
+  };
 
   const maintainerAccepted = Boolean(
     live && manifest?.manifestToken &&
@@ -2009,7 +2237,7 @@ export function evaluateBuildSnapshot(
   const maintainerCarriedOver = Boolean(
     maintainerAccepted && maint && manifest?.manifestToken && maint.manifestToken !== manifest.manifestToken
   );
-  const maintainerEvidenceFilesValid = findDriftedEvidenceFiles(workspacePath, maint?.evidenceFileHashes).length === 0;
+  const maintainerEvidenceFilesValid = isEvidenceHashesValid(maint?.evidenceFileHashes);
 
   const edgeCasesAccepted = Boolean(
     live && manifest?.manifestToken &&
@@ -2025,7 +2253,7 @@ export function evaluateBuildSnapshot(
   const edgeCasesCarriedOver = Boolean(
     edgeCasesAccepted && edge && manifest?.manifestToken && edge.manifestToken !== manifest.manifestToken
   );
-  const edgeCasesEvidenceFilesValid = findDriftedEvidenceFiles(workspacePath, edge?.evidenceFileHashes).length === 0;
+  const edgeCasesEvidenceFilesValid = isEvidenceHashesValid(edge?.evidenceFileHashes);
 
   const visualAccepted = Boolean(
     live && manifest?.manifestToken &&
@@ -2041,10 +2269,16 @@ export function evaluateBuildSnapshot(
   const visualCarriedOver = Boolean(
     visualAccepted && vis && manifest?.manifestToken && vis.manifestToken !== manifest.manifestToken
   );
-  const visualEvidenceFilesValid = findDriftedEvidenceFiles(workspacePath, vis?.evidenceFileHashes).length === 0;
+  const visualEvidenceFilesValid = isEvidenceHashesValid(vis?.evidenceFileHashes);
   const visualApplicableSatisfied = !state.hasUi || Boolean(vis?.applicable);
-  const visualRubricPassed = Boolean(vis && getFailedVisualRubricDimensions(vis.rubric).length === 0);
-  const visualSurfaceUnverified = Boolean(vis && isUnverifiedVisualSurface(vis.surface));
+  const visualRubricPassed = Boolean(
+    vis &&
+      getFailedVisualRubricDimensions(vis.rubric).length === 0 &&
+      evaluateBrowserFactFailures(vis.browserFacts, vis.applicable, vis.hostSurface).length === 0
+  );
+  const visualSurfaceUnverified = Boolean(
+    vis && (isUnverifiedVisualSurface(vis.surface) || isUnverifiedHostSurfaceValue(vis.hostSurface))
+  );
 
   return {
     activeHold,
@@ -2171,8 +2405,19 @@ export function evaluateStandaloneSnapshot(
     }
 
     if (vis?.applicable) {
-      if (!vis.passed || isUnverifiedVisualSurface(vis.surface) || getFailedVisualRubricDimensions(vis.rubric).length > 0) {
-        unmetConditions.push('Standalone visual QA did not pass.');
+      const factFailures = evaluateBrowserFactFailures(vis.browserFacts, vis.applicable, vis.hostSurface);
+      if (
+        !vis.passed ||
+        isUnverifiedVisualSurface(vis.surface) ||
+        isUnverifiedHostSurfaceValue(vis.hostSurface) ||
+        getFailedVisualRubricDimensions(vis.rubric).length > 0 ||
+        factFailures.length > 0
+      ) {
+        unmetConditions.push(
+          factFailures.length > 0
+            ? `Standalone visual QA failed browser facts: ${factFailures.join(' ')}`
+            : 'Standalone visual QA did not pass.'
+        );
       }
       if (visEvidenceDrift.length > 0) {
         unmetConditions.push(
@@ -2194,30 +2439,36 @@ export function evaluateStandaloneSnapshot(
       : undefined;
   const hygieneScopeHash = computeHygieneScopeHash(effectiveHygieneFiles);
   const evidenceFingerprint = computeStandaloneEvidenceFingerprint(standalone);
-  const hygieneReport = computeCurrentHygieneReport(
+  const rawHygieneReport = runStandaloneDiffHygieneScan(
     workspacePath,
-    state,
-    effectiveConfig,
+    state.baseline,
+    effectiveConfig.commentPolicy,
+    effectiveConfig.structuralLimits.maxDiskGrowthMb,
     manifest,
     effectiveHygieneFiles
   );
+  const antiRewardHacking = runAntiRewardHackingAudit(
+    workspacePath,
+    state.baseline,
+    'standalone',
+    manifest,
+    effectiveHygieneFiles
+  );
+  const hygieneReport: HygieneReport = {
+    ...rawHygieneReport,
+    antiRewardHacking,
+    passed: rawHygieneReport.passed && antiRewardHacking.passed
+  };
   unmetConditions.push(...collectHygieneUnmetConditions(hygieneReport, effectiveConfig));
 
   const readyToEvaluate = !activeHold && unmetConditions.length === 0;
-  const lastVerified = standalone?.lastVerifiedEvaluation;
-  const currentlyVerified = Boolean(
-    readyToEvaluate &&
-      lastVerified &&
-      !lastVerified.supersededAt &&
-      manifest &&
-      manifest.manifestToken &&
-      lastVerified.manifestToken === manifest.manifestToken &&
-      lastVerified.revisionId === manifest.revisionId &&
-      lastVerified.workspaceDigest === manifest.workspaceDigest &&
-      lastVerified.artifactDigest === manifest.artifactDigest &&
-      lastVerified.configPolicyHash === effectivePolicyHash &&
-      (!lastVerified.evidenceFingerprint || lastVerified.evidenceFingerprint === evidenceFingerprint) &&
-      (!lastVerified.hygieneScopeHash || lastVerified.hygieneScopeHash === hygieneScopeHash)
+  const currentlyVerified = isStandaloneCurrentlyVerified(
+    state,
+    effectivePolicyHash,
+    manifest,
+    readyToEvaluate,
+    evidenceFingerprint,
+    hygieneScopeHash
   );
   const visualApplicableSatisfied = !state.hasUi || Boolean(vis?.applicable);
 
@@ -2241,12 +2492,19 @@ export function evaluateStandaloneSnapshot(
     visualAccepted: Boolean(workspaceMatchesManifest && vis),
     visualEvidenceFilesValid: !visEvidenceDrift.length,
     visualApplicableSatisfied,
-    visualRubricPassed: Boolean(vis && getFailedVisualRubricDimensions(vis.rubric).length === 0),
-    visualSurfaceUnverified: Boolean(vis && isUnverifiedVisualSurface(vis.surface))
+    visualRubricPassed: Boolean(
+      vis &&
+        getFailedVisualRubricDimensions(vis.rubric).length === 0 &&
+        evaluateBrowserFactFailures(vis.browserFacts, vis.applicable, vis.hostSurface).length === 0
+    ),
+    visualSurfaceUnverified: Boolean(
+      vis && (isUnverifiedVisualSurface(vis.surface) || isUnverifiedHostSurfaceValue(vis.hostSurface))
+    )
   };
 }
 
 export function buildCompactStatus(state: ProjectState, paths: ProjectPaths): Record<string, unknown> {
+  return runWithGitContextCache(() => {
   const leases = activeLeases(state);
   const expired = leases.filter((l) => l.expired);
   const effectiveConfig = computeLiveEffectiveConfig(state.workspacePath, state);
@@ -2272,11 +2530,6 @@ export function buildCompactStatus(state: ProjectState, paths: ProjectPaths): Re
       t.status === 'VERIFIED' && !currentlyVerified ? 'INTEGRATED' : t.status;
     counts[presentedStatus] = (counts[presentedStatus] ?? 0) + 1;
   }
-
-  const proposalDrift =
-    latestProposal && !latestProposal.invalidatedReason
-      ? collectProposalDriftIssues(state.workspacePath, state, latestProposal, true, effectiveConfig)
-      : [];
 
   const currentTestsRecorded = evaluated.testsCurrent && evaluated.testsEvidenceFilesValid;
   const currentTestsPassed = currentTestsRecorded && assessment.testsPassed;
@@ -2324,6 +2577,8 @@ export function buildCompactStatus(state: ProjectState, paths: ProjectPaths): Re
     workspacePath: state.workspacePath,
     assignmentType: state.assignmentType,
     workflowMode: state.workflowMode ?? 'full',
+    reviewTopology: effectiveReviewTopology(state, 'build'),
+    ticketQaMode: effectiveTicketQaMode(state),
     hasUi: state.hasUi,
     phase: effectivePhase,
     holdState: activeHold ?? null,
@@ -2367,10 +2622,7 @@ export function buildCompactStatus(state: ProjectState, paths: ProjectPaths): Re
       ? {
           revision: latestProposal.revision,
           proposalHash: latestProposal.proposalHash,
-          approved:
-            Boolean(latestProposal.approvedAt) &&
-            !latestProposal.invalidatedReason &&
-            proposalDrift.length === 0,
+          approved: evaluated.proposalApproved,
           approvedAt: latestProposal.approvedAt ?? null,
           withdrawnAt: latestProposal.withdrawnAt ?? null,
           invalidatedReason: latestProposal.invalidatedReason ?? null,
@@ -2399,9 +2651,33 @@ export function buildCompactStatus(state: ProjectState, paths: ProjectPaths): Re
         role: l.lease.role,
         proposalHash: l.lease.proposalHash ?? null,
         depth: l.lease.depth,
-        expired: l.expired
+        expired: l.expired,
+        ...(l.lease.worktreePath ? { worktreePath: l.lease.worktreePath } : {}),
+        ...(l.lease.branchName ? { branchName: l.lease.branchName } : {})
       }))
     },
+    activeWorkerLeases: leases.map((l) => {
+      const isolatedWorktree = Boolean(
+        l.lease.worktreePath && l.lease.worktreePath !== paths.workspacePath
+      );
+      const baseAction = l.expired
+        ? 'sn_project_control({ workspacePath, reconcileExpiredLeases: true })'
+        : `sn_project_control({ workspacePath, releaseLeaseId: "${l.lease.leaseId}" })`;
+      return {
+        leaseId: l.lease.leaseId,
+        ticketId: l.ticketId,
+        workerId: l.lease.workerId,
+        role: l.lease.role,
+        expired: l.expired,
+        claimedAt: l.lease.claimedAt,
+        expiresAt: l.lease.expiresAt,
+        ...(l.lease.worktreePath ? { worktreePath: l.lease.worktreePath } : {}),
+        ...(l.lease.branchName ? { branchName: l.lease.branchName } : {}),
+        recoveryAction: isolatedWorktree
+          ? `Merge branch edits from "${l.lease.worktreePath}" into canonical workspace before killing the subagent, then run ${baseAction}`
+          : baseAction
+      };
+    }),
     storage: {
       baselineDiskMb: state.baseline.diskUsageMb,
       diskDeltaMb: liveHygiene.diskDeltaMb,
@@ -2423,6 +2699,7 @@ export function buildCompactStatus(state: ProjectState, paths: ProjectPaths): Re
       snapshotError: assessment.snapshotError ?? null,
       hygienePassed: liveHygiene.passed,
       commentViolationsCount: liveHygiene.commentViolations.length,
+      antiRewardHacking: liveHygiene.antiRewardHacking ?? null,
       unmetConditions: allUnmetConditions,
       testsRecorded: currentTestsRecorded,
       testsPassed: currentTestsPassed,
@@ -2456,6 +2733,7 @@ export function buildCompactStatus(state: ProjectState, paths: ProjectPaths): Re
         }
       : null
   };
+  });
 }
 
 
@@ -2550,10 +2828,17 @@ export function isVisualQaPassing(
     return false;
   }
   if (state.hasUi || visualQa.applicable) {
-    if (!visualQa.applicable || isUnverifiedVisualSurface(visualQa.surface)) {
+    if (
+      !visualQa.applicable ||
+      isUnverifiedVisualSurface(visualQa.surface) ||
+      isUnverifiedHostSurfaceValue(visualQa.hostSurface)
+    ) {
       return false;
     }
-    if (getFailedVisualRubricDimensions(visualQa.rubric).length > 0) {
+    if (
+      getFailedVisualRubricDimensions(visualQa.rubric).length > 0 ||
+      evaluateBrowserFactFailures(visualQa.browserFacts, visualQa.applicable, visualQa.hostSurface).length > 0
+    ) {
       return false;
     }
   }

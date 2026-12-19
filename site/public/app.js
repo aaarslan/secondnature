@@ -136,7 +136,8 @@ function setupTabs(shell) {
     prevBtn.addEventListener('click', () => {
       const current = tabs.findIndex((item) => item.getAttribute('aria-selected') === 'true');
       if (current > 0) {
-        activateTab(tabs[current - 1]);
+        const nextIndex = current - 1;
+        activateTab(tabs[nextIndex], { focus: nextIndex === 0 });
       }
     });
   }
@@ -144,7 +145,8 @@ function setupTabs(shell) {
     nextBtn.addEventListener('click', () => {
       const current = tabs.findIndex((item) => item.getAttribute('aria-selected') === 'true');
       if (current >= 0 && current < tabs.length - 1) {
-        activateTab(tabs[current + 1]);
+        const nextIndex = current + 1;
+        activateTab(tabs[nextIndex], { focus: nextIndex === tabs.length - 1 });
       }
     });
   }
