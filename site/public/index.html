@@ -24,6 +24,7 @@
   <link rel="stylesheet" href="/home.css">
   <script type="module" src="/app.js"></script>
   <script type="module" src="/walkthrough.js"></script>
+  <script type="module" src="/island.js"></script>
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -83,8 +84,9 @@
           </div>
           <p class="availability">Use your ChatGPT or Google AI account <span>·</span> No extra API key</p>
         </div>
-        <div class="art" aria-hidden="true">
-          <img src="/assets/island.webp" width="1280" height="1254" alt="" fetchpriority="high">
+        <div class="art">
+          <img src="/assets/island.webp" width="1254" height="1254" alt="" fetchpriority="high">
+          <button class="island-motion" type="button" hidden aria-label="Pause island animation"></button>
           <span class="spark"></span><span class="spark"></span><span class="spark"></span>
         </div>
       </div>

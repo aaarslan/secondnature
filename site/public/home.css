@@ -133,6 +133,56 @@
   height: auto;
 }
 
+.art canvas {
+  --bleed: calc(100% * 180 / 1254);
+  position: absolute;
+  inset: calc(-1 * var(--bleed)) auto auto calc(-1 * var(--bleed));
+  width: calc(100% + 2 * var(--bleed));
+  pointer-events: none;
+}
+
+.art:has(canvas) > img,
+.art:has(canvas) > .spark,
+.art:has(canvas)::before,
+.art:has(canvas)::after {
+  visibility: hidden;
+}
+
+.island-motion {
+  position: absolute;
+  right: 2%;
+  bottom: 1%;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--surface) 56%, transparent);
+  cursor: pointer;
+}
+
+.island-motion:hover, .island-motion:focus-visible {
+  color: var(--ink);
+  background: var(--surface);
+}
+
+.island-motion::before {
+  content: '';
+  display: block;
+  margin: auto;
+  width: 10px;
+  height: 13px;
+  border-inline: 3px solid;
+}
+
+.island-motion.paused::before {
+  width: 12px;
+  border: 0;
+  background: currentColor;
+  clip-path: polygon(12% 0, 100% 50%, 12% 100%);
+}
+
 .art::before, .art::after {
   position: absolute;
   z-index: -1;
