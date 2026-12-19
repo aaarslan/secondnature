@@ -112,6 +112,7 @@ export interface PluginManifest {
   extensions: {
     'com.openai': {
       interface: PluginInterfaceMetadata;
+      onboardingSkill?: string;
     };
   };
 }
@@ -213,6 +214,8 @@ export interface DoctorCheck {
 export interface BundleValidationResult {
   valid: boolean;
   version?: string;
+  effectiveCodexHome?: string;
+  agentsDir?: string;
   skills: string[];
   agentTemplates: string[];
   mcpServerCommand?: ResolvedMcpServerCommand;
@@ -287,6 +290,8 @@ export interface UpgradeResult {
   marketplaceName: string;
   previousVersion?: string;
   version: string;
+  versionChange?: 'upgrade' | 'downgrade' | 'reinstall';
+  warnings?: string[];
   upgradedAgents: string[];
   skippedAgents: string[];
   agentConflicts: AgentConflict[];
@@ -344,6 +349,8 @@ export interface DoctorReport {
   marketplacePath?: string;
   marketplaceName?: string;
   version?: string;
+  effectiveCodexHome?: string;
+  agentsDir?: string;
   skills: string[];
   agentTemplates: string[];
   installedAgents: string[];

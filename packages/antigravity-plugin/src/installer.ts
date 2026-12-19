@@ -789,6 +789,33 @@ export function installAntigravityPlugin(options: InstallOptions): InstallResult
   };
 }
 
+function compareSemver(a: string | undefined, b: string | undefined): number | undefined {
+  if (!a || !b) {
+    return undefined;
+  }
+  const parse = (raw: string): number[] | undefined => {
+    const match = raw.trim().match(/^(\d+)\.(\d+)\.(\d+)/);
+    if (!match) {
+      return undefined;
+    }
+    return [Number(match[1]), Number(match[2]), Number(match[3])];
+  };
+  const pa = parse(a);
+  const pb = parse(b);
+  if (!pa || !pb) {
+    return undefined;
+  }
+  for (let i = 0; i < 3; i += 1) {
+    if (pa[i]! !== pb[i]!) {
+      return pa[i]! < pb[i]! ? -1 : 1;
+    }
+  }
+  if (a === b) {
+    return 0;
+  }
+  return a < b ? -1 : 1;
+}
+
 export function upgradeAntigravityPlugin(options: UpgradeOptions): UpgradeResult {
   const layout = resolveInstallLayout(options.mode, options.targetDir, options.pluginsDir);
   const bundleDir = path.resolve(options.bundleDir ?? getDefaultBundlePluginDir());
@@ -838,6 +865,22 @@ export function upgradeAntigravityPlugin(options: UpgradeOptions): UpgradeResult
 
   replacePluginDirectoryAtomically(bundleDir, layout.pluginDir, nextRecord);
 
+  const semverDelta = compareSemver(validation.version, previousVersion);
+  const versionChange: UpgradeResult['versionChange'] =
+    semverDelta === undefined
+      ? undefined
+      : semverDelta < 0
+        ? 'downgrade'
+        : semverDelta > 0
+          ? 'upgrade'
+          : 'reinstall';
+  const warnings: string[] = [];
+  if (versionChange === 'downgrade' && previousVersion) {
+    warnings.push(
+      `Bundle version ${validation.version} is older than previously installed version ${previousVersion}; a downgrade was performed.`
+    );
+  }
+
   return {
     action: 'upgrade',
     mode: layout.mode,
@@ -848,6 +891,8 @@ export function upgradeAntigravityPlugin(options: UpgradeOptions): UpgradeResult
     customizationLink: layout.customizationLink,
     previousVersion,
     version: validation.version,
+    ...(versionChange ? { versionChange } : {}),
+    ...(warnings.length > 0 ? { warnings } : {}),
     preservedPlugins
   };
 }

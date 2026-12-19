@@ -107,10 +107,14 @@ describe('secondnature-core integration & behavioral verification', () => {
         'sn_plan_submit',
         'sn_project_control',
         'sn_project_init',
+        'sn_project_reset',
         'sn_project_status',
         'sn_proposal_approve',
         'sn_proposal_create',
         'sn_record_research',
+        'sn_record_review',
+        'sn_record_tests',
+        'sn_record_visual_qa',
         'sn_ticket_claim',
         'sn_ticket_transition',
         'sn_ticket_upsert',
@@ -127,7 +131,10 @@ describe('secondnature-core integration & behavioral verification', () => {
       );
       const initTool = listed.tools.find((t) => t.name === 'sn_project_init');
       const initProps = (initTool?.inputSchema as { properties?: Record<string, unknown> })?.properties;
-      assert.ok(initProps && 'startNewRun' in initProps);
+      assert.ok(initProps && !('startNewRun' in initProps) && 'initialResearch' in initProps && 'initialDecisions' in initProps);
+      const resetTool = listed.tools.find((t) => t.name === 'sn_project_reset');
+      const resetProps = (resetTool?.inputSchema as { properties?: Record<string, unknown> })?.properties;
+      assert.ok(resetProps && 'startNewRun' in resetProps);
       const statusTool = listed.tools.find((t) => t.name === 'sn_project_status');
       const statusProps = (statusTool?.inputSchema as { properties?: Record<string, unknown> })?.properties;
       assert.ok(statusProps && 'workspacePath' in statusProps && !('unblockTicketId' in statusProps));
@@ -548,101 +555,86 @@ describe('secondnature-core integration & behavioral verification', () => {
       assert.equal(postStatusObj.recordPaths.brief, paths.briefPath);
       assert.equal(postStatusObj.recordPaths.previewsDir, paths.previewsDir);
 
-      const authorTesterAttempt = await call('sn_verify_delivery', {
+      const authorTesterAttempt = await call('sn_record_tests', {
         workspacePath: workspace,
-        action: 'record_tests',
-        tests: {
-          testerWorkerId: 'dev_data_1',
-          manifestToken,
-          revisionId: rev,
-          summary: 'Should fail independence check',
-          suites: [
-            {
-              name: 'E2E',
-              kind: 'e2e',
-              requirementIds: ['REQ-01', 'REQ-02'],
-              passed: true,
-              details: 'Passed'
-            }
-          ]
-        }
+        testerWorkerId: 'dev_data_1',
+        manifestToken,
+        revisionId: rev,
+        summary: 'Should fail independence check',
+        suites: [
+          {
+            name: 'E2E',
+            kind: 'e2e',
+            requirementIds: ['REQ-01', 'REQ-02'],
+            passed: true,
+            details: 'Passed'
+          }
+        ]
       });
       assert.equal(authorTesterAttempt.isError, true);
       assert.equal((authorTesterAttempt.data.error as { code: string }).code, 'TESTER_NOT_INDEPENDENT');
 
-      const testsRes = await call('sn_verify_delivery', {
+      const testsRes = await call('sn_record_tests', {
         workspacePath: workspace,
-        action: 'record_tests',
-        tests: {
-          testerWorkerId: 'e2e_tester_1',
-          manifestToken,
-          revisionId: rev,
-          summary: 'End-of-phase E2E and persistence journeys passed.',
-          suites: [
-            {
-              name: 'Bookmark persistence and search E2E',
-              kind: 'e2e',
-              requirementIds: ['REQ-01', 'REQ-02'],
-              criteria: [
-                { requirementId: 'REQ-01', criterion: 'Bookmarks survive restart' },
-                { requirementId: 'REQ-01', criterion: 'Folder and tag filtering work' }
-              ],
-              passed: true,
-              details: 'Verified create, tag, reload persistence, search, and error recovery.'
-            }
-          ]
-        }
+        testerWorkerId: 'e2e_tester_1',
+        manifestToken,
+        revisionId: rev,
+        summary: 'End-of-phase E2E and persistence journeys passed.',
+        suites: [
+          {
+            name: 'Bookmark persistence and search E2E',
+            kind: 'e2e',
+            requirementIds: ['REQ-01', 'REQ-02'],
+            criteria: [
+              { requirementId: 'REQ-01', criterion: 'Bookmarks survive restart' },
+              { requirementId: 'REQ-01', criterion: 'Folder and tag filtering work' }
+            ],
+            passed: true,
+            details: 'Verified create, tag, reload persistence, search, and error recovery.'
+          }
+        ]
       });
       assert.equal(testsRes.isError, false);
 
-      await call('sn_verify_delivery', {
+      await call('sn_record_review', {
         workspacePath: workspace,
-        action: 'record_review',
-        review: {
-          reviewType: 'maintainer',
-          reviewerWorkerId: 'reviewer_maintainer',
-          manifestToken,
-          revisionId: rev,
-          verdict: 'approve',
-          productFidelityChecked: true,
-          engineeringEconomyChecked: true,
-          usabilityChecked: true,
-          findings: []
-        }
+        reviewType: 'maintainer',
+        reviewerWorkerId: 'reviewer_maintainer',
+        manifestToken,
+        revisionId: rev,
+        verdict: 'approve',
+        productFidelityChecked: true,
+        engineeringEconomyChecked: true,
+        usabilityChecked: true,
+        findings: []
       });
 
-      const sameReviewerAttempt = await call('sn_verify_delivery', {
+      const sameReviewerAttempt = await call('sn_record_review', {
         workspacePath: workspace,
-        action: 'record_review',
-        review: {
-          reviewType: 'edge_cases',
-          reviewerWorkerId: 'reviewer_maintainer',
-          manifestToken,
-          revisionId: rev,
-          verdict: 'approve',
-          productFidelityChecked: true,
-          engineeringEconomyChecked: true,
-          usabilityChecked: true,
-          findings: []
-        }
+        reviewType: 'edge_cases',
+        reviewerWorkerId: 'reviewer_maintainer',
+        manifestToken,
+        revisionId: rev,
+        verdict: 'approve',
+        productFidelityChecked: true,
+        engineeringEconomyChecked: true,
+        usabilityChecked: true,
+        findings: []
       });
       assert.equal(sameReviewerAttempt.isError, true);
       assert.equal((sameReviewerAttempt.data.error as { code: string }).code, 'REVIEWS_NOT_DISTINCT');
 
-      await call('sn_verify_delivery', {
+      await call('sn_record_review', {
         workspacePath: workspace,
-        action: 'record_review',
-        review: {
-          reviewType: 'edge_cases',
-          reviewerWorkerId: 'reviewer_edge_cases',
-          manifestToken,
-          revisionId: rev,
-          verdict: 'approve',
-          productFidelityChecked: true,
-          engineeringEconomyChecked: true,
-          usabilityChecked: true,
-          findings: []
-        }
+        reviewType: 'edge_cases',
+        reviewerWorkerId: 'reviewer_edge_cases',
+        manifestToken,
+        revisionId: rev,
+        verdict: 'approve',
+        productFidelityChecked: true,
+        engineeringEconomyChecked: true,
+        usabilityChecked: true,
+        findings: []
       });
 
       const preVisualEval = await call('sn_verify_delivery', {
@@ -652,26 +644,23 @@ describe('secondnature-core integration & behavioral verification', () => {
       assert.equal(preVisualEval.isError, false);
       assert.equal(preVisualEval.data.verdict, 'OPEN');
 
-      await call('sn_verify_delivery', {
+      await call('sn_record_visual_qa', {
         workspacePath: workspace,
-        action: 'record_visual_qa',
-        visualQa: {
-          reviewerWorkerId: 'visual_qa_1',
-          manifestToken,
-          revisionId: rev,
-          surface: 'Codex desktop browser',
-          applicable: true,
-          rubric: {
-            previewFidelity: true,
-            visualHierarchyLayout: true,
-            typographyContrast: true,
-            realisticContentEdgeLengths: true,
-            completeUiStates: true,
-            responsiveKeyboardAccess: true,
-            responsivenessPlatformFit: true
-          },
-          findings: []
-        }
+        reviewerWorkerId: 'visual_qa_1',
+        manifestToken,
+        revisionId: rev,
+        surface: 'Codex desktop browser',
+        applicable: true,
+        rubric: {
+          previewFidelity: true,
+          visualHierarchyLayout: true,
+          typographyContrast: true,
+          realisticContentEdgeLengths: true,
+          completeUiStates: true,
+          responsiveKeyboardAccess: true,
+          responsivenessPlatformFit: true
+        },
+        findings: []
       });
 
       const finalEval = await call('sn_verify_delivery', {
@@ -2348,8 +2337,17 @@ describe('secondnature-core integration & behavioral verification', () => {
       assert.deepEqual(uris, [
         'secondnature://references/preview-shell',
         'secondnature://references/secondnature-config',
-        'secondnature://references/visual-ux-rubric'
+        'secondnature://references/visual-ux-rubric',
+        'ui://secondnature/delivery-receipt',
+        'ui://secondnature/proposal-review'
       ]);
+
+      for (const appUri of ['ui://secondnature/delivery-receipt', 'ui://secondnature/proposal-review']) {
+        const readApp = await client.readResource({ uri: appUri });
+        const appItem = readApp.contents[0] as { text?: string; mimeType?: string } | undefined;
+        assert.equal(appItem?.mimeType, 'text/html;profile=mcp-app');
+        assert.ok(appItem?.text?.includes('<!doctype html>'));
+      }
 
       const readRubric = await client.readResource({ uri: 'secondnature://references/visual-ux-rubric' });
       const firstRubric = readRubric.contents[0] as { text?: string; mimeType?: string } | undefined;
@@ -5584,17 +5582,14 @@ describe('secondnature-core integration & behavioral verification', () => {
       await client.connect(transport);
       try {
         const staleRestartRes = await client.callTool({
-          name: 'sn_verify_delivery',
+          name: 'sn_record_tests',
           arguments: {
             workspacePath: repoDir,
-            action: 'record_tests',
-            tests: {
-              testerWorkerId: 'tester_1',
-              manifestToken: token1,
-              revisionId: head,
-              summary: 'late after restart',
-              suites: [{ name: 'add', kind: 'e2e', requirementIds: ['REQ-01'], passed: true, details: '3' }]
-            }
+            testerWorkerId: 'tester_1',
+            manifestToken: token1,
+            revisionId: head,
+            summary: 'late after restart',
+            suites: [{ name: 'add', kind: 'e2e', requirementIds: ['REQ-01'], passed: true, details: '3' }]
           }
         });
         assert.equal(staleRestartRes.isError, true);
@@ -6333,9 +6328,19 @@ describe('secondnature-core integration & behavioral verification', () => {
       await client.connect(transport);
       try {
         const listed = await client.listTools();
-        assert.equal(listed.tools.length, 14);
+        assert.equal(listed.tools.length, 18);
         const readOnlyToolNames = new Set(['sn_project_status', 'sn_delivery_receipt']);
+        const additiveToolNames = new Set([
+          'sn_project_init',
+          'sn_record_research',
+          'sn_plan_submit',
+          'sn_ticket_claim',
+          'sn_record_tests',
+          'sn_record_review',
+          'sn_record_visual_qa'
+        ]);
         for (const tool of listed.tools) {
+          assert.ok(Buffer.byteLength(JSON.stringify(tool.inputSchema), 'utf8') < 4096, `${tool.name} schema < 4096B`);
           assert.equal(tool.annotations?.openWorldHint, false, `${tool.name} openWorldHint`);
           if (readOnlyToolNames.has(tool.name)) {
             assert.equal(tool.annotations?.readOnlyHint, true, `${tool.name} readOnlyHint`);
@@ -6343,16 +6348,16 @@ describe('secondnature-core integration & behavioral verification', () => {
             assert.equal(tool.annotations?.idempotentHint, true, `${tool.name} idempotentHint`);
           } else {
             assert.equal(tool.annotations?.readOnlyHint, false, `${tool.name} readOnlyHint`);
-            if (tool.name === 'sn_ticket_claim') {
-              assert.equal(tool.annotations?.destructiveHint, false);
-            } else {
-              assert.equal(tool.annotations?.destructiveHint, true, `${tool.name} destructiveHint`);
-            }
-            if (tool.name === 'sn_ticket_upsert') {
-              assert.equal(tool.annotations?.idempotentHint, true);
-            } else {
-              assert.equal(tool.annotations?.idempotentHint, false, `${tool.name} idempotentHint`);
-            }
+            assert.equal(
+              tool.annotations?.destructiveHint,
+              !additiveToolNames.has(tool.name),
+              `${tool.name} destructiveHint`
+            );
+            assert.equal(
+              tool.annotations?.idempotentHint,
+              tool.name === 'sn_ticket_upsert',
+              `${tool.name} idempotentHint`
+            );
           }
         }
       } finally {

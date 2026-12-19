@@ -390,6 +390,8 @@ export interface UpgradeResult {
   customizationLink: string;
   previousVersion?: string;
   version: string;
+  versionChange?: 'upgrade' | 'downgrade' | 'reinstall';
+  warnings?: string[];
   preservedPlugins: string[];
 }
 

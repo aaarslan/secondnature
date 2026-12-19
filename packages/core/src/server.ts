@@ -20,13 +20,27 @@ import {
   updateBrief,
   verifyDelivery
 } from './engine.js';
+import {
+  DELIVERY_RECEIPT_APP_URI,
+  MCP_APP_MIME_TYPE,
+  MCP_APP_RESOURCE_META,
+  PROPOSAL_REVIEW_APP_URI,
+  loadMcpAppHtml,
+  makeMcpAppToolMeta
+} from './mcp-apps.js';
+import { runWithGitContextCache } from './hygiene.js';
+import { getProjectPaths, loadProjectState } from './storage.js';
 import { SecondnatureError } from './types.js';
 
 export const SERVER_NAME = 'secondnature-core';
-export const SERVER_VERSION = '0.2.0';
+export const SERVER_VERSION = '1.0.0-rc.1';
+const MAX_STRUCTURED_CONTENT_BYTES = 512_000;
 
-function okResult(payload: Record<string, unknown>): CallToolResult {
-  return {
+function okResult(
+  payload: Record<string, unknown>,
+  structuredPayload?: Record<string, unknown>
+): CallToolResult {
+  const result: CallToolResult = {
     content: [
       {
         type: 'text',
@@ -34,6 +48,15 @@ function okResult(payload: Record<string, unknown>): CallToolResult {
       }
     ]
   };
+  if (structuredPayload) {
+    try {
+      const serialized = JSON.stringify(structuredPayload);
+      if (Buffer.byteLength(serialized, 'utf8') < MAX_STRUCTURED_CONTENT_BYTES) {
+        result.structuredContent = structuredPayload;
+      }
+    } catch {}
+  }
+  return result;
 }
 
 function errorResult(error: unknown): CallToolResult {
@@ -59,12 +82,27 @@ function errorResult(error: unknown): CallToolResult {
   };
 }
 
-function runSafely(fn: () => Record<string, unknown>): CallToolResult {
-  try {
-    return okResult(fn());
-  } catch (error) {
-    return errorResult(error);
+function runSafely(
+  fn: () => Record<string, unknown>,
+  buildStructured?: (payload: Record<string, unknown>) => Record<string, unknown> | undefined
+): CallToolResult {
+  return runWithGitContextCache(() => {
+    try {
+      const payload = fn();
+      const structured = buildStructured ? buildStructured(payload) : undefined;
+      return okResult(payload, structured);
+    } catch (error) {
+      return errorResult(error);
+    }
+  });
+}
+
+function normalizeStringList(value: string[] | string): string[] {
+  if (Array.isArray(value)) {
+    return value;
   }
+  const trimmed = value.trim();
+  return trimmed ? [trimmed] : [];
 }
 
 const LOCAL_STATE_READONLY_ANNOTATIONS: ToolAnnotations = {
@@ -108,6 +146,51 @@ const structuralLimitsOverrideSchema = z
     leaseTtlSeconds: z.number().int().positive().optional()
   })
   .optional();
+
+const researchSourceSchema = z.object({
+  url: z.string().min(1),
+  title: z.string().optional(),
+  retrievedAt: z.string().optional()
+});
+
+const decisionItemSchema = z.object({
+  question: z.string().min(1),
+  recommendation: z.string().min(1),
+  chosen: z.string().min(1),
+  alternatives: z.array(z.string()).optional(),
+  consequences: z.string().min(1),
+  decidedBy: z.enum(['user', 'engineering'])
+});
+
+const initialRequirementSchema = z.object({
+  id: z.string().min(1).optional(),
+  text: z.string().min(1),
+  acceptanceCriteria: z.array(acceptanceCriterionSchema).optional()
+});
+
+const assignmentTypeSchema = z
+  .enum(['full_build', 'research', 'design', 'review', 'optimize'])
+  .optional()
+  .describe('Use "full_build" for builds and fixes; never "fix".');
+
+const rewardHackingCodeSchema = z.enum([
+  'SKIPPED_OR_FOCUSED_TEST',
+  'ADDED_SUPPRESSION_DIRECTIVE',
+  'DELETED_TEST_FILE',
+  'ADDED_TARGETED_SUPPRESSION',
+  'REMOVED_TEST_ASSERTIONS'
+]);
+
+const browserHostSurfaceSchema = z.enum([
+  'host_browser_subagent',
+  'desktop_app_browser',
+  'host_mcp_browser',
+  'local_unsandboxed_browser',
+  'native_app_window',
+  'unverified_sandboxed_cli',
+  'unverified_headless',
+  'non_ui_product'
+]);
 
 const REFERENCE_RESOURCES = [
   {
@@ -190,6 +273,45 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
     }
   }
 
+  const appResources = [
+    {
+      name: 'proposal-review-app',
+      uri: PROPOSAL_REVIEW_APP_URI,
+      appId: 'proposal-review' as const,
+      title: 'Secondnature Proposal Review App',
+      description: 'Interactive SEP-1865 proposal review UI showing scope, requirements, tickets, preview, and approval actions.'
+    },
+    {
+      name: 'delivery-receipt-app',
+      uri: DELIVERY_RECEIPT_APP_URI,
+      appId: 'delivery-receipt' as const,
+      title: 'Secondnature Delivery Receipt App',
+      description: 'Interactive SEP-1865 delivery receipt UI with verdict hero, KPI strip, requirements, findings, and audit tabs.'
+    }
+  ];
+  for (const appSpec of appResources) {
+    server.registerResource(
+      appSpec.name,
+      appSpec.uri,
+      {
+        title: appSpec.title,
+        description: appSpec.description,
+        mimeType: MCP_APP_MIME_TYPE,
+        _meta: MCP_APP_RESOURCE_META
+      },
+      async (uri) => ({
+        contents: [
+          {
+            uri: uri.href,
+            mimeType: MCP_APP_MIME_TYPE,
+            text: await loadMcpAppHtml(appSpec.appId),
+            _meta: MCP_APP_RESOURCE_META
+          }
+        ]
+      })
+    );
+  }
+
   const withDefaultRoot = <T extends { dataRoot?: string }>(args: T): T => ({
     ...args,
     dataRoot: args.dataRoot ?? defaultDataRoot
@@ -198,33 +320,80 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
   server.registerTool(
     'sn_project_init',
     {
-      title: 'Initialize or attach Secondnature project',
+      title: 'Initialize or attach Secondnature project (additive)',
       description:
-        'Initialize external private 4-record project state outside the workspace and containing Git worktree, preserve the verbatim user request (default sensitiveInputHandling="reject" blocks detected credentials before writing; explicit "redact" or "warn" overrides available), load SECONDNATURE.md, and snapshot git/disk baseline. Passing startNewRun=true archives the previous run; untouched identical retries or matching runRequestId are deduplicated, while calls after progress archive again.',
-      annotations: LOCAL_STATE_DESTRUCTIVE_ANNOTATIONS,
+        'Initialize external private 4-record project state outside the workspace and containing Git worktree, preserve the verbatim user request (default sensitiveInputHandling="reject"), optionally record initialResearch/initialDecisions atomically, load SECONDNATURE.md, and snapshot git/disk baseline. Refuses run archiving or proposal-invalidating upgrades; use sn_project_reset for those.',
+      annotations: LOCAL_STATE_ADDITIVE_ANNOTATIONS,
       inputSchema: {
         workspacePath: z.string().min(1),
         originalRequest: z.string().min(1),
-        assignmentType: z.enum(['full_build', 'research', 'design', 'review', 'optimize']).optional(),
+        assignmentType: assignmentTypeSchema,
         workflowMode: z.enum(['full', 'focused']).optional(),
         hasUi: z.boolean().optional(),
-        startNewRun: z.boolean().optional(),
         runRequestId: z.string().min(1).optional(),
+        strictCriterionCoverage: z.boolean().optional(),
         sensitiveInputHandling: z.enum(['warn', 'redact', 'reject']).optional(),
-        initialRequirements: z
-          .array(
-            z.object({
-              id: z.string().min(1).optional(),
-              text: z.string().min(1),
-              acceptanceCriteria: z.array(acceptanceCriterionSchema).optional()
-            })
-          )
+        initialRequirements: z.array(initialRequirementSchema).optional(),
+        initialResearch: z
+          .object({
+            topic: z.string().min(1),
+            conclusion: z.string().min(1),
+            sources: z.array(researchSourceSchema).optional(),
+            localEvidence: z.array(z.string().min(1)).optional(),
+            alternatives: z.array(z.string()).optional(),
+            constraints: z.array(z.string()).optional()
+          })
           .optional(),
+        initialDecisions: z.array(decisionItemSchema).optional(),
         limitOverrides: structuralLimitsOverrideSchema,
         dataRoot: z.string().optional()
       }
     },
-    async (args) => runSafely(() => projectInit(withDefaultRoot(args)))
+    async (args) =>
+      runSafely(() =>
+        projectInit(
+          withDefaultRoot({
+            ...args,
+            startNewRun: false,
+            allowDestructiveMutation: false
+          })
+        )
+      )
+  );
+
+  server.registerTool(
+    'sn_project_reset',
+    {
+      title: 'Archive run or apply proposal-invalidating project upgrade',
+      description:
+        'Destructive lifecycle tool that archives a previous run (startNewRun=true with optional expectedCurrentRunId and runRequestId deduplication) or upgrades workflowMode, hasUi, or structural limits on an existing run with an active proposal.',
+      annotations: LOCAL_STATE_DESTRUCTIVE_ANNOTATIONS,
+      inputSchema: {
+        workspacePath: z.string().min(1),
+        originalRequest: z.string().min(1),
+        assignmentType: assignmentTypeSchema,
+        workflowMode: z.enum(['full', 'focused']).optional(),
+        hasUi: z.boolean().optional(),
+        startNewRun: z.boolean().optional(),
+        runRequestId: z.string().min(1).optional(),
+        expectedCurrentRunId: z.string().min(1).optional(),
+        strictCriterionCoverage: z.boolean().optional(),
+        sensitiveInputHandling: z.enum(['warn', 'redact', 'reject']).optional(),
+        initialRequirements: z.array(initialRequirementSchema).optional(),
+        limitOverrides: structuralLimitsOverrideSchema,
+        dataRoot: z.string().optional()
+      }
+    },
+    async (args) =>
+      runSafely(() =>
+        projectInit(
+          withDefaultRoot({
+            ...args,
+            startNewRun: args.startNewRun ?? true,
+            allowDestructiveMutation: true
+          })
+        )
+      )
   );
 
   server.registerTool(
@@ -232,14 +401,18 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
     {
       title: 'Inspect compact project status (read-only)',
       description:
-        'Read-only inspection returning compact anti-drift summary, exact recordPaths (including receipt.md), live policy/verification/manifest inputs, targeted carryover audit, and hold state without modifying any file or lock.',
+        'Read-only inspection returning compact anti-drift summary, exact recordPaths (including receipt.md and visualQaDir), active reviewTopology/ticketQaMode, live verification/manifest inputs, targeted carryover audit, activeWorkerLeases, and hold state without modifying any file or lock.',
       annotations: LOCAL_STATE_READONLY_ANNOTATIONS,
       inputSchema: {
         workspacePath: z.string().min(1),
         dataRoot: z.string().optional()
       }
     },
-    async (args) => runSafely(() => projectStatus(withDefaultRoot(args)))
+    async (args) =>
+      runSafely(
+        () => projectStatus(withDefaultRoot(args)),
+        (payload) => ({ ok: true, ...payload })
+      )
   );
 
   server.registerTool(
@@ -268,8 +441,9 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
     {
       title: 'Generate inspectable delivery receipt with evidence provenance (read-only)',
       description:
-        'Read-only tool returning a structured JSON and Markdown delivery receipt distinguishing engine_verified digests/hygiene/carryover checks from agent_reported tests/reviews/visual inspection, plus requirement traceability, residual risks, and unmet conditions.',
+        'Read-only tool returning a structured JSON and Markdown delivery receipt distinguishing engine_verified digests/hygiene/audit checks, receipt_parsed test outputs, and agent_reported reviews/visual inspection, plus requirement traceability, residual risks, and unmet conditions.',
       annotations: LOCAL_STATE_READONLY_ANNOTATIONS,
+      _meta: makeMcpAppToolMeta(DELIVERY_RECEIPT_APP_URI),
       inputSchema: {
         workspacePath: z.string().min(1),
         scope: z.enum(['build', 'standalone']).optional(),
@@ -277,29 +451,47 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
         dataRoot: z.string().optional()
       }
     },
-    async (args) => runSafely(() => deliveryReceipt(withDefaultRoot(args)))
+    async (args) =>
+      runWithGitContextCache(() => {
+        try {
+          const full = deliveryReceipt(
+            withDefaultRoot({
+              ...args,
+              format: args.format === 'json' ? 'json' : 'both'
+            })
+          );
+          const { markdown: _unusedMarkdown, ...withoutMarkdown } = full;
+          const textPayload =
+            args.format === 'markdown'
+              ? (() => {
+                  const { receipt: _unusedReceipt, ...withoutReceipt } = full;
+                  return withoutReceipt;
+                })()
+              : full;
+          return okResult(textPayload, {
+            ok: true,
+            ...withoutMarkdown,
+            workspacePath: args.workspacePath
+          });
+        } catch (error) {
+          return errorResult(error);
+        }
+      })
   );
 
   server.registerTool(
     'sn_record_research',
     {
-      title: 'Record primary-source research finding',
+      title: 'Record primary-source or local research finding (additive)',
       description:
-        'Persist a concise research conclusion with dated primary-source URLs, alternatives, and constraints into decisions.md. Use scope="standalone" (or default while an active proposal exists) to keep an active or pending build untouched, or scope="build" (attachToBuild=true) to intentionally attach material research to the build brief.',
-      annotations: LOCAL_STATE_DESTRUCTIVE_ANNOTATIONS,
+        'Append a concise research conclusion with dated primary-source URLs and/or localEvidence entries into decisions.md. Strictly additive: refuses invalidating an active proposal; pass scope="standalone" for isolated research or use sn_update_brief(mode="amend") to amend an approved build.',
+      annotations: LOCAL_STATE_ADDITIVE_ANNOTATIONS,
       inputSchema: {
         workspacePath: z.string().min(1),
         topic: z.string().min(1),
         conclusion: z.string().min(1),
-        sources: z
-          .array(
-            z.object({
-              url: z.string().min(1),
-              title: z.string().optional(),
-              retrievedAt: z.string().optional()
-            })
-          )
-          .min(1),
+        sources: z.array(researchSourceSchema).optional(),
+        localEvidence: z.array(z.string().min(1)).optional(),
         alternatives: z.array(z.string()).optional(),
         constraints: z.array(z.string()).optional(),
         scope: z.enum(['build', 'standalone']).optional(),
@@ -308,7 +500,15 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
         dataRoot: z.string().optional()
       }
     },
-    async (args) => runSafely(() => recordResearch(withDefaultRoot(args)))
+    async (args) =>
+      runSafely(() =>
+        recordResearch(
+          withDefaultRoot({
+            ...args,
+            allowProposalInvalidation: false
+          })
+        )
+      )
   );
 
   server.registerTool(
@@ -316,7 +516,7 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
     {
       title: 'Update brief with clarifications, duplicate-ID reconciliation, or amendments',
       description:
-        'Record clarified requirements and user decisions, reconcile ambiguous legacy duplicate requirement IDs in place, or apply a formal amendment that invalidates affected downstream tickets and proposals into CHANGE_REVIEW.',
+        'Record clarified requirements (text may be omitted when updating an existing ID) and user decisions, reconcile ambiguous legacy duplicate requirement IDs in place, or apply a formal amendment that invalidates affected downstream tickets and proposals into CHANGE_REVIEW.',
       annotations: LOCAL_STATE_DESTRUCTIVE_ANNOTATIONS,
       inputSchema: {
         workspacePath: z.string().min(1),
@@ -325,7 +525,7 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
           .array(
             z.object({
               id: z.string().min(1),
-              text: z.string().min(1),
+              text: z.string().min(1).optional(),
               status: z.enum(['active', 'amended', 'removed']).optional(),
               acceptanceCriteria: z.array(acceptanceCriterionSchema).optional()
             })
@@ -339,18 +539,7 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
             })
           )
           .optional(),
-        decisions: z
-          .array(
-            z.object({
-              question: z.string().min(1),
-              recommendation: z.string().min(1),
-              chosen: z.string().min(1),
-              alternatives: z.array(z.string()).optional(),
-              consequences: z.string().min(1),
-              decidedBy: z.enum(['user', 'engineering'])
-            })
-          )
-          .optional(),
+        decisions: z.array(decisionItemSchema).optional(),
         openQuestions: z.array(z.string()).optional(),
         amendment: z
           .object({
@@ -369,10 +558,10 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
   server.registerTool(
     'sn_plan_submit',
     {
-      title: 'Submit sealed independent architecture plan',
+      title: 'Submit sealed independent architecture plan (additive)',
       description:
-        'Submit Planner A or Planner B into isolated sealed storage bound to the current briefHash without exposing sibling plan contents. Replacing a slot invalidates prior Critic review against the replaced plan.',
-      annotations: LOCAL_STATE_DESTRUCTIVE_ANNOTATIONS,
+        'Submit Planner A or Planner B into isolated sealed storage bound to the current briefHash without exposing sibling plan contents. Strictly additive: identical retries deduplicate, while overwriting an occupied slot for the same briefHash is rejected until sn_plan_finalize(decision="reject_both").',
+      annotations: LOCAL_STATE_ADDITIVE_ANNOTATIONS,
       inputSchema: {
         workspacePath: z.string().min(1),
         slot: z.enum(['A', 'B']),
@@ -380,13 +569,24 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
         title: z.string().min(1),
         summary: z.string().min(1),
         architecture: z.string().min(1),
-        tradeOffs: z.array(z.string()),
-        risks: z.array(z.string()),
-        dependencies: z.array(z.string()),
+        tradeOffs: z.union([z.array(z.string()), z.string()]),
+        risks: z.union([z.array(z.string()), z.string()]),
+        dependencies: z.union([z.array(z.string()), z.string()]),
         dataRoot: z.string().optional()
       }
     },
-    async (args) => runSafely(() => planSubmit(withDefaultRoot(args)))
+    async (args) =>
+      runSafely(() =>
+        planSubmit(
+          withDefaultRoot({
+            ...args,
+            tradeOffs: normalizeStringList(args.tradeOffs),
+            risks: normalizeStringList(args.risks),
+            dependencies: normalizeStringList(args.dependencies),
+            allowOverwrite: false
+          })
+        )
+      )
   );
 
   server.registerTool(
@@ -451,8 +651,9 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
     {
       title: 'Create revision-locked build proposal with preview',
       description:
-        'Validate fresh planning, requirement coverage, and isolated preview metadata, compute immutable proposalHash, supersede any prior proposal, and enter AWAITING_APPROVAL.',
+        'Validate fresh planning, requirement coverage, and isolated preview metadata, lock workflowMode/reviewTopology/ticketQaMode into immutable proposalHash, supersede any prior proposal, and enter AWAITING_APPROVAL.',
       annotations: LOCAL_STATE_DESTRUCTIVE_ANNOTATIONS,
+      _meta: makeMcpAppToolMeta(PROPOSAL_REVIEW_APP_URI),
       inputSchema: {
         workspacePath: z.string().min(1),
         scopeSummary: z.string().min(1),
@@ -470,7 +671,54 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
         dataRoot: z.string().optional()
       }
     },
-    async (args) => runSafely(() => proposalCreate(withDefaultRoot(args)))
+    async (args) =>
+      runSafely(
+        () => proposalCreate(withDefaultRoot(args)),
+        (payload) => {
+          let requirements: Array<{ id: string; text: string; criteriaCount: number }> = [];
+          let tickets: Array<{
+            id: string;
+            title: string;
+            discipline: string;
+            ownedPaths: string[];
+            requirementIds: string[];
+            status: string;
+          }> = [];
+          try {
+            const state = loadProjectState(getProjectPaths(args.workspacePath, args.dataRoot ?? defaultDataRoot));
+            if (state) {
+              requirements = state.requirements
+                .filter((r) => r.status !== 'removed')
+                .map((r) => ({
+                  id: r.id,
+                  text: r.text,
+                  criteriaCount: r.acceptanceCriteria.length
+                }));
+              tickets = state.tickets
+                .filter((t) => t.status !== 'WITHDRAWN')
+                .map((t) => ({
+                  id: t.id,
+                  title: t.title,
+                  discipline: t.discipline,
+                  ownedPaths: t.ownedPaths,
+                  requirementIds: t.requirementIds,
+                  status: t.status
+                }));
+            }
+          } catch {}
+          return {
+            ok: true,
+            ...payload,
+            workspacePath: args.workspacePath,
+            scopeSummary: args.scopeSummary,
+            exclusions: args.exclusions,
+            risks: args.risks,
+            preview: args.preview,
+            requirements,
+            tickets
+          };
+        }
+      )
   );
 
   server.registerTool(
@@ -496,7 +744,7 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
     {
       title: 'Claim ticket lease with structural and ownership guards',
       description:
-        'Atomically claim a specialist, independent QA, or integrator lease after validating hold state, proposal approval, DAG readiness, symmetric overlapping-path locks whenever either role may write, concurrency, depth, and disk bounds.',
+        'Atomically claim a specialist, independent QA, or integrator lease after validating hold state, proposal approval, DAG readiness (single-ticket builds may claim integrator from IN_QA; multi-ticket builds require ACCEPTED), symmetric overlapping-path locks whenever either role may write, concurrency, depth, and disk bounds.',
       annotations: LOCAL_STATE_ADDITIVE_ANNOTATIONS,
       inputSchema: {
         workspacePath: z.string().min(1),
@@ -504,6 +752,7 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
         workerId: z.string().min(1),
         role: z.enum(['specialist', 'qa', 'integrator']),
         parentLeaseId: z.string().min(1).optional(),
+        worktreePath: z.string().min(1).optional(),
         dataRoot: z.string().optional()
       }
     },
@@ -529,6 +778,7 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
         failureSignature: z.string().optional(),
         reopenScope: z.enum(['full', 'targeted']).optional(),
         invalidateGates: z.array(z.enum(['maintainer', 'edge_cases', 'visual_qa'])).optional(),
+        worktreePath: z.string().min(1).optional(),
         dataRoot: z.string().optional()
       }
     },
@@ -546,101 +796,228 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
   server.registerTool(
     'sn_verify_delivery',
     {
-      title: 'Record verification evidence and evaluate final delivery gate',
+      title: 'Record delivery manifest or evaluate final delivery gate',
       description:
-        'Record delivery manifest (minting an immutable manifestToken bound to run, proposal, preview, workspaceDigest, and POSIX-mode-aware artifactDigest), end-of-phase tests, independent final reviews, and independent visual UX/UI results bound to that exact manifestToken, or evaluate the authoritative VERIFIED/OPEN gate. Pass scope="standalone" to run isolated standalone review without disturbing an active build.',
+        'Record delivery manifest (minting an immutable manifestToken bound to run, proposal, preview, workspaceDigest, artifactDigest, and optional auditWaivers) or evaluate the authoritative VERIFIED/OPEN gate including diff-only hygiene and anti-reward-hacking checks. Use sn_record_tests, sn_record_review, and sn_record_visual_qa to record evidence.',
       annotations: LOCAL_STATE_DESTRUCTIVE_ANNOTATIONS,
       inputSchema: {
         workspacePath: z.string().min(1),
         scope: z.enum(['build', 'standalone']).optional(),
-        action: z.enum([
-          'record_manifest',
-          'record_tests',
-          'record_review',
-          'record_visual_qa',
-          'evaluate'
-        ]),
+        action: z.enum(['record_manifest', 'evaluate']),
         manifest: z
           .object({
             revisionId: z.string().min(1),
+            baseRef: z.string().min(1).optional(),
             gitHead: z.string().optional(),
             changedFiles: z.array(z.string()),
             artifactPaths: z.array(z.string()).optional(),
             allowArtifactRemoval: z.boolean().optional(),
             artifactRemovalReason: z.string().min(1).optional(),
+            auditWaivers: z
+              .array(
+                z.object({
+                  code: rewardHackingCodeSchema,
+                  path: z.string().min(1),
+                  reason: z.string().min(1)
+                })
+              )
+              .optional(),
             environment: z.string().min(1)
-          })
-          .optional(),
-        tests: z
-          .object({
-            testerWorkerId: z.string().min(1),
-            manifestToken: z.string().min(1),
-            revisionId: z.string().min(1),
-            summary: z.string().min(1),
-            suites: z.array(
-              z.object({
-                name: z.string().min(1),
-                kind: z.enum(['e2e', 'integration', 'regression']),
-                requirementIds: z.array(z.string().min(1)),
-                criteria: z.array(z.object({
-                  requirementId: z.string().min(1),
-                  criterion: acceptanceCriterionSchema
-                })).min(1).optional().describe('Map to exact approved acceptance criteria. Cover every criterion for each mapped requirement across suites.'),
-                passed: z.boolean(),
-                details: z.string().min(1)
-              })
-            ),
-            evidenceFiles: z.array(z.string().min(1)).optional()
-          })
-          .optional(),
-        review: z
-          .object({
-            reviewType: z.enum(['maintainer', 'edge_cases']),
-            reviewerWorkerId: z.string().min(1),
-            manifestToken: z.string().min(1),
-            revisionId: z.string().min(1),
-            verdict: z.enum(['approve', 'block']),
-            productFidelityChecked: z.boolean(),
-            engineeringEconomyChecked: z.boolean(),
-            usabilityChecked: z.boolean(),
-            findings: z.array(
-              z.object({
-                severity: z.enum(['blocking', 'non_blocking', 'theoretical']),
-                summary: z.string().min(1),
-                evidence: z.string().min(1),
-                preconditions: z.string().optional(),
-                executionPath: z.string().optional(),
-                resolved: z.boolean()
-              })
-            ),
-            evidenceFiles: z.array(z.string().min(1)).optional()
-          })
-          .optional(),
-        visualQa: z
-          .object({
-            reviewerWorkerId: z.string().min(1),
-            manifestToken: z.string().min(1),
-            revisionId: z.string().min(1),
-            surface: z.string().min(1),
-            applicable: z.boolean(),
-            rubric: z.object({
-              previewFidelity: z.boolean(),
-              visualHierarchyLayout: z.boolean(),
-              typographyContrast: z.boolean(),
-              realisticContentEdgeLengths: z.boolean(),
-              completeUiStates: z.boolean(),
-              responsiveKeyboardAccess: z.boolean(),
-              responsivenessPlatformFit: z.boolean()
-            }),
-            findings: z.array(z.string()),
-            evidenceFiles: z.array(z.string().min(1)).optional()
           })
           .optional(),
         hygieneFiles: z.array(z.string()).optional(),
         dataRoot: z.string().optional()
       }
     },
-    async (args) => runSafely(() => verifyDelivery(withDefaultRoot(args)))
+    async (args) =>
+      runSafely(
+        () => verifyDelivery(withDefaultRoot(args)),
+        (payload) => (args.action === 'evaluate' ? { ok: true, ...payload } : undefined)
+      )
+  );
+
+  server.registerTool(
+    'sn_record_tests',
+    {
+      title: 'Record end-of-phase tests with optional parsed receipt (additive)',
+      description:
+        'Record end-of-phase test evidence bound to the active manifestToken and live workspace digest. Optionally supply testReceipt (TAP/JUnit/Vitest/Jest JSON) so the engine cross-checks exit code and counts before promoting evidenceLevel to receipt_parsed. Rejects overwriting tests already recorded on the same manifestToken.',
+      annotations: LOCAL_STATE_ADDITIVE_ANNOTATIONS,
+      inputSchema: {
+        workspacePath: z.string().min(1),
+        testerWorkerId: z.string().min(1),
+        manifestToken: z.string().min(1),
+        revisionId: z.string().min(1),
+        summary: z.string().min(1),
+        suites: z.array(
+          z.object({
+            name: z.string().min(1),
+            kind: z.enum(['e2e', 'integration', 'regression']),
+            requirementIds: z.array(z.string().min(1)),
+            criteria: z
+              .array(
+                z.object({
+                  requirementId: z.string().min(1),
+                  criterion: acceptanceCriterionSchema
+                })
+              )
+              .min(1)
+              .optional(),
+            passed: z.boolean(),
+            details: z.string().min(1)
+          })
+        ),
+        testReceipt: z
+          .object({
+            format: z.enum(['auto', 'tap', 'junit', 'vitest_json', 'jest_json', 'node_test_tap']).optional(),
+            command: z.string().min(1),
+            exitCode: z.number().int(),
+            rawOutput: z.string().optional(),
+            outputFile: z.string().min(1).optional()
+          })
+          .optional(),
+        evidenceFiles: z.array(z.string().min(1)).optional(),
+        dataRoot: z.string().optional()
+      }
+    },
+    async (args) => {
+      const { workspacePath, dataRoot, ...tests } = args;
+      return runSafely(() =>
+        verifyDelivery(
+          withDefaultRoot({
+            workspacePath,
+            scope: 'build',
+            action: 'record_tests',
+            allowOverwrite: false,
+            tests,
+            dataRoot
+          })
+        )
+      );
+    }
+  );
+
+  server.registerTool(
+    'sn_record_review',
+    {
+      title: 'Record independent final review (additive)',
+      description:
+        'Record Maintainer, Edge-Case, or Focused-mode combined dual-lens review bound to the active manifestToken. Full builds and standalone reviews require two distinct reviewers (maintainer and edge_cases); Focused builds allow reviewType="combined" by one fresh non-author reviewer. Rejects overwriting an already-recorded review slot on the same manifestToken.',
+      annotations: LOCAL_STATE_ADDITIVE_ANNOTATIONS,
+      inputSchema: {
+        workspacePath: z.string().min(1),
+        scope: z.enum(['build', 'standalone']).optional(),
+        reviewType: z.enum(['maintainer', 'edge_cases', 'combined']),
+        reviewerWorkerId: z.string().min(1),
+        manifestToken: z.string().min(1),
+        revisionId: z.string().min(1),
+        verdict: z.enum(['approve', 'block']),
+        maintainerVerdict: z.enum(['approve', 'block']).optional(),
+        edgeCasesVerdict: z.enum(['approve', 'block']).optional(),
+        productFidelityChecked: z.boolean(),
+        engineeringEconomyChecked: z.boolean(),
+        usabilityChecked: z.boolean(),
+        findings: z.array(
+          z.object({
+            severity: z.enum(['blocking', 'non_blocking', 'theoretical']),
+            lens: z.enum(['maintainer', 'edge_cases']).optional(),
+            summary: z.string().min(1),
+            evidence: z.string().min(1),
+            preconditions: z.string().optional(),
+            executionPath: z.string().optional(),
+            refutationAttempted: z.boolean().optional(),
+            empiricalCheck: z.string().optional(),
+            resolved: z.boolean()
+          })
+        ),
+        evidenceFiles: z.array(z.string().min(1)).optional(),
+        dataRoot: z.string().optional()
+      }
+    },
+    async (args) => {
+      const { workspacePath, scope, dataRoot, ...review } = args;
+      return runSafely(() =>
+        verifyDelivery(
+          withDefaultRoot({
+            workspacePath,
+            scope,
+            action: 'record_review',
+            allowOverwrite: false,
+            review,
+            dataRoot
+          })
+        )
+      );
+    }
+  );
+
+  server.registerTool(
+    'sn_record_visual_qa',
+    {
+      title: 'Record visual UX/UI inspection with hostSurface and browserFacts (additive)',
+      description:
+        'Record independent visual UX/UI inspection bound to the active manifestToken. Store captures and browser-facts.json in recordPaths.visualQaDir (outside previewsDir). Unverified sandbox/headless surfaces or browserFacts errors deterministically force passed=false. Rejects overwriting visual QA already recorded on the same manifestToken.',
+      annotations: LOCAL_STATE_ADDITIVE_ANNOTATIONS,
+      inputSchema: {
+        workspacePath: z.string().min(1),
+        scope: z.enum(['build', 'standalone']).optional(),
+        reviewerWorkerId: z.string().min(1),
+        manifestToken: z.string().min(1),
+        revisionId: z.string().min(1),
+        surface: z.string().min(1),
+        hostSurface: browserHostSurfaceSchema.optional(),
+        browserFacts: z
+          .object({
+            hostSurface: browserHostSurfaceSchema,
+            inspectedUrls: z.array(z.string()),
+            viewports: z.array(
+              z.object({
+                label: z.string().min(1),
+                width: z.number().positive(),
+                height: z.number().positive(),
+                theme: z.enum(['light', 'dark', 'system']).optional(),
+                horizontalOverflow: z.boolean().optional()
+              })
+            ),
+            consoleErrors: z.number().int().nonnegative(),
+            pageErrors: z.number().int().nonnegative(),
+            failedNetworkRequests: z.number().int().nonnegative(),
+            screenshots: z.array(z.string().min(1)),
+            sandboxBlockedReason: z.string().optional(),
+            capturedAt: z.string().optional()
+          })
+          .optional(),
+        browserFactsFile: z.string().min(1).optional(),
+        applicable: z.boolean(),
+        rubric: z.object({
+          previewFidelity: z.boolean(),
+          visualHierarchyLayout: z.boolean(),
+          typographyContrast: z.boolean(),
+          realisticContentEdgeLengths: z.boolean(),
+          completeUiStates: z.boolean(),
+          responsiveKeyboardAccess: z.boolean(),
+          responsivenessPlatformFit: z.boolean()
+        }),
+        findings: z.array(z.string()),
+        evidenceFiles: z.array(z.string().min(1)).optional(),
+        dataRoot: z.string().optional()
+      }
+    },
+    async (args) => {
+      const { workspacePath, scope, dataRoot, ...visualQa } = args;
+      return runSafely(() =>
+        verifyDelivery(
+          withDefaultRoot({
+            workspacePath,
+            scope,
+            action: 'record_visual_qa',
+            allowOverwrite: false,
+            visualQa,
+            dataRoot
+          })
+        )
+      );
+    }
   );
 
   return server;

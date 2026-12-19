@@ -3,7 +3,8 @@ import {
   findContainingGitRoots,
   isPathInsideDir,
   normalizeRepoPath,
-  resolveRealOrNormalized
+  resolveRealOrNormalized,
+  runWithGitContextCache
 } from './hygiene.js';
 import { assertNoSensitiveDataInToolInput } from './privacy.js';
 import { getProjectPaths, saveProjectState, withProjectLock } from './storage.js';
@@ -22,6 +23,7 @@ import {
   assertValidPreviewLocationCandidate,
   assertWorkspaceDir,
   canonicalHash,
+  canonicalPlanReviewPayload,
   canonicalWorkerId,
   clearDeliveryEvidence,
   clearHoldState,
@@ -32,6 +34,8 @@ import {
   computeTicketsHash,
   demoteVerifiedTickets,
   detectDependencyCycles,
+  effectiveReviewTopology,
+  effectiveTicketQaMode,
   findDownstreamDependentTickets,
   getActiveHold,
   getLatestProposal,
@@ -56,6 +60,7 @@ import {
 } from './types.js';
 
 export function planSubmit(input: PlanSubmitInput): Record<string, unknown> {
+  return runWithGitContextCache(() => {
   const workspacePath = assertWorkspaceDir(input.workspacePath);
   const paths = getProjectPaths(workspacePath, input.dataRoot);
   assertNoSensitiveDataInToolInput(input, 'sealed architecture plan');
@@ -76,6 +81,43 @@ export function planSubmit(input: PlanSubmitInput): Record<string, unknown> {
     }
 
     const briefHash = computeBriefHash(state);
+    const existingSlot = state.sealedPlans[input.slot];
+    if (input.allowOverwrite === false && existingSlot && existingSlot.briefHash === briefHash) {
+      const existingFingerprint = canonicalHash({
+        workerId: existingSlot.workerId,
+        briefHash: existingSlot.briefHash,
+        title: existingSlot.title,
+        summary: existingSlot.summary,
+        architecture: existingSlot.architecture,
+        tradeOffs: existingSlot.tradeOffs,
+        risks: existingSlot.risks,
+        dependencies: existingSlot.dependencies
+      });
+      const incomingFingerprint = canonicalHash({
+        workerId,
+        briefHash,
+        title: input.title,
+        summary: input.summary,
+        architecture: input.architecture,
+        tradeOffs: input.tradeOffs,
+        risks: input.risks,
+        dependencies: input.dependencies
+      });
+      if (existingFingerprint === incomingFingerprint) {
+        return {
+          slot: input.slot,
+          briefHash,
+          bothSubmitted: Boolean(state.sealedPlans.A && state.sealedPlans.B),
+          sealed: true,
+          deduplicated: true
+        };
+      }
+      throw new SecondnatureError(
+        'PLAN_SLOT_ALREADY_SUBMITTED',
+        'Sealed plan slot is already populated for the current briefHash. Finalize via sn_plan_finalize(decision="reject_both") before submitting replacement plans.',
+        { slot: input.slot, briefHash }
+      );
+    }
     const plan: SealedPlan = {
       slot: input.slot,
       workerId,
@@ -107,9 +149,11 @@ export function planSubmit(input: PlanSubmitInput): Record<string, unknown> {
       sealed: true
     };
   });
+  });
 }
 
 export function planFinalize(input: PlanFinalizeInput): Record<string, unknown> {
+  return runWithGitContextCache(() => {
   const workspacePath = assertWorkspaceDir(input.workspacePath);
   const paths = getProjectPaths(workspacePath, input.dataRoot);
   if (input.action !== 'unlock') {
@@ -404,6 +448,21 @@ export function planFinalize(input: PlanFinalizeInput): Record<string, unknown> 
       reviewedAt: reviewNow
     };
 
+    if (
+      state.planReview &&
+      canonicalHash(canonicalPlanReviewPayload(state.planReview)) ===
+        canonicalHash(canonicalPlanReviewPayload(review))
+    ) {
+      return {
+        decision: state.planReview.decision,
+        planningMode: state.planReview.planningMode,
+        selectedTitle: state.planReview.selectedTitle,
+        briefHash: currentBriefHash,
+        requiresReplan: state.planReview.decision === 'reject_both',
+        deduplicated: true
+      };
+    }
+
     if (input.decision === 'reject_both') {
       state.sealedPlans = {};
     }
@@ -430,6 +489,7 @@ export function planFinalize(input: PlanFinalizeInput): Record<string, unknown> 
       briefHash: currentBriefHash,
       requiresReplan: review.decision === 'reject_both'
     };
+  });
   });
 }
 
@@ -460,6 +520,7 @@ function ticketMaterialFingerprint(ticket: {
 }
 
 export function ticketUpsert(input: TicketUpsertInput): Record<string, unknown> {
+  return runWithGitContextCache(() => {
   const workspacePath = assertWorkspaceDir(input.workspacePath);
   const paths = getProjectPaths(workspacePath, input.dataRoot);
   assertNoSensitiveDataInToolInput(input, 'ticket specification');
@@ -760,9 +821,11 @@ export function ticketUpsert(input: TicketUpsertInput): Record<string, unknown> 
       invalidatedProposalRevision
     };
   });
+  });
 }
 
 export function proposalCreate(input: ProposalCreateInput): Record<string, unknown> {
+  return runWithGitContextCache(() => {
   const workspacePath = assertWorkspaceDir(input.workspacePath);
   const paths = getProjectPaths(workspacePath, input.dataRoot);
   assertNoSensitiveDataInToolInput(input, 'build proposal');
@@ -878,6 +941,9 @@ export function proposalCreate(input: ProposalCreateInput): Record<string, unkno
       createdAt: now
     };
 
+    const workflowMode = state.workflowMode ?? 'full';
+    const reviewTopology = effectiveReviewTopology(state, 'build');
+    const ticketQaMode = effectiveTicketQaMode(state);
     const briefHash = computeBriefHash(state);
     const planHash = computePlanReviewHash(state);
     const previewHash = canonicalHash(preview);
@@ -894,7 +960,10 @@ export function proposalCreate(input: ProposalCreateInput): Record<string, unkno
       commentPolicy: effectiveConfig.commentPolicy,
       testingTiming: effectiveConfig.testingTiming,
       requireIndependentPlans: effectiveConfig.requireIndependentPlans,
-      requireVisualPreview: effectiveConfig.requireVisualPreview
+      requireVisualPreview: effectiveConfig.requireVisualPreview,
+      workflowMode,
+      reviewTopology,
+      ticketQaMode
     });
 
     const revision = state.proposals.length + 1;
@@ -926,6 +995,9 @@ export function proposalCreate(input: ProposalCreateInput): Record<string, unkno
       testingTiming: effectiveConfig.testingTiming,
       requireIndependentPlans: effectiveConfig.requireIndependentPlans,
       requireVisualPreview: effectiveConfig.requireVisualPreview,
+      workflowMode,
+      reviewTopology,
+      ticketQaMode,
       createdAt: now
     };
 
@@ -940,15 +1012,20 @@ export function proposalCreate(input: ProposalCreateInput): Record<string, unkno
       proposalHash,
       briefHash,
       ticketsHash,
+      workflowMode,
+      reviewTopology,
+      ticketQaMode,
       previewVerificationMode: computedPreview.verificationMode,
       ...(computedPreview.verificationNote ? { previewVerificationNote: computedPreview.verificationNote } : {}),
       ...(releasedLeases.length > 0 ? { releasedLeases } : {}),
       phase: state.phase
     };
   });
+  });
 }
 
 export function proposalApprove(input: ProposalApproveInput): Record<string, unknown> {
+  return runWithGitContextCache(() => {
   const workspacePath = assertWorkspaceDir(input.workspacePath);
   const paths = getProjectPaths(workspacePath, input.dataRoot);
   assertNoSensitiveDataInToolInput(input, 'proposal approval payload');
@@ -1005,24 +1082,9 @@ export function proposalApprove(input: ProposalApproveInput): Record<string, unk
     state.config = effectiveConfig;
     assertProposalInputsFresh(workspacePath, state, latest, true, effectiveConfig);
 
-    latest.approvedAt = new Date().toISOString();
-    latest.withdrawnAt = undefined;
-    latest.approvalNote = input.approvalNote;
-    for (const ticket of state.tickets) {
-      ticket.revisionInvalidated = false;
-    }
-    refreshReadyTickets(state);
-    clearHoldState(state);
-    state.phase = 'IMPLEMENTING';
-    saveProjectState(paths, state);
-
     const byId = new Map(state.tickets.map((t) => [t.id, t]));
-    return {
-      approved: true,
-      revision: latest.revision,
-      proposalHash: latest.proposalHash,
-      phase: state.phase,
-      readyTickets: state.tickets
+    const readyTickets = () =>
+      state.tickets
         .filter(
           (t) =>
             (t.status === 'READY' || t.status === 'REOPENED') &&
@@ -1031,7 +1093,47 @@ export function proposalApprove(input: ProposalApproveInput): Record<string, unk
               return dep !== undefined && isDependencySatisfied(dep.status);
             })
         )
-        .map((t) => t.id)
+        .map((t) => t.id);
+
+    const alreadyApproved = Boolean(latest.approvedAt) && !latest.withdrawnAt;
+    if (alreadyApproved && (input.approvalNote ?? undefined) === (latest.approvalNote ?? undefined)) {
+      return {
+        approved: true,
+        deduplicated: true,
+        revision: latest.revision,
+        proposalHash: latest.proposalHash,
+        phase: state.phase,
+        readyTickets: readyTickets()
+      };
+    }
+
+    if (!alreadyApproved) {
+      latest.approvedAt = new Date().toISOString();
+      latest.withdrawnAt = undefined;
+    }
+    latest.approvalNote = input.approvalNote;
+    for (const ticket of state.tickets) {
+      ticket.revisionInvalidated = false;
+    }
+    refreshReadyTickets(state);
+    clearHoldState(state);
+    if (
+      !alreadyApproved ||
+      state.phase === 'AWAITING_APPROVAL' ||
+      state.phase === 'PREVIEW_READY' ||
+      state.phase === 'CHANGE_REVIEW'
+    ) {
+      state.phase = 'IMPLEMENTING';
+    }
+    saveProjectState(paths, state);
+
+    return {
+      approved: true,
+      revision: latest.revision,
+      proposalHash: latest.proposalHash,
+      phase: state.phase,
+      readyTickets: readyTickets()
     };
+  });
   });
 }

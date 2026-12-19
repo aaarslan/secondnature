@@ -1,7 +1,17 @@
+import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
-import { measureWorkspaceFootprint, pathsOverlap, runHygieneScan, sha256Hex } from './hygiene.js';
+import fs from 'node:fs';
+import {
+  isPathInsideDir,
+  measureWorkspaceFootprint,
+  pathsOverlap,
+  resolveRealOrNormalized,
+  runHygieneScan,
+  runWithGitContextCache,
+  sha256Hex
+} from './hygiene.js';
 import { assertNoSensitiveDataInToolInput } from './privacy.js';
-import { getProjectPaths, saveProjectState, withProjectLock } from './storage.js';
+import { getProjectPaths, ProjectPaths, saveProjectState, withProjectLock } from './storage.js';
 import { TicketClaimInput, TicketTransitionInput } from './engine-inputs.js';
 import {
   activeLeases,
@@ -12,6 +22,7 @@ import {
   clearDeliveryEvidence,
   computeLiveEffectiveConfig,
   demoteVerifiedTickets,
+  effectiveTicketQaMode,
   formatTargetedReopen,
   getActiveHold,
   getLatestProposal,
@@ -35,10 +46,55 @@ import {
   VerificationGate
 } from './types.js';
 
+function resolveAndValidateWorktreePath(
+  paths: ProjectPaths,
+  rawWorktreePath: string
+): { worktreePath: string; branchName?: string } {
+  const realWorktree = resolveRealOrNormalized(rawWorktreePath);
+  if (!fs.existsSync(realWorktree) || !fs.statSync(realWorktree).isDirectory()) {
+    throw new SecondnatureError(
+      'INVALID_WORKTREE_PATH',
+      `worktreePath "${rawWorktreePath}" does not exist or is not a directory.`,
+      { worktreePath: rawWorktreePath, resolvedPath: realWorktree }
+    );
+  }
+  const realProjectDir = resolveRealOrNormalized(paths.projectDir);
+  if (isPathInsideDir(realWorktree, realProjectDir) || isPathInsideDir(realProjectDir, realWorktree)) {
+    throw new SecondnatureError(
+      'UNSAFE_WORKTREE_PATH',
+      `Refusing worktreePath "${realWorktree}" because it overlaps Secondnature private records at "${realProjectDir}".`,
+      { worktreePath: realWorktree, projectDir: realProjectDir }
+    );
+  }
+  if (paths.dataRoot) {
+    const realDataRoot = resolveRealOrNormalized(paths.dataRoot);
+    if (isPathInsideDir(realWorktree, realDataRoot)) {
+      throw new SecondnatureError(
+        'UNSAFE_WORKTREE_PATH',
+        `Refusing worktreePath "${realWorktree}" because it is inside Secondnature dataRoot "${realDataRoot}".`,
+        { worktreePath: realWorktree, dataRoot: realDataRoot }
+      );
+    }
+  }
+  let branchName: string | undefined;
+  try {
+    const out = execFileSync('git', ['-C', realWorktree, 'rev-parse', '--abbrev-ref', 'HEAD'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore']
+    }).trim();
+    if (out && out !== 'HEAD') {
+      branchName = out;
+    }
+  } catch {}
+  return { worktreePath: realWorktree, ...(branchName ? { branchName } : {}) };
+}
+
 export function ticketClaim(input: TicketClaimInput): Record<string, unknown> {
+  return runWithGitContextCache(() => {
   const workspacePath = assertWorkspaceDir(input.workspacePath);
   const paths = getProjectPaths(workspacePath, input.dataRoot);
   assertNoSensitiveDataInToolInput(input, 'ticket claim');
+  const footprint = measureWorkspaceFootprint(workspacePath);
 
   return withProjectLock(paths, () => {
     const state = requireState(paths);
@@ -150,7 +206,6 @@ export function ticketClaim(input: TicketClaimInput): Record<string, unknown> {
       );
     }
 
-    const footprint = measureWorkspaceFootprint(workspacePath);
     const diskDeltaMb = Math.max(0, Math.round((footprint.diskUsageMb - state.baseline.diskUsageMb) * 100) / 100);
     if (footprint.duplicateRepoDirs.length > 0) {
       throw new SecondnatureError(
@@ -221,10 +276,17 @@ export function ticketClaim(input: TicketClaimInput): Record<string, unknown> {
         );
       }
     } else if (input.role === 'integrator') {
-      if (ticket.status !== 'ACCEPTED') {
+      const qaMode = effectiveTicketQaMode(state);
+      const canClaim =
+        qaMode === 'optional_single_ticket'
+          ? ticket.status === 'ACCEPTED' || ticket.status === 'IN_QA'
+          : ticket.status === 'ACCEPTED';
+      if (!canClaim) {
         throw new SecondnatureError(
           'TICKET_NOT_ACCEPTED',
-          `Integrator can only claim tickets in ACCEPTED status (current: ${ticket.status}).`
+          qaMode === 'optional_single_ticket'
+            ? `Integrator can only claim a single-ticket build in IN_QA or ACCEPTED status (current: ${ticket.status}).`
+            : `Integrator can only claim tickets in ACCEPTED status (current: ${ticket.status}).`
         );
       }
     }
@@ -256,11 +318,18 @@ export function ticketClaim(input: TicketClaimInput): Record<string, unknown> {
       }
     }
 
+    const resolvedWorktree =
+      input.worktreePath !== undefined ? resolveAndValidateWorktreePath(paths, input.worktreePath) : undefined;
+
     if (input.role === 'specialist') {
       if (!ticket.authorWorkerIds.some((id) => canonicalWorkerId(id) === workerKey)) {
         ticket.authorWorkerIds.push(workerId);
       }
       ticket.status = 'IN_PROGRESS';
+      if (resolvedWorktree) {
+        ticket.lastWorktreePath = resolvedWorktree.worktreePath;
+        ticket.lastBranchName = resolvedWorktree.branchName;
+      }
     } else if (input.role === 'integrator') {
       ticket.integratorWorkerIds = ticket.integratorWorkerIds ?? [];
       if (!ticket.integratorWorkerIds.some((id) => canonicalWorkerId(id) === workerKey)) {
@@ -276,6 +345,8 @@ export function ticketClaim(input: TicketClaimInput): Record<string, unknown> {
       ticketId: ticket.id,
       proposalHash: latestProposal.proposalHash,
       parentLeaseId: input.parentLeaseId,
+      ...(resolvedWorktree ? { worktreePath: resolvedWorktree.worktreePath } : {}),
+      ...(resolvedWorktree?.branchName ? { branchName: resolvedWorktree.branchName } : {}),
       depth,
       claimedAt: new Date(nowMs).toISOString(),
       expiresAt: new Date(nowMs + effectiveConfig.structuralLimits.leaseTtlSeconds * 1000).toISOString()
@@ -305,6 +376,7 @@ export function ticketClaim(input: TicketClaimInput): Record<string, unknown> {
         testingTiming: effectiveConfig.testingTiming
       }
     };
+  });
   });
 }
 
@@ -424,6 +496,7 @@ function buildFailureResponse(
 }
 
 export function ticketTransition(input: TicketTransitionInput): Record<string, unknown> {
+  return runWithGitContextCache(() => {
   const workspacePath = assertWorkspaceDir(input.workspacePath);
   const paths = getProjectPaths(workspacePath, input.dataRoot);
   assertNoSensitiveDataInToolInput(input, 'ticket claim');
@@ -721,8 +794,18 @@ export function ticketTransition(input: TicketTransitionInput): Record<string, u
       if (ticket.status !== 'IN_PROGRESS' || ticket.activeLease.role !== 'specialist') {
         throw new SecondnatureError('INVALID_TRANSITION', 'Only an IN_PROGRESS specialist lease can submit to IN_QA.');
       }
+      const resolvedWorktree =
+        input.worktreePath !== undefined ? resolveAndValidateWorktreePath(paths, input.worktreePath) : undefined;
+      const scanRoot = resolvedWorktree?.worktreePath ?? ticket.activeLease.worktreePath ?? workspacePath;
+      if (resolvedWorktree) {
+        ticket.lastWorktreePath = resolvedWorktree.worktreePath;
+        ticket.lastBranchName = resolvedWorktree.branchName;
+      } else if (ticket.activeLease.worktreePath) {
+        ticket.lastWorktreePath = ticket.activeLease.worktreePath;
+        ticket.lastBranchName = ticket.activeLease.branchName;
+      }
       const hygiene = runHygieneScan(
-        workspacePath,
+        scanRoot,
         state.baseline,
         effectiveConfig.commentPolicy,
         effectiveConfig.structuralLimits.maxDiskGrowthMb,
@@ -736,6 +819,9 @@ export function ticketTransition(input: TicketTransitionInput): Record<string, u
       return {
         ticketId: ticket.id,
         status: ticket.status,
+        scannedPath: scanRoot,
+        ...(ticket.lastWorktreePath ? { lastWorktreePath: ticket.lastWorktreePath } : {}),
+        ...(ticket.lastBranchName ? { lastBranchName: ticket.lastBranchName } : {}),
         hygienePreview: hygiene
       };
     }
@@ -752,8 +838,11 @@ export function ticketTransition(input: TicketTransitionInput): Record<string, u
           'Authors and code-writing integrators cannot accept their own ticket.'
         );
       }
+      const resolvedWorktree =
+        input.worktreePath !== undefined ? resolveAndValidateWorktreePath(paths, input.worktreePath) : undefined;
+      const scanRoot = resolvedWorktree?.worktreePath ?? workspacePath;
       const hygiene = runHygieneScan(
-        workspacePath,
+        scanRoot,
         state.baseline,
         effectiveConfig.commentPolicy,
         effectiveConfig.structuralLimits.maxDiskGrowthMb,
@@ -823,11 +912,35 @@ export function ticketTransition(input: TicketTransitionInput): Record<string, u
     }
 
     if (input.targetStatus === 'INTEGRATED') {
-      if (ticket.status !== 'ACCEPTED' || ticket.activeLease.role !== 'integrator') {
+      const qaMode = effectiveTicketQaMode(state);
+      const directSingleTicketQaBypass = qaMode === 'optional_single_ticket' && ticket.status === 'IN_QA';
+      if (
+        (ticket.status !== 'ACCEPTED' && !directSingleTicketQaBypass) ||
+        ticket.activeLease.role !== 'integrator'
+      ) {
         throw new SecondnatureError(
           'INVALID_TRANSITION',
-          'Only an ACCEPTED ticket leased by an integrator can transition to INTEGRATED.'
+          qaMode === 'optional_single_ticket'
+            ? 'Only an IN_QA or ACCEPTED single-ticket build leased by an integrator can transition to INTEGRATED.'
+            : 'Only an ACCEPTED ticket leased by an integrator can transition to INTEGRATED.'
         );
+      }
+      if (directSingleTicketQaBypass) {
+        const hygiene = runHygieneScan(
+          workspacePath,
+          state.baseline,
+          effectiveConfig.commentPolicy,
+          effectiveConfig.structuralLimits.maxDiskGrowthMb,
+          ticket.ownedPaths,
+          true
+        );
+        if (effectiveConfig.commentPolicy === 'none' && hygiene.commentViolations.length > 0) {
+          throw new SecondnatureError(
+            'COMMENT_VIOLATIONS_PRESENT',
+            'Cannot integrate ticket while stray code comments remain in owned source files.',
+            { violations: hygiene.commentViolations.slice(0, 20) }
+          );
+        }
       }
       ticket.integratorWorkerIds = ticket.integratorWorkerIds ?? [];
       if (!ticket.integratorWorkerIds.some((id) => canonicalWorkerId(id) === workerKey)) {
@@ -835,6 +948,8 @@ export function ticketTransition(input: TicketTransitionInput): Record<string, u
       }
       ticket.status = 'INTEGRATED';
       ticket.activeLease = undefined;
+      ticket.lastWorktreePath = undefined;
+      ticket.lastBranchName = undefined;
       ticket.updatedAt = now;
 
       const allIntegrated = state.tickets
@@ -852,6 +967,7 @@ export function ticketTransition(input: TicketTransitionInput): Record<string, u
     }
 
     throw new SecondnatureError('UNSUPPORTED_TRANSITION', `Unsupported target status: ${input.targetStatus}`);
+  });
   });
 }
 

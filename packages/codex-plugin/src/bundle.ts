@@ -125,15 +125,40 @@ function rewriteAgentTemplateLinks(roleMarkdown: string): string {
   return roleMarkdown.replace(/\(\.\.\/(roles|rubrics|templates)\//g, '(skills/secondnature/references/$1/');
 }
 
+const CODEX_ROLE_REASONING_EFFORT: Partial<Record<string, 'low' | 'medium'>> = {
+  'ticket-planner': 'low',
+  integrator: 'low',
+  'discipline-lead': 'low',
+  'ticket-qa': 'medium',
+  researcher: 'medium',
+  'preview-designer': 'medium',
+  'visual-ux-inspector': 'medium'
+};
+
+const CODEX_ONBOARDING_SKILL_CONTENT = [
+  '---',
+  'name: secondnature-setup',
+  'description: First-run setup guide for Secondnature in Codex covering Node.js prerequisites, Full vs Focused modes, MCP approvals, and Browser QA host surfaces.',
+  '---',
+  '',
+  '# Secondnature Setup for Codex',
+  '',
+  '1. **Prerequisite:** Ensure Node.js `>= 22.0.0` is available on `PATH`.',
+  '2. **Choose a mode per request:** **Full** (default) compares two blind plans, builds an isolated interactive preview, runs multi-ticket QA, and uses dual parallel reviewers (`maintainer` + `edge_cases`). **Focused** (explicit opt-in for isolated low-risk fixes) uses a single plan and one fresh non-author dual-lens reviewer (`combined_single`).',
+  '3. **MCP approval profile (18 tools):** All 18 `sn_*` tools declare `openWorldHint: false` and schemas `< 4 KB`. Two read-only (`sn_project_status`, `sn_delivery_receipt`) and seven strictly additive tools (`sn_project_init`, `sn_record_research`, `sn_plan_submit`, `sn_ticket_claim`, `sn_record_tests`, `sn_record_review`, `sn_record_visual_qa`) declare `destructiveHint: false` and auto-approve under `mode = "auto"`. Nine destructive or state-updating tools (`sn_project_reset`, `sn_project_control`, `sn_update_brief`, `sn_plan_finalize`, `sn_ticket_upsert`, `sn_proposal_create`, `sn_proposal_approve`, `sn_ticket_transition`, `sn_verify_delivery`) declare `destructiveHint: true`. For non-interactive `codex exec`, use `--approve-for-me` or `[plugins."secondnature@secondnature".mcp_servers.secondnature]` with `default_tools_approval_mode = "approve"` in Codex `config.toml`.',
+  '4. **Browser QA host surfaces:** Use Codex Desktop built-in `@Browser` (`hostSurface: "desktop_app_browser"`) or host-level MCP outside the shell sandbox (`"host_mcp_browser"`). Sandboxed Codex CLI `workspace-write` blocks Chromium/Playwright launches by OS policy — stop after one probe and record `surface: "UNVERIFIED_VISUAL"` with `hostSurface: "unverified_sandboxed_cli"` and `sandboxBlockedReason`. Store screenshots and `browser-facts.json` in `recordPaths.visualQaDir` (never inside `previewsDir`).',
+  '5. **Optional workspace config:** Add `SECONDNATURE.md` to override `strict` defaults (`commentPolicy`, `testingTiming`, or structural limits).'
+].join('\n') + '\n';
+
 const SKILL_CODEX_NOTES: Record<string, string> = {
   secondnature: [
     '## Codex Host Notes',
     '',
-    '- **Clean non-forked subagents (`fork_turns: "none"`) & concurrency-bounded batching:** On Codex CLI (`0.178.0`), `collaboration.spawn_agent` defaults to `fork_turns: "all"`, which copies the entire parent history into every child and weakens clean-room isolation. ALWAYS pass `fork_turns: "none"` on every `spawn_agent` call, respect active `maxConcurrentWorkers` by emitting up to the available concurrent capacity of independent siblings (`planner-a` + `planner-b`; `final-review-maintainer` + `final-review-edge-cases` + `visual-ux-inspector`) in **one turn** and queuing any remainder in the next wave while preserving `fork_turns: "none"` and exact revision binding, and include exact verbatim `recordPaths` (`brief`, `decisions`, `plan`, `tasks`, `previewsDir`) plus `workspacePath` and active IDs (`briefHash`/`ticketId`/`manifestToken`/`revisionId`, `ownedPaths`) directly in `message` (never just a bare `projectId`) so children never search parent directories or call `sn_project_status` redundantly.',
-    '- **Optional `.codex/agents/secondnature-*.toml` & `workspace-write` inheritance caveat:** Under a `workspace-write` parent session (`codex-cli 0.177.4 / 0.178.0`), custom `.codex/agents/*.toml` files declaring `sandbox_mode = "read-only"` inherit `workspace-write` rather than receiving OS-level read-only enforcement. Enforce read-only discipline on discovery, planning, QA, and review roles through role instructions and workspace diff checks.',
+    '- **Clean non-forked subagents (`fork_turns: "none"`) & single-turn sibling batching:** On Codex CLI, `collaboration.spawn_agent` defaults to `fork_turns: "all"`, which copies the entire parent history into every child and weakens clean-room isolation. ALWAYS pass `fork_turns: "none"` on every `spawn_agent` call, respect active `maxConcurrentWorkers` by emitting up to the available concurrent capacity of independent siblings (`planner-a` + `planner-b`; `final-review-maintainer` + `final-review-edge-cases` + `visual-ux-inspector` in Full mode, or the combined reviewer + `visual-ux-inspector` in Focused mode) in **one turn**, and include exact verbatim `recordPaths` (`brief`, `decisions`, `plan`, `tasks`, `previewsDir`, `visualQaDir`) plus `workspacePath` and active IDs (`briefHash`/`ticketId`/`manifestToken`/`revisionId`, `ownedPaths`) directly in `message` so children never search parent directories or call `sn_project_status` redundantly.',
+    '- **Optional `.codex/agents/secondnature-*.toml` & `workspace-write` inheritance caveat:** Under a `workspace-write` parent session, custom `.codex/agents/*.toml` files declaring `sandbox_mode = "read-only"` inherit `workspace-write` rather than receiving OS-level read-only enforcement. Enforce read-only discipline on discovery, planning, QA, and review roles through role instructions and workspace diff checks.',
     '- **Blind Planner A/B isolation (`collaboration.list_agents`):** Because `collaboration.list_agents` exposes a finished subagent\'s final reply verbatim in `agent_status.completed`, `secondnature-planner-a` and `secondnature-planner-b` must run with `fork_turns: "none"`, submit all architectural content strictly via `sn_plan_submit`, NEVER call `list_agents` or `send_message`, and return ONLY `{ "slot": "A"|"B", "briefHash": "...", "sealed": true }` as their final reply.',
-    '- **MCP annotations & Codex approval policy:** All 14 `sn_*` tools declare `openWorldHint: false`; `sn_project_status` and `sn_delivery_receipt` are strictly read-only (`readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`), `sn_ticket_claim` declares `destructiveHint: false`, and the remaining 11 mutating tools (including `sn_project_init` and `sn_project_control`) declare `destructiveHint: true` (with `sn_ticket_upsert` also declaring `idempotentHint: true`). Interactive Codex (`approval_policy = "on-request"`) prompts before destructive-annotated MCP calls. Under non-interactive `codex exec -s workspace-write -c \'approval_policy="never"\'` without user MCP approval, Codex rejects destructive-annotated `sn_*` calls (`MCP tool call requires approval, but approval policy is never`). Non-interactive runs require either `--approve-for-me` (implies `workspace-write` — never combine with `-s workspace-write`) or adding `[plugins."secondnature@secondnature".mcp_servers.secondnature]` with `default_tools_approval_mode = "approve"` in Codex `config.toml` (covering all 11 mutating `sn_*` tools, not just `sn_project_init`; replace `@secondnature` if using a custom marketplace name). On host denial, stop retrying immediately, do not probe plugin cache files, disclose unavailable external records, approval locks, digest and hygiene checks, and delivery receipts, provide the server-wide approval options above, and end with the mandatory 2-option choice between stopping to enable Secondnature permissions or continuing locally without Secondnature guarantees.',
-    '- **Visual previews & sandboxed browser 1-probe stop rule:** Inspect isolated previews and live running deliverables in the Codex desktop browser (or local system browser fallback under Codex CLI). Under sandboxed `codex exec` where browser launch crashes (`SIGABRT`) or no graphical surface is available, stop after **one** probe (never retry multiple browsers/drivers in a loop), when launching a browser yourself create temporary profiles via `mktemp -d` (honoring `$TMPDIR`, never hardcoded `/private/tmp/...`) with `trap \'rm -rf "$d"\' EXIT`, pass any Turn 1 sandboxed browser failure into Turn 2 so Turn 2 skips a repeat probe only while the sandboxed environment stays unchanged (always re-inspect fresh if resumed in Codex Desktop or with newly available browser access), and record `surface: "UNVERIFIED_VISUAL"` honestly.'
+    '- **MCP annotations & Codex approval policy (18 tools):** All 18 `sn_*` tools declare `openWorldHint: false`. Two read-only (`sn_project_status`, `sn_delivery_receipt`) and 7 strictly additive tools (`sn_project_init`, `sn_record_research`, `sn_plan_submit`, `sn_ticket_claim`, `sn_record_tests`, `sn_record_review`, `sn_record_visual_qa`) declare `destructiveHint: false` and auto-approve under `mode = "auto"`. The 9 destructive/state-resetting tools (`sn_project_reset`, `sn_project_control`, `sn_update_brief`, `sn_plan_finalize`, `sn_ticket_upsert`, `sn_proposal_create`, `sn_proposal_approve`, `sn_ticket_transition`, `sn_verify_delivery`) declare `destructiveHint: true` (with `sn_ticket_upsert` also declaring `idempotentHint: true`). Interactive Codex (`approval_policy = "on-request"`) prompts before destructive-annotated MCP calls. Under non-interactive `codex exec -s workspace-write -c \'approval_policy="never"\'` without user MCP approval, Codex rejects destructive-annotated `sn_*` calls (`MCP tool call requires approval, but approval policy is never`). Non-interactive runs require either `--approve-for-me` (implies `workspace-write` — never combine with `-s workspace-write`) or adding `[plugins."secondnature@secondnature".mcp_servers.secondnature]` with `default_tools_approval_mode = "approve"` in Codex `config.toml` (covering all 9 destructive `sn_*` tools; replace `@secondnature` if using a custom marketplace name). On host denial, stop retrying immediately, do not probe plugin cache files, disclose unavailable external records, approval locks, digest and hygiene checks, and delivery receipts, provide the server-wide approval options above, and end with the mandatory 2-option choice between stopping to enable Secondnature permissions or continuing locally without Secondnature guarantees.',
+    '- **Codex Host-Surface Browser QA Matrix & 1-probe stop rule:** Prefer Codex Desktop built-in `@Browser` (`hostSurface: "desktop_app_browser"`) or host-level browser MCP outside the shell sandbox (`hostSurface: "host_mcp_browser"`). Under sandboxed `codex exec` `workspace-write`, Chromium/Playwright crashes are structural OS sandbox blocks — stop after **one** probe (never retry multiple browsers/drivers in a loop), create any temp browser profiles via `mktemp -d` (honoring `$TMPDIR`, never hardcoded `/private/tmp/...`) with `trap \'rm -rf "$d"\' EXIT`, store captures and `browser-facts.json` strictly in `recordPaths.visualQaDir` (never inside `previewsDir`), pass any Turn 1 sandboxed browser failure into Turn 2 while the sandboxed environment stays unchanged, and record `surface: "UNVERIFIED_VISUAL"` with `hostSurface: "unverified_sandboxed_cli"` and `sandboxBlockedReason` honestly.'
   ].join('\n'),
   'secondnature-research': [
     '## Codex Host Notes',
@@ -178,8 +203,8 @@ function renderCodexRoleMarkdown(role: MethodologyRoleEntry, roleMarkdown: strin
       [
         '## Codex Host Visual Inspection Notes',
         '',
-        '- Inspect the actual running deliverable in the Codex desktop browser (or local system browser fallback under Codex CLI).',
-        '- In headless or sandboxed CLI runs where no graphical surface is available or a browser launch crashes (`SIGABRT`/sandbox denial), stop after **one** probe (or zero only when the orchestrator reported a Turn 1 sandbox crash in the same unchanged environment — always inspect fresh if graphical/browser access is now available, such as after resuming in Codex Desktop), when launching a browser yourself create temporary profiles via `mktemp -d` (honoring `$TMPDIR`, never hardcoded `/private/tmp/...`) with `trap \'rm -rf "$d"\' EXIT`, and record `applicable: true`, `surface: "UNVERIFIED_VISUAL"`, and `false` for uninspected rubric dimensions — never fabricate visual passes.',
+        '- Inspect the actual running deliverable in the Codex desktop browser (`hostSurface: "desktop_app_browser"`) or host-level MCP outside the shell sandbox (`hostSurface: "host_mcp_browser"`).',
+        '- In headless or sandboxed CLI runs where no graphical surface is available or a browser launch crashes (`SIGABRT`/sandbox denial), stop after **one** probe (or zero only when the orchestrator reported a Turn 1 sandbox crash in the same unchanged environment — always inspect fresh if graphical/browser access is now available, such as after resuming in Codex Desktop), when launching a browser yourself create temporary profiles via `mktemp -d` (honoring `$TMPDIR`, never hardcoded `/private/tmp/...`) with `trap \'rm -rf "$d"\' EXIT`, store screenshots and `browser-facts.json` strictly inside `recordPaths.visualQaDir` (never inside `previewsDir`), and record `applicable: true`, `surface: "UNVERIFIED_VISUAL"`, `hostSurface: "unverified_sandboxed_cli"` (with `sandboxBlockedReason`), and `false` for uninspected rubric dimensions — never fabricate visual passes.',
         '- Verified `codex-cli 0.177.4 / 0.178.0` boundary: under a `workspace-write` parent session, `sandbox_mode = "read-only"` inherits `workspace-write`; keep inspection strictly read-only and never leave ad-hoc `checks/` folders or screenshots inside the delivered repository root.'
       ].join('\n')
     );
@@ -195,6 +220,10 @@ function renderRoleAgentToml(role: MethodologyRoleEntry, roleMarkdown: string): 
   ];
   if (role.readOnly) {
     lines.push('sandbox_mode = "read-only"');
+  }
+  const effort = CODEX_ROLE_REASONING_EFFORT[role.id];
+  if (effort) {
+    lines.push(`model_reasoning_effort = "${effort}"`);
   }
   const instructionsBody = `${AGENT_MANAGED_MARKER}\n\n${rewriteAgentTemplateLinks(roleMarkdown.trim())}`;
   lines.push(`developer_instructions = """\n${escapeTomlMultilineString(instructionsBody)}\n"""`);
@@ -396,7 +425,8 @@ function createRootManifest(version: string): PluginManifest {
     mcpServers: './mcp.json',
     extensions: {
       'com.openai': {
-        interface: createInterfaceMetadata()
+        interface: createInterfaceMetadata(),
+        onboardingSkill: './skills/secondnature-setup/SKILL.md'
       }
     }
   };
@@ -493,7 +523,7 @@ export function buildCodexBundle(options: BuildOptions = {}): BuildResult {
   const methodologyDir = path.resolve(options.methodologyDir ?? path.join(repoRoot, 'packages', 'methodology'));
   const assetsDir = path.resolve(options.assetsDir ?? path.join(repoRoot, 'assets'));
   const outputDir = path.resolve(options.outputDir ?? getDefaultBundleOutputDir());
-  const version = options.version ?? pkgMeta.version ?? '0.2.0';
+  const version = options.version ?? pkgMeta.version ?? '1.0.0-rc.1';
   const marketplaceName = normalizeMarketplaceName(options.marketplaceName) ?? MARKETPLACE_DEFAULT_NAME;
 
   const manifestPath = path.join(methodologyDir, 'manifest.json');
@@ -561,6 +591,11 @@ export function buildCodexBundle(options: BuildOptions = {}): BuildResult {
       }
       stagedSkills.push(skill.name);
     }
+
+    const setupSkillDir = path.join(skillsTargetDir, 'secondnature-setup');
+    fs.mkdirSync(setupSkillDir, { recursive: true });
+    fs.writeFileSync(path.join(setupSkillDir, 'SKILL.md'), CODEX_ONBOARDING_SKILL_CONTENT, 'utf8');
+    stagedSkills.push('secondnature-setup');
 
     const referencesRoot = path.join(skillsTargetDir, PLUGIN_NAME, 'references');
     const rolesRefDir = path.join(referencesRoot, 'roles');

@@ -43,16 +43,29 @@ const EXPECTED_TOOLS = [
   'sn_plan_submit',
   'sn_project_control',
   'sn_project_init',
+  'sn_project_reset',
   'sn_project_status',
   'sn_proposal_approve',
   'sn_proposal_create',
   'sn_record_research',
+  'sn_record_review',
+  'sn_record_tests',
+  'sn_record_visual_qa',
   'sn_ticket_claim',
   'sn_ticket_transition',
   'sn_ticket_upsert',
   'sn_update_brief',
   'sn_verify_delivery'
 ];
+const EXPECTED_ADDITIVE_TOOLS = new Set([
+  'sn_project_init',
+  'sn_record_research',
+  'sn_plan_submit',
+  'sn_ticket_claim',
+  'sn_record_tests',
+  'sn_record_review',
+  'sn_record_visual_qa'
+]);
 const EXPECTED_AGENTS = [...EXPECTED_SUBAGENT_ROLE_IDS].map((id) => `${PLUGIN_NAME}-${id}`).sort();
 
 function makeTempRoot(prefix: string): { dir: string; cleanup: () => void } {
@@ -134,7 +147,7 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
     const temp = makeTempRoot('sn-agy-bundle-');
     try {
       const result = buildAntigravityBundle({ outputDir: temp.dir });
-      assert.equal(result.version, '0.2.0');
+      assert.equal(result.version, '1.0.0-rc.1');
       assert.deepEqual(result.skills, [...EXPECTED_SKILL_NAMES]);
       assert.deepEqual(result.agents, EXPECTED_AGENTS);
       assert.equal(result.agents.length, 14);
@@ -153,7 +166,7 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
       assert.equal(pluginJson.$schema, PLUGIN_SCHEMA_URL);
       assert.equal(pluginJson.name, PLUGIN_NAME);
       assert.equal(pluginJson.displayName, 'Secondnature');
-      assert.equal(pluginJson.version, '0.2.0');
+      assert.equal(pluginJson.version, '1.0.0-rc.1');
       assert.equal(pluginJson.logo, PLUGIN_LOGO);
       assert.equal(pluginJson.license, 'MIT');
       assert.equal(pluginJson.homepage, 'https://secondnature.dev');
@@ -297,7 +310,7 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
             assert.equal(tool.annotations.readOnlyHint, false, `${tool.name} readOnlyHint`);
             assert.equal(
               tool.annotations.destructiveHint,
-              tool.name !== 'sn_ticket_claim',
+              !EXPECTED_ADDITIVE_TOOLS.has(tool.name),
               `${tool.name} destructiveHint`
             );
             assert.equal(
@@ -313,7 +326,9 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
         assert.deepEqual(resourceUris, [
           'secondnature://references/preview-shell',
           'secondnature://references/secondnature-config',
-          'secondnature://references/visual-ux-rubric'
+          'secondnature://references/visual-ux-rubric',
+          'ui://secondnature/delivery-receipt',
+          'ui://secondnature/proposal-review'
         ]);
 
         const expectedReferenceFiles: Array<{ uri: string; relPath: string }> = [
@@ -368,6 +383,7 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
           tasks: string;
           receipt: string;
           previewsDir: string;
+          visualQaDir: string;
         };
         assert.deepEqual(initRecordPaths, {
           brief: projectPaths.briefPath,
@@ -375,10 +391,13 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
           plan: projectPaths.planPath,
           tasks: projectPaths.tasksPath,
           receipt: projectPaths.receiptPath,
-          previewsDir: projectPaths.previewsDir
+          previewsDir: projectPaths.previewsDir,
+          visualQaDir: projectPaths.visualQaDir
         });
         assert.equal(fs.existsSync(initRecordPaths.previewsDir), true);
         assert.equal(fs.statSync(initRecordPaths.previewsDir).isDirectory(), true);
+        assert.equal(fs.existsSync(initRecordPaths.visualQaDir), true);
+        assert.equal(fs.statSync(initRecordPaths.visualQaDir).isDirectory(), true);
 
         const initStatus = initParsed.data.status as {
           recordPaths: typeof initRecordPaths;
@@ -412,28 +431,25 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
         assert.equal(revisionId, 'audit');
         assert.deepEqual(changedFiles, ['index.html']);
         const inspection = parseToolResponse(await client.callTool({
-          name: 'sn_verify_delivery',
+          name: 'sn_record_visual_qa',
           arguments: {
             workspacePath: workspaceDir,
-            action: 'record_visual_qa',
             scope,
-            visualQa: {
-              reviewerWorkerId: 'visual-inspector',
-              revisionId,
-              manifestToken,
-              surface: 'UNVERIFIED_VISUAL',
-              applicable: true,
-              rubric: {
-                previewFidelity: false,
-                visualHierarchyLayout: false,
-                typographyContrast: false,
-                realisticContentEdgeLengths: false,
-                completeUiStates: false,
-                responsiveKeyboardAccess: false,
-                responsivenessPlatformFit: false
-              },
-              findings: ['No browser in this stdio test']
-            }
+            reviewerWorkerId: 'visual-inspector',
+            revisionId,
+            manifestToken,
+            surface: 'UNVERIFIED_VISUAL',
+            applicable: true,
+            rubric: {
+              previewFidelity: false,
+              visualHierarchyLayout: false,
+              typographyContrast: false,
+              realisticContentEdgeLengths: false,
+              completeUiStates: false,
+              responsiveKeyboardAccess: false,
+              responsivenessPlatformFit: false
+            },
+            findings: ['No browser in this stdio test']
           }
         }));
         assert.equal(inspection.isError, false);
@@ -918,6 +934,10 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
         assert.ok(skillText.includes('run_command(IsDaemon: true)'), `${skillName} missing daemon start note`);
         assert.ok(skillText.includes('manage_task(Action="kill")'), `${skillName} missing daemon kill note`);
         assert.ok(skillText.includes('maxConcurrentWorkers'), `${skillName} missing maxConcurrentWorkers guidance`);
+        if (skillName === 'secondnature') {
+          assert.ok(skillText.includes('Workspace="branch"'));
+          assert.ok(skillText.includes('worktreePath'));
+        }
       }
       const designSkillText = fs.readFileSync(
         path.join(built.pluginDir, 'skills', 'secondnature-design', 'SKILL.md'),

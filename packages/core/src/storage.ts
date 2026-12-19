@@ -8,11 +8,21 @@ import {
   resolveRealOrNormalized,
   sha256Hex
 } from './hygiene.js';
-import { DEFAULT_STRUCTURAL_LIMITS, HoldReason, ProjectState, SecondnatureError } from './types.js';
+import {
+  AcceptedRunRequestRecord,
+  CURRENT_STATE_SCHEMA_VERSION,
+  DEFAULT_STRUCTURAL_LIMITS,
+  HoldReason,
+  ProjectState,
+  SecondnatureError
+} from './types.js';
 
 const LOCK_TIMEOUT_MS = 5000;
 const LOCK_STALE_MS = 30000;
+const LOCK_INFLIGHT_MS = 2000;
 const LOCK_RETRY_MS = 25;
+const MAX_ACCEPTED_RUN_REQUESTS = 64;
+const WINDOWS_RENAME_RETRY_DELAYS_MS = [10, 20, 40, 60, 80, 90, 100, 100];
 
 export type DataRootSource = 'explicit' | 'SECONDNATURE_DATA_DIR' | 'PLUGIN_DATA' | 'default';
 
@@ -26,7 +36,9 @@ export interface ProjectPaths {
   standaloneReceiptPath: string;
   lockPath: string;
   previewsDir: string;
+  visualQaDir: string;
   runsDir: string;
+  runsIndexPath: string;
   workspacePath?: string;
   dataRoot?: string;
   dataRootSource?: DataRootSource;
@@ -68,7 +80,7 @@ export function assertExternalStoragePaths(
   workspacePath: string,
   dataRootPath: string,
   source: DataRootSource,
-  paths: Pick<ProjectPaths, 'projectDir' | 'previewsDir' | 'runsDir' | 'lockPath' | 'tasksPath'>
+  paths: Pick<ProjectPaths, 'projectDir' | 'previewsDir' | 'visualQaDir' | 'runsDir' | 'lockPath' | 'tasksPath'>
 ): void {
   const gitRoots = findContainingGitRoots(workspacePath);
   const realDataRoot = resolveRealOrNormalized(dataRootPath);
@@ -76,6 +88,7 @@ export function assertExternalStoragePaths(
     { label: 'dataRoot', realPath: realDataRoot },
     { label: 'projectDir', realPath: resolveRealOrNormalized(paths.projectDir) },
     { label: 'previewsDir', realPath: resolveRealOrNormalized(paths.previewsDir) },
+    { label: 'visualQaDir', realPath: resolveRealOrNormalized(paths.visualQaDir) },
     { label: 'runsDir', realPath: resolveRealOrNormalized(paths.runsDir) },
     { label: 'lockPath', realPath: resolveRealOrNormalized(paths.lockPath) },
     { label: 'tasksPath', realPath: resolveRealOrNormalized(paths.tasksPath) }
@@ -124,7 +137,9 @@ export function getProjectPaths(workspacePath: string, dataRoot?: string): Proje
     standaloneReceiptPath: path.join(projectDir, 'standalone-receipt.md'),
     lockPath: path.join(projectDir, '.lock'),
     previewsDir: path.join(projectDir, 'previews'),
+    visualQaDir: path.join(projectDir, 'visual-qa'),
     runsDir: path.join(projectDir, 'runs'),
+    runsIndexPath: path.join(projectDir, 'runs', 'index.json'),
     workspacePath: resolveRealOrNormalized(workspacePath),
     dataRoot: root,
     dataRootSource: source
@@ -148,6 +163,7 @@ export function ensureProjectLayout(paths: ProjectPaths): void {
   assertPathsSafeBeforeWrite(paths);
   fs.mkdirSync(paths.projectDir, { recursive: true });
   fs.mkdirSync(paths.previewsDir, { recursive: true });
+  fs.mkdirSync(paths.visualQaDir, { recursive: true });
 }
 
 export function archiveCurrentRun(paths: ProjectPaths): string {
@@ -205,21 +221,81 @@ export function archiveCurrentRun(paths: ProjectPaths): string {
   return archiveDir;
 }
 
-export function atomicWriteFile(filePath: string, content: string): void {
+function renameWithWindowsRetry(tempPath: string, filePath: string): void {
+  if (process.platform !== 'win32') {
+    fs.renameSync(tempPath, filePath);
+    return;
+  }
+  for (let attempt = 0; attempt <= WINDOWS_RENAME_RETRY_DELAYS_MS.length; attempt += 1) {
+    try {
+      fs.renameSync(tempPath, filePath);
+      return;
+    } catch (error) {
+      const err = error as NodeJS.ErrnoException;
+      const retryable = err.code === 'EPERM' || err.code === 'EBUSY' || err.code === 'EACCES';
+      const delayMs = WINDOWS_RENAME_RETRY_DELAYS_MS[attempt];
+      if (!retryable || delayMs === undefined) {
+        throw error;
+      }
+      sleepSync(delayMs);
+    }
+  }
+}
+
+function fsyncParentDirPosix(dirPath: string): void {
+  if (process.platform === 'win32') {
+    return;
+  }
+  let dirFd: number | undefined;
+  try {
+    dirFd = fs.openSync(dirPath, 'r');
+    fs.fsyncSync(dirFd);
+  } catch (error) {
+    const err = error as NodeJS.ErrnoException;
+    if (
+      err.code !== 'EINVAL' &&
+      err.code !== 'EROFS' &&
+      err.code !== 'EPERM' &&
+      err.code !== 'EISDIR' &&
+      err.code !== 'EBADF'
+    ) {
+      throw error;
+    }
+  } finally {
+    if (dirFd !== undefined) {
+      try {
+        fs.closeSync(dirFd);
+      } catch {}
+    }
+  }
+}
+
+export function atomicWriteFile(
+  filePath: string,
+  content: string,
+  options?: { durable?: boolean; fsyncDir?: boolean }
+): void {
+  const durable = options?.durable ?? true;
+  const fsyncDir = options?.fsyncDir ?? true;
   const dir = path.dirname(filePath);
   fs.mkdirSync(dir, { recursive: true });
   const tempPath = path.join(
     dir,
-    `.${path.basename(filePath)}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2)}.tmp`
+    `.${path.basename(filePath)}.${process.pid}.${Date.now()}.${crypto.randomBytes(8).toString('hex')}.tmp`
   );
   let fd: number | undefined;
   try {
     fd = fs.openSync(tempPath, 'w', 0o600);
     fs.writeSync(fd, content, 0, 'utf8');
-    fs.fsyncSync(fd);
+    if (durable) {
+      fs.fsyncSync(fd);
+    }
     fs.closeSync(fd);
     fd = undefined;
-    fs.renameSync(tempPath, filePath);
+    renameWithWindowsRetry(tempPath, filePath);
+    if (fsyncDir) {
+      fsyncParentDirPosix(dir);
+    }
   } catch (error) {
     if (fd !== undefined) {
       try {
@@ -232,6 +308,40 @@ export function atomicWriteFile(filePath: string, content: string): void {
       }
     } catch {}
     throw error;
+  }
+}
+
+function writeDerivedViewIfChanged(filePath: string, content: string): void {
+  if (fs.existsSync(filePath)) {
+    try {
+      if (fs.readFileSync(filePath, 'utf8') === content) {
+        return;
+      }
+    } catch {}
+  }
+  atomicWriteFile(filePath, content, { durable: false, fsyncDir: false });
+}
+
+interface LockMetadata {
+  ownerToken?: string;
+  pid?: number;
+  hostname?: string;
+  acquiredAt?: string;
+  heartbeatAt?: string;
+}
+
+function parseLockMetadata(raw: string): LockMetadata | undefined {
+  if (!raw.trim()) {
+    return undefined;
+  }
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return undefined;
+    }
+    return parsed as LockMetadata;
+  } catch {
+    return undefined;
   }
 }
 
@@ -251,23 +361,85 @@ function isProcessAlive(pid: number): boolean {
 function tryClearStaleLock(lockPath: string): boolean {
   try {
     const stat = fs.statSync(lockPath);
-    const ageMs = Date.now() - stat.mtimeMs;
     const raw = fs.readFileSync(lockPath, 'utf8');
-    let holderPid = -1;
-    try {
-      const parsed = JSON.parse(raw) as { pid?: number };
-      if (typeof parsed.pid === 'number') {
-        holderPid = parsed.pid;
+    const parsed = parseLockMetadata(raw);
+    const heartbeatMs = parsed?.heartbeatAt ? Date.parse(parsed.heartbeatAt) : Number.NaN;
+    const referenceMs = Number.isFinite(heartbeatMs) ? heartbeatMs : stat.mtimeMs;
+    const ageMs = Date.now() - referenceMs;
+
+    if (!parsed) {
+      if (ageMs < LOCK_INFLIGHT_MS) {
+        return false;
       }
-    } catch {}
-    if (ageMs > LOCK_STALE_MS || (holderPid > 0 && !isProcessAlive(holderPid))) {
-      fs.unlinkSync(lockPath);
+    } else {
+      const holderPid = typeof parsed.pid === 'number' ? parsed.pid : -1;
+      const isSameHost = !parsed.hostname || parsed.hostname === os.hostname();
+      if (isSameHost && holderPid > 0) {
+        if (isProcessAlive(holderPid)) {
+          return false;
+        }
+      } else if (ageMs <= LOCK_STALE_MS) {
+        return false;
+      }
+    }
+
+    let currentRaw: string;
+    try {
+      currentRaw = fs.readFileSync(lockPath, 'utf8');
+    } catch {
       return true;
     }
+    if (currentRaw !== raw) {
+      return false;
+    }
+
+    const tombstone = `${lockPath}.stale.${crypto.randomBytes(6).toString('hex')}`;
+    try {
+      fs.renameSync(lockPath, tombstone);
+    } catch {
+      return false;
+    }
+    try {
+      const movedRaw = fs.readFileSync(tombstone, 'utf8');
+      if (movedRaw !== raw) {
+        try {
+          fs.linkSync(tombstone, lockPath);
+        } catch {}
+        return false;
+      }
+    } catch {}
+    try {
+      fs.unlinkSync(tombstone);
+    } catch {}
+    return true;
   } catch {
     return true;
   }
-  return false;
+}
+
+function releaseOwnedLock(lockPath: string, ownerToken: string): void {
+  try {
+    const raw = fs.readFileSync(lockPath, 'utf8');
+    const parsed = parseLockMetadata(raw);
+    if (parsed?.ownerToken !== ownerToken) {
+      return;
+    }
+    const tombstone = `${lockPath}.release.${crypto.randomBytes(6).toString('hex')}`;
+    fs.renameSync(lockPath, tombstone);
+    try {
+      const movedRaw = fs.readFileSync(tombstone, 'utf8');
+      const movedParsed = parseLockMetadata(movedRaw);
+      if (movedParsed?.ownerToken !== ownerToken) {
+        try {
+          fs.linkSync(tombstone, lockPath);
+        } catch {}
+        return;
+      }
+    } catch {}
+    try {
+      fs.unlinkSync(tombstone);
+    } catch {}
+  } catch {}
 }
 
 function sleepSync(ms: number): void {
@@ -279,14 +451,23 @@ export function withProjectLock<T>(paths: ProjectPaths, fn: () => T): T {
   assertPathsSafeBeforeWrite(paths);
   fs.mkdirSync(paths.projectDir, { recursive: true });
   const deadline = Date.now() + LOCK_TIMEOUT_MS;
+  const ownerToken = crypto.randomUUID();
+  const hostname = os.hostname();
   let acquired = false;
 
   while (Date.now() < deadline) {
     try {
+      const nowIso = new Date().toISOString();
       const fd = fs.openSync(paths.lockPath, 'wx', 0o600);
       fs.writeSync(
         fd,
-        JSON.stringify({ pid: process.pid, acquiredAt: new Date().toISOString() }),
+        JSON.stringify({
+          ownerToken,
+          pid: process.pid,
+          hostname,
+          acquiredAt: nowIso,
+          heartbeatAt: nowIso
+        }),
         0,
         'utf8'
       );
@@ -315,9 +496,7 @@ export function withProjectLock<T>(paths: ProjectPaths, fn: () => T): T {
   try {
     return fn();
   } finally {
-    try {
-      fs.unlinkSync(paths.lockPath);
-    } catch {}
+    releaseOwnedLock(paths.lockPath, ownerToken);
   }
 }
 
@@ -545,51 +724,77 @@ const HOLD_PHASES = new Set<HoldReason>([
   'CHANGE_REVIEW'
 ]);
 
+function migrateProjectState(raw: Record<string, unknown>, tasksPath: string): ProjectState {
+  if (raw.schemaVersion !== undefined) {
+    if (
+      typeof raw.schemaVersion !== 'number' ||
+      !Number.isInteger(raw.schemaVersion) ||
+      raw.schemaVersion < 1 ||
+      raw.schemaVersion > CURRENT_STATE_SCHEMA_VERSION
+    ) {
+      throw new SecondnatureError(
+        'UNSUPPORTED_SCHEMA_VERSION',
+        `Unsupported Secondnature state schemaVersion (${String(raw.schemaVersion)}); this engine supports version ${CURRENT_STATE_SCHEMA_VERSION}. State file was left untouched.`,
+        {
+          tasksPath,
+          foundSchemaVersion: raw.schemaVersion,
+          supportedSchemaVersion: CURRENT_STATE_SCHEMA_VERSION
+        }
+      );
+    }
+  }
+  const parsed = raw as unknown as ProjectState;
+  parsed.schemaVersion = CURRENT_STATE_SCHEMA_VERSION;
+  parsed.stateEpoch = typeof parsed.stateEpoch === 'number' && Number.isInteger(parsed.stateEpoch) ? parsed.stateEpoch : 0;
+  parsed.strictCriterionCoverage = parsed.strictCriterionCoverage === true;
+  parsed.totalProjectReopens = parsed.totalProjectReopens ?? 0;
+  parsed.totalQaRejections = parsed.totalQaRejections ?? 0;
+  parsed.workflowMode = parsed.workflowMode ?? 'full';
+  parsed.finalReviews = parsed.finalReviews ?? {};
+  if (!parsed.runId) {
+    parsed.runId = `legacy_${sha256Hex(`${parsed.projectId}:${parsed.createdAt}`).slice(0, 16)}`;
+  }
+  if (parsed.manifestSequence === undefined) {
+    parsed.manifestSequence = parsed.deliveryManifest ? 1 : 0;
+  }
+  if (!parsed.holdState && HOLD_PHASES.has(parsed.phase as HoldReason)) {
+    parsed.holdState = {
+      reason: parsed.phase as HoldReason,
+      setAt: parsed.updatedAt ?? parsed.createdAt,
+      priorPhase: 'IMPLEMENTING'
+    };
+  }
+  if (parsed.config && !parsed.config.profile) {
+    if (parsed.config.commentPolicy === 'none' && parsed.config.testingTiming === 'end_of_initial_phase') {
+      parsed.config.profile = 'strict';
+    } else if (parsed.config.commentPolicy === 'allowed' && parsed.config.testingTiming === 'continuous') {
+      parsed.config.profile = 'adaptive';
+    } else {
+      parsed.config.profile = 'custom';
+    }
+  }
+  if (parsed.config?.structuralLimits && parsed.config.structuralLimits.maxProjectReopens === undefined) {
+    parsed.config.structuralLimits.maxProjectReopens = DEFAULT_STRUCTURAL_LIMITS.maxProjectReopens;
+  }
+  if (Array.isArray(parsed.tickets)) {
+    for (const ticket of parsed.tickets) {
+      ticket.issueAttempts = ticket.issueAttempts ?? {};
+      ticket.integratorWorkerIds = ticket.integratorWorkerIds ?? [];
+      ticket.qaWorkerIds =
+        ticket.qaWorkerIds ?? (ticket.lastQaWorkerId ? [ticket.lastQaWorkerId] : []);
+    }
+  }
+  return parsed;
+}
+
 export function loadProjectState(paths: ProjectPaths): ProjectState | undefined {
   if (!fs.existsSync(paths.tasksPath)) {
     return undefined;
   }
   const raw = fs.readFileSync(paths.tasksPath, 'utf8');
+  let parsed: unknown;
   try {
-    const parsed = JSON.parse(raw) as ProjectState;
-    parsed.totalProjectReopens = parsed.totalProjectReopens ?? 0;
-    parsed.totalQaRejections = parsed.totalQaRejections ?? 0;
-    parsed.workflowMode = parsed.workflowMode ?? 'full';
-    parsed.finalReviews = parsed.finalReviews ?? {};
-    if (!parsed.runId) {
-      parsed.runId = `legacy_${sha256Hex(`${parsed.projectId}:${parsed.createdAt}`).slice(0, 16)}`;
-    }
-    if (parsed.manifestSequence === undefined) {
-      parsed.manifestSequence = parsed.deliveryManifest ? 1 : 0;
-    }
-    if (!parsed.holdState && HOLD_PHASES.has(parsed.phase as HoldReason)) {
-      parsed.holdState = {
-        reason: parsed.phase as HoldReason,
-        setAt: parsed.updatedAt ?? parsed.createdAt,
-        priorPhase: 'IMPLEMENTING'
-      };
-    }
-    if (parsed.config && !parsed.config.profile) {
-      if (parsed.config.commentPolicy === 'none' && parsed.config.testingTiming === 'end_of_initial_phase') {
-        parsed.config.profile = 'strict';
-      } else if (parsed.config.commentPolicy === 'allowed' && parsed.config.testingTiming === 'continuous') {
-        parsed.config.profile = 'adaptive';
-      } else {
-        parsed.config.profile = 'custom';
-      }
-    }
-    if (parsed.config?.structuralLimits && parsed.config.structuralLimits.maxProjectReopens === undefined) {
-      parsed.config.structuralLimits.maxProjectReopens = DEFAULT_STRUCTURAL_LIMITS.maxProjectReopens;
-    }
-    if (Array.isArray(parsed.tickets)) {
-      for (const ticket of parsed.tickets) {
-        ticket.issueAttempts = ticket.issueAttempts ?? {};
-        ticket.integratorWorkerIds = ticket.integratorWorkerIds ?? [];
-        ticket.qaWorkerIds =
-          ticket.qaWorkerIds ?? (ticket.lastQaWorkerId ? [ticket.lastQaWorkerId] : []);
-      }
-    }
-    return parsed;
+    parsed = JSON.parse(raw);
   } catch (error) {
     throw new SecondnatureError(
       'CORRUPT_STATE',
@@ -597,15 +802,85 @@ export function loadProjectState(paths: ProjectPaths): ProjectState | undefined 
       { tasksPath: paths.tasksPath, cause: error instanceof Error ? error.message : String(error) }
     );
   }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new SecondnatureError(
+      'CORRUPT_STATE',
+      'Secondnature tasks.json state file must contain a JSON object.',
+      { tasksPath: paths.tasksPath }
+    );
+  }
+  return migrateProjectState(parsed as Record<string, unknown>, paths.tasksPath);
 }
 
 export function saveProjectState(paths: ProjectPaths, state: ProjectState): void {
   ensureProjectLayout(paths);
+  const expectedEpoch =
+    typeof state.stateEpoch === 'number' && Number.isInteger(state.stateEpoch) && state.stateEpoch >= 0
+      ? state.stateEpoch
+      : 0;
+  if (fs.existsSync(paths.tasksPath)) {
+    const existing = JSON.parse(fs.readFileSync(paths.tasksPath, 'utf8')) as { runId?: string; stateEpoch?: number };
+    if (existing && typeof existing === 'object' && existing.runId && state.runId && existing.runId === state.runId) {
+      const diskEpoch =
+        typeof existing.stateEpoch === 'number' && Number.isInteger(existing.stateEpoch) && existing.stateEpoch >= 0
+          ? existing.stateEpoch
+          : 0;
+      if (diskEpoch !== expectedEpoch) {
+        throw new SecondnatureError(
+          'STATE_EPOCH_CONFLICT',
+          'Refusing to overwrite newer Secondnature project state; reload current state and retry.',
+          {
+            tasksPath: paths.tasksPath,
+            expectedEpoch,
+            actualEpoch: diskEpoch
+          }
+        );
+      }
+    }
+  }
+  state.stateEpoch = expectedEpoch + 1;
   state.updatedAt = new Date().toISOString();
-  atomicWriteFile(paths.tasksPath, `${JSON.stringify(state, null, 2)}\n`);
-  atomicWriteFile(paths.briefPath, renderBriefMarkdown(state));
-  atomicWriteFile(paths.decisionsPath, renderDecisionsMarkdown(state));
-  atomicWriteFile(paths.planPath, renderPlanMarkdown(state));
+  atomicWriteFile(paths.tasksPath, `${JSON.stringify(state, null, 2)}\n`, { durable: true, fsyncDir: false });
+  writeDerivedViewIfChanged(paths.briefPath, renderBriefMarkdown(state));
+  writeDerivedViewIfChanged(paths.decisionsPath, renderDecisionsMarkdown(state));
+  writeDerivedViewIfChanged(paths.planPath, renderPlanMarkdown(state));
+  fsyncParentDirPosix(paths.projectDir);
+}
+
+export function loadAcceptedRunRequests(paths: ProjectPaths): AcceptedRunRequestRecord[] {
+  if (!fs.existsSync(paths.runsIndexPath)) {
+    return [];
+  }
+  try {
+    const parsed = JSON.parse(fs.readFileSync(paths.runsIndexPath, 'utf8')) as {
+      acceptedRunRequests?: unknown;
+    };
+    if (!parsed || !Array.isArray(parsed.acceptedRunRequests)) {
+      return [];
+    }
+    return parsed.acceptedRunRequests.filter(
+      (entry): entry is AcceptedRunRequestRecord =>
+        Boolean(entry) &&
+        typeof entry === 'object' &&
+        typeof (entry as AcceptedRunRequestRecord).runRequestId === 'string' &&
+        typeof (entry as AcceptedRunRequestRecord).runId === 'string' &&
+        typeof (entry as AcceptedRunRequestRecord).fingerprint === 'string'
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function recordAcceptedRunRequest(paths: ProjectPaths, record: AcceptedRunRequestRecord): void {
+  ensureProjectLayout(paths);
+  const existing = loadAcceptedRunRequests(paths).filter(
+    (entry) => entry.runRequestId !== record.runRequestId
+  );
+  const next = [...existing, record].slice(-MAX_ACCEPTED_RUN_REQUESTS);
+  atomicWriteFile(
+    paths.runsIndexPath,
+    `${JSON.stringify({ schemaVersion: 1, acceptedRunRequests: next }, null, 2)}\n`
+  );
 }
 
 export function saveReceiptMarkdown(paths: ProjectPaths, markdown: string): void {

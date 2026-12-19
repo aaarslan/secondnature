@@ -794,11 +794,13 @@ export function sha256Hex(input: string | Buffer): string {
   return crypto.createHash('sha256').update(input).digest('hex');
 }
 
-export function measureWorkspaceFootprint(workspacePath: string): {
+export interface WorkspaceFootprint {
   diskUsageMb: number;
   duplicateRepoDirs: string[];
   sourceFiles: string[];
-} {
+}
+
+export function measureWorkspaceFootprint(workspacePath: string): WorkspaceFootprint {
   let totalBytes = 0;
   const duplicateRepoDirs: string[] = [];
   const sourceFiles: string[] = [];
@@ -891,6 +893,21 @@ export function resolveRealOrNormalized(targetPath: string, depth = 0): string {
     });
   }
   const resolved = path.resolve(targetPath);
+  if (depth === 0) {
+    try {
+      return realpathNativeSafe(resolved);
+    } catch (error) {
+      const err = error as NodeJS.ErrnoException;
+      if (err.code === 'ELOOP') {
+        throw new SecondnatureError('SYMLINK_LOOP', 'Too many symbolic links encountered while resolving path.', {
+          targetPath
+        });
+      }
+      if (err.code !== 'ENOENT' && err.code !== 'ENOTDIR') {
+        throw error;
+      }
+    }
+  }
   const parsed = path.parse(resolved);
   const segments = resolved.slice(parsed.root.length).split(path.sep).filter((segment) => segment.length > 0);
   let current = parsed.root;
@@ -958,12 +975,12 @@ function findAncestorGitMarker(startDir: string): string | undefined {
   }
 }
 
-function runGitDetailed(cwd: string, args: string[]): GitExecResult {
+function runGitDetailed(cwd: string, args: string[], maxBuffer = 16 * 1024 * 1024): GitExecResult {
   try {
     const stdout = execFileSync('git', args, {
       cwd,
       encoding: 'utf8',
-      maxBuffer: 16 * 1024 * 1024,
+      maxBuffer,
       stdio: ['ignore', 'pipe', 'pipe']
     });
     return { ok: true, stdout, stderr: '' };
@@ -995,8 +1012,8 @@ function runGitDetailed(cwd: string, args: string[]): GitExecResult {
   }
 }
 
-function runGitRaw(workspacePath: string, args: string[]): string | undefined {
-  const res = runGitDetailed(workspacePath, args);
+function runGitRaw(workspacePath: string, args: string[], maxBuffer?: number): string | undefined {
+  const res = runGitDetailed(workspacePath, args, maxBuffer);
   return res.ok ? res.stdout : undefined;
 }
 
@@ -1005,8 +1022,57 @@ function runGitReadOnly(workspacePath: string, args: string[]): string | undefin
   return raw === undefined ? undefined : raw.trim();
 }
 
-function getGitRepoContext(workspacePath: string, strict: boolean): GitRepoContext {
-  const realWorkspace = resolveRealOrNormalized(workspacePath);
+interface GitRequestCache {
+  repoContexts: Map<string, GitRepoContext>;
+  porcelainStatus: Map<string, string>;
+}
+
+let activeGitContextCache: GitRequestCache | undefined;
+
+export function runWithGitContextCache<T>(fn: () => T): T {
+  if (activeGitContextCache) {
+    return fn();
+  }
+  activeGitContextCache = {
+    repoContexts: new Map<string, GitRepoContext>(),
+    porcelainStatus: new Map<string, string>()
+  };
+  try {
+    return fn();
+  } finally {
+    activeGitContextCache = undefined;
+  }
+}
+
+function runGitPorcelainStatusDetailed(gitTopLevel: string): GitExecResult {
+  const cached = activeGitContextCache?.porcelainStatus.get(gitTopLevel);
+  if (cached !== undefined) {
+    return { ok: true, stdout: cached, stderr: '' };
+  }
+  const res = runGitDetailed(gitTopLevel, [
+    '-c',
+    'core.quotepath=false',
+    'status',
+    '--porcelain=v1',
+    '-z',
+    '-uall'
+  ]);
+  if (res.ok) {
+    activeGitContextCache?.porcelainStatus.set(gitTopLevel, res.stdout);
+  }
+  return res;
+}
+
+function runGitPorcelainStatus(gitTopLevel: string): string {
+  const res = runGitPorcelainStatusDetailed(gitTopLevel);
+  return res.ok ? res.stdout : '';
+}
+
+function getGitRepoContextFallback(
+  realWorkspace: string,
+  strict: boolean,
+  store: (ctx: GitRepoContext) => GitRepoContext
+): GitRepoContext {
   const ancestorGitRoot = findAncestorGitMarker(realWorkspace);
   const insideRes = runGitDetailed(realWorkspace, ['rev-parse', '--is-inside-work-tree']);
 
@@ -1021,17 +1087,17 @@ function getGitRepoContext(workspacePath: string, strict: boolean): GitRepoConte
     }
     if (ancestorGitRoot !== undefined) {
       const realAncestor = resolveRealOrNormalized(ancestorGitRoot);
-      return {
+      return store({
         isGitRepo: false,
         topLevel: realAncestor,
         relPrefix: path.relative(realAncestor, realWorkspace).replace(/\\/g, '/')
-      };
+      });
     }
-    return { isGitRepo: false, relPrefix: '' };
+    return store({ isGitRepo: false, relPrefix: '' });
   }
 
   if (insideRes.stdout.trim() !== 'true') {
-    return { isGitRepo: false, relPrefix: '' };
+    return store({ isGitRepo: false, relPrefix: '' });
   }
 
   const topRes = runGitDetailed(realWorkspace, ['rev-parse', '--show-toplevel']);
@@ -1043,7 +1109,7 @@ function getGitRepoContext(workspacePath: string, strict: boolean): GitRepoConte
         { workspacePath: realWorkspace }
       );
     }
-    return { isGitRepo: false, relPrefix: '' };
+    return store({ isGitRepo: false, relPrefix: '' });
   }
 
   const topLevel = resolveRealOrNormalized(topRes.stdout.trim());
@@ -1059,13 +1125,101 @@ function getGitRepoContext(workspacePath: string, strict: boolean): GitRepoConte
       ? resolveRealOrNormalized(path.resolve(realWorkspace, gitCommonRes.stdout.trim()))
       : undefined;
 
-  return {
+  return store({
     isGitRepo: true,
     topLevel,
     relPrefix: relPrefix === '.' ? '' : relPrefix,
     gitDir,
     gitCommonDir
+  });
+}
+
+function getGitRepoContext(workspacePath: string, strict: boolean): GitRepoContext {
+  const realWorkspace = resolveRealOrNormalized(workspacePath);
+  const cacheKey = `${realWorkspace}\x00${strict ? '1' : '0'}`;
+  const cached = activeGitContextCache?.repoContexts.get(cacheKey);
+  if (cached) {
+    return cached;
+  }
+  const store = (ctx: GitRepoContext): GitRepoContext => {
+    if (activeGitContextCache) {
+      activeGitContextCache.repoContexts.set(cacheKey, ctx);
+      if (ctx.isGitRepo || strict) {
+        activeGitContextCache.repoContexts.set(`${realWorkspace}\x000`, ctx);
+        activeGitContextCache.repoContexts.set(`${realWorkspace}\x001`, ctx);
+      }
+    }
+    return ctx;
   };
+  const ancestorGitRoot = findAncestorGitMarker(realWorkspace);
+  const combinedRes = runGitDetailed(realWorkspace, [
+    'rev-parse',
+    '--is-inside-work-tree',
+    '--show-toplevel',
+    '--git-dir',
+    '--git-common-dir'
+  ]);
+
+  if (!combinedRes.ok) {
+    if (combinedRes.stdout.trim() === 'false' && /must be run in a work tree/i.test(combinedRes.stderr)) {
+      return store({ isGitRepo: false, relPrefix: '' });
+    }
+    const notRepo = /not a git repository/i.test(combinedRes.stderr);
+    if (strict && (ancestorGitRoot !== undefined || (!notRepo && combinedRes.code !== 'ENOENT'))) {
+      throw new SecondnatureError(
+        'SNAPSHOT_FAILED',
+        `Failed to inspect Git repository state for workspace: ${combinedRes.stderr.trim() || combinedRes.code || 'git command failed'}`,
+        { workspacePath: realWorkspace, ancestorGitRoot: ancestorGitRoot ?? null }
+      );
+    }
+    if (ancestorGitRoot !== undefined) {
+      const realAncestor = resolveRealOrNormalized(ancestorGitRoot);
+      return store({
+        isGitRepo: false,
+        topLevel: realAncestor,
+        relPrefix: path.relative(realAncestor, realWorkspace).replace(/\\/g, '/')
+      });
+    }
+    return store({ isGitRepo: false, relPrefix: '' });
+  }
+
+  const lines = combinedRes.stdout.replace(/\r?\n$/, '').split(/\r?\n/);
+  if (lines.length !== 4) {
+    return getGitRepoContextFallback(realWorkspace, strict, store);
+  }
+  if (lines[0]?.trim() !== 'true') {
+    return store({ isGitRepo: false, relPrefix: '' });
+  }
+  const topRaw = lines[1]?.trim();
+  if (!topRaw) {
+    if (strict) {
+      throw new SecondnatureError(
+        'SNAPSHOT_FAILED',
+        'Failed to resolve Git worktree root: empty --show-toplevel',
+        { workspacePath: realWorkspace }
+      );
+    }
+    return store({ isGitRepo: false, relPrefix: '' });
+  }
+
+  const topLevel = resolveRealOrNormalized(topRaw);
+  const relPrefix = path.relative(topLevel, realWorkspace).replace(/\\/g, '/');
+  const gitDirRaw = lines[2]?.trim();
+  const gitCommonRaw = lines[3]?.trim();
+  const gitDir = gitDirRaw
+    ? resolveRealOrNormalized(path.resolve(realWorkspace, gitDirRaw))
+    : undefined;
+  const gitCommonDir = gitCommonRaw
+    ? resolveRealOrNormalized(path.resolve(realWorkspace, gitCommonRaw))
+    : undefined;
+
+  return store({
+    isGitRepo: true,
+    topLevel,
+    relPrefix: relPrefix === '.' ? '' : relPrefix,
+    gitDir,
+    gitCommonDir
+  });
 }
 
 export function findContainingGitRoots(workspacePath: string): {
@@ -1139,6 +1293,10 @@ function toGitRelativePath(workspaceRelPath: string, relPrefix: string): string 
   return `${relPrefix}/${normalized}`;
 }
 
+function hashFileLines(text: string): string[] {
+  return text.split(/\r?\n/).map((line) => sha256Hex(line).slice(0, 16));
+}
+
 export function captureGitBaseline(workspacePath: string): GitBaseline {
   const footprint = measureWorkspaceFootprint(workspacePath);
   const gitCtx = getGitRepoContext(workspacePath, false);
@@ -1152,10 +1310,9 @@ export function captureGitBaseline(workspacePath: string): GitBaseline {
   }
 
   const headCommit = runGitReadOnly(gitCtx.topLevel, ['rev-parse', '--verify', '--quiet', 'HEAD']);
-  const statusOutput =
-    runGitRaw(gitCtx.topLevel, ['-c', 'core.quotepath=false', 'status', '--porcelain=v1', '-z', '-uall']) ?? '';
+  const statusOutput = runGitPorcelainStatus(gitCtx.topLevel);
   const dirtyFiles: Record<string, string> = {};
-  const dirtyFileContents: Record<string, string> = {};
+  const dirtyFileLineHashes: Record<string, string[]> = {};
 
   for (const gitRel of parsePorcelainZ(statusOutput)) {
     const full = path.join(gitCtx.topLevel, gitRel);
@@ -1165,7 +1322,7 @@ export function captureGitBaseline(workspacePath: string): GitBaseline {
         const buf = fs.readFileSync(full);
         dirtyFiles[gitRel] = sha256Hex(buf);
         if (!headCommit && stat.size <= 512 * 1024 && isScannableExtension(path.extname(full).toLowerCase())) {
-          dirtyFileContents[gitRel] = buf.toString('utf8');
+          dirtyFileLineHashes[gitRel] = hashFileLines(buf.toString('utf8'));
         }
       } else {
         dirtyFiles[gitRel] = 'deleted';
@@ -1179,7 +1336,7 @@ export function captureGitBaseline(workspacePath: string): GitBaseline {
     isGitRepo: true,
     headCommit,
     dirtyFiles,
-    ...(Object.keys(dirtyFileContents).length > 0 ? { dirtyFileContents } : {}),
+    ...(Object.keys(dirtyFileLineHashes).length > 0 ? { dirtyFileLineHashes } : {}),
     diskUsageMb: footprint.diskUsageMb,
     capturedAt: new Date().toISOString()
   };
@@ -1200,8 +1357,7 @@ function getModifiedWorkspaceFiles(workspacePath: string, baseline: GitBaseline)
       changed.add(wsRel);
     }
   };
-  const statusOutput =
-    runGitRaw(gitCtx.topLevel, ['-c', 'core.quotepath=false', 'status', '--porcelain=v1', '-z', '-uall']) ?? '';
+  const statusOutput = runGitPorcelainStatus(gitCtx.topLevel);
   for (const gitRel of parsePorcelainZ(statusOutput)) {
     const full = path.join(gitCtx.topLevel, gitRel);
     try {
@@ -1268,9 +1424,7 @@ function resolveDiffBaseRef(gitTopLevel: string, baseline: GitBaseline): string 
   return undefined;
 }
 
-function computeAddedLineNumbersFromContent(baselineText: string, currentText: string): Set<number> | undefined {
-  const oldLines = baselineText.split(/\r?\n/);
-  const newLines = currentText.split(/\r?\n/);
+function computeAddedLineNumbersFromLines(oldLines: string[], newLines: string[]): Set<number> | undefined {
   if (oldLines.length * newLines.length > 2_000_000) {
     return undefined;
   }
@@ -1348,13 +1502,22 @@ function getAddedLineNumbersForFile(
     if (!(gitRel in baseline.dirtyFiles)) {
       return undefined;
     }
+    const baselineLineHashes = baseline.dirtyFileLineHashes?.[gitRel];
+    if (baselineLineHashes !== undefined) {
+      try {
+        const currentContent = fs.readFileSync(path.join(gitCtx.topLevel, gitRel), 'utf8');
+        return computeAddedLineNumbersFromLines(baselineLineHashes, hashFileLines(currentContent));
+      } catch {
+        return undefined;
+      }
+    }
     const baselineContent = baseline.dirtyFileContents?.[gitRel];
     if (baselineContent === undefined) {
       return undefined;
     }
     try {
       const currentContent = fs.readFileSync(path.join(gitCtx.topLevel, gitRel), 'utf8');
-      return computeAddedLineNumbersFromContent(baselineContent, currentContent);
+      return computeAddedLineNumbersFromLines(baselineContent.split(/\r?\n/), currentContent.split(/\r?\n/));
     } catch {
       return undefined;
     }
@@ -1375,28 +1538,750 @@ function getAddedLineNumbersForFile(
   return parseUnifiedZeroAddedLines(diffOutput);
 }
 
+const DIFF_BATCH_SIZE = 100;
+
+interface BatchedDiffEntry {
+  addedLines: Array<{ line: number; text: string }>;
+  removedLines: string[];
+}
+
+interface BatchedDiffResult {
+  ok: boolean;
+  inBase: Set<string>;
+  tracked: Set<string>;
+  diffs: Map<string, BatchedDiffEntry>;
+  failedPath?: string;
+}
+
+function unescapeGitQuotedToken(input: string, start: number): { value: string; nextIndex: number } | undefined {
+  if (input[start] !== '"') {
+    return undefined;
+  }
+  const bytes: number[] = [];
+  let i = start + 1;
+  while (i < input.length) {
+    const ch = input[i];
+    if (ch === '"') {
+      return { value: Buffer.from(bytes).toString('utf8'), nextIndex: i + 1 };
+    }
+    if (ch === '\\') {
+      const next = input[i + 1];
+      if (next === undefined) {
+        return undefined;
+      }
+      if (next === 'n') {
+        bytes.push(0x0a);
+        i += 2;
+      } else if (next === 'r') {
+        bytes.push(0x0d);
+        i += 2;
+      } else if (next === 't') {
+        bytes.push(0x09);
+        i += 2;
+      } else if (next === 'a') {
+        bytes.push(0x07);
+        i += 2;
+      } else if (next === 'b') {
+        bytes.push(0x08);
+        i += 2;
+      } else if (next === 'f') {
+        bytes.push(0x0c);
+        i += 2;
+      } else if (next === 'v') {
+        bytes.push(0x0b);
+        i += 2;
+      } else if (next === '\\' || next === '"') {
+        bytes.push(next.charCodeAt(0));
+        i += 2;
+      } else if (/^[0-7]{3}$/.test(input.slice(i + 1, i + 4))) {
+        bytes.push(Number.parseInt(input.slice(i + 1, i + 4), 8));
+        i += 4;
+      } else {
+        bytes.push(...Buffer.from(next, 'utf8'));
+        i += 2;
+      }
+      continue;
+    }
+    bytes.push(...Buffer.from(ch ?? '', 'utf8'));
+    i += 1;
+  }
+  return undefined;
+}
+
+function parseDiffGitHeaderPath(rest: string): string | undefined {
+  if (!rest.startsWith('"')) {
+    const k = (rest.length - 5) / 2;
+    if (!Number.isInteger(k) || k <= 0) {
+      return undefined;
+    }
+    if (!rest.startsWith('a/') || rest.slice(2 + k, 5 + k) !== ' b/') {
+      return undefined;
+    }
+    const pA = rest.slice(2, 2 + k);
+    const pB = rest.slice(5 + k);
+    return pA === pB ? pA : undefined;
+  }
+  const first = unescapeGitQuotedToken(rest, 0);
+  if (!first || rest[first.nextIndex] !== ' ') {
+    return undefined;
+  }
+  const second = unescapeGitQuotedToken(rest, first.nextIndex + 1);
+  if (!second || second.nextIndex !== rest.length) {
+    return undefined;
+  }
+  if (!first.value.startsWith('a/') || !second.value.startsWith('b/')) {
+    return undefined;
+  }
+  const pA = first.value.slice(2);
+  const pB = second.value.slice(2);
+  return pA === pB ? pA : undefined;
+}
+
+function runPerFileDiffFallback(
+  gitTopLevel: string,
+  baseRef: string,
+  targets: string[],
+  diffs: Map<string, BatchedDiffEntry>
+): string | undefined {
+  for (const gitRel of targets) {
+    const single = runGitDetailed(gitTopLevel, [
+      '-c',
+      'core.quotepath=false',
+      'diff',
+      '--unified=0',
+      '--no-renames',
+      '--no-ext-diff',
+      baseRef,
+      '--',
+      gitRel
+    ]);
+    if (!single.ok) {
+      return gitRel;
+    }
+    diffs.set(gitRel, parseUnifiedZeroDiffLines(single.stdout));
+  }
+  return undefined;
+}
+
+function batchUnifiedZeroDiffs(
+  gitTopLevel: string,
+  baseRef: string,
+  rawGitRels: string[],
+  options: { requireTracked: boolean }
+): BatchedDiffResult {
+  const uniquePaths = [...new Set(rawGitRels.map((p) => p.replace(/\\/g, '/')))].filter(Boolean);
+  const inBase = new Set<string>();
+  const tracked = new Set<string>();
+  const diffs = new Map<string, BatchedDiffEntry>();
+
+  if (uniquePaths.length === 0) {
+    return { ok: true, inBase, tracked, diffs };
+  }
+
+  for (let offset = 0; offset < uniquePaths.length; offset += DIFF_BATCH_SIZE) {
+    const batch = uniquePaths.slice(offset, offset + DIFF_BATCH_SIZE);
+    const batchSet = new Set(batch);
+    const lsTreeRes = runGitDetailed(gitTopLevel, [
+      '-c',
+      'core.quotepath=false',
+      'ls-tree',
+      '-r',
+      '--name-only',
+      '-z',
+      baseRef,
+      '--',
+      ...batch
+    ]);
+    if (!lsTreeRes.ok) {
+      return { ok: false, inBase, tracked, diffs, failedPath: batch[0] };
+    }
+    const batchInBase: string[] = [];
+    for (const raw of lsTreeRes.stdout.split('\0')) {
+      const entry = raw.replace(/\\/g, '/');
+      if (entry && batchSet.has(entry)) {
+        inBase.add(entry);
+        batchInBase.push(entry);
+      }
+    }
+    if (batchInBase.length === 0) {
+      continue;
+    }
+
+    let batchTargets: string[];
+    if (options.requireTracked) {
+      const inBaseSet = new Set(batchInBase);
+      const lsFilesRes = runGitDetailed(gitTopLevel, [
+        '-c',
+        'core.quotepath=false',
+        'ls-files',
+        '-z',
+        '--',
+        ...batchInBase
+      ]);
+      if (!lsFilesRes.ok) {
+        return { ok: false, inBase, tracked, diffs, failedPath: batchInBase[0] };
+      }
+      batchTargets = [];
+      for (const raw of lsFilesRes.stdout.split('\0')) {
+        const entry = raw.replace(/\\/g, '/');
+        if (entry && inBaseSet.has(entry)) {
+          tracked.add(entry);
+          batchTargets.push(entry);
+        }
+      }
+    } else {
+      batchTargets = batchInBase;
+    }
+
+    if (batchTargets.length === 0) {
+      continue;
+    }
+
+    for (const gitRel of batchTargets) {
+      diffs.set(gitRel, { addedLines: [], removedLines: [] });
+    }
+
+    const diffRes = runGitDetailed(
+      gitTopLevel,
+      [
+        '-c',
+        'core.quotepath=false',
+        'diff',
+        '--unified=0',
+        '--no-renames',
+        '--no-ext-diff',
+        '--src-prefix=a/',
+        '--dst-prefix=b/',
+        baseRef,
+        '--',
+        ...batchTargets
+      ],
+      64 * 1024 * 1024
+    );
+
+    if (!diffRes.ok) {
+      if (diffRes.code === 'ENOBUFS') {
+        const failedPath = runPerFileDiffFallback(gitTopLevel, baseRef, batchTargets, diffs);
+        if (failedPath !== undefined) {
+          return { ok: false, inBase, tracked, diffs, failedPath };
+        }
+        continue;
+      }
+      return { ok: false, inBase, tracked, diffs, failedPath: batchTargets[0] };
+    }
+
+    let currentEntry: BatchedDiffEntry | undefined;
+    let inHunk = false;
+    let nextNewLine = 1;
+    let hadUnparsedHeader = false;
+    for (const rawLine of diffRes.stdout.split(/\r?\n/)) {
+      if (rawLine.startsWith('diff --git ')) {
+        inHunk = false;
+        const parsedPath = parseDiffGitHeaderPath(rawLine.slice('diff --git '.length));
+        if (!parsedPath || !diffs.has(parsedPath)) {
+          hadUnparsedHeader = true;
+          break;
+        }
+        currentEntry = diffs.get(parsedPath);
+        continue;
+      }
+      if (!currentEntry) {
+        continue;
+      }
+      const hunkMatch = rawLine.match(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/);
+      if (hunkMatch && hunkMatch[1]) {
+        inHunk = true;
+        nextNewLine = Number.parseInt(hunkMatch[1], 10);
+        continue;
+      }
+      if (!inHunk) {
+        continue;
+      }
+      if (rawLine.startsWith('+')) {
+        currentEntry.addedLines.push({ line: nextNewLine, text: rawLine.slice(1) });
+        nextNewLine += 1;
+      } else if (rawLine.startsWith('-')) {
+        currentEntry.removedLines.push(rawLine.slice(1));
+      } else if (rawLine.startsWith(' ')) {
+        nextNewLine += 1;
+      }
+    }
+
+    if (hadUnparsedHeader) {
+      for (const gitRel of batchTargets) {
+        diffs.set(gitRel, { addedLines: [], removedLines: [] });
+      }
+      const failedPath = runPerFileDiffFallback(gitTopLevel, baseRef, batchTargets, diffs);
+      if (failedPath !== undefined) {
+        return { ok: false, inBase, tracked, diffs, failedPath };
+      }
+    }
+  }
+
+  return { ok: true, inBase, tracked, diffs };
+}
+
 export function runHygieneScan(
   workspacePath: string,
   baseline: GitBaseline,
   commentPolicy: CommentPolicy,
   maxDiskGrowthMb: number,
   targetPaths?: string[],
-  respectBaselineUntouched = false
+  respectBaselineUntouched = false,
+  precomputedFootprint?: WorkspaceFootprint
 ): HygieneReport {
-  const footprint = measureWorkspaceFootprint(workspacePath);
-  const diskDeltaMb = Math.max(0, Math.round((footprint.diskUsageMb - baseline.diskUsageMb) * 100) / 100);
-  let filesToScan: string[];
+  return runWithGitContextCache(() => {
+    const footprint = precomputedFootprint ?? measureWorkspaceFootprint(workspacePath);
+    const diskDeltaMb = Math.max(0, Math.round((footprint.diskUsageMb - baseline.diskUsageMb) * 100) / 100);
+    let filesToScan: string[];
 
-  if (targetPaths && targetPaths.length > 0) {
-    const normalizedTargets = targetPaths
+    if (targetPaths && targetPaths.length > 0) {
+      const normalizedTargets = targetPaths
+        .map((p) => normalizeRepoPath(workspacePath, p))
+        .filter((p) => !p.startsWith('..'));
+      const expanded = new Set<string>();
+      for (const target of normalizedTargets) {
+        const fullTarget = path.join(workspacePath, target);
+        if (fs.existsSync(fullTarget) && fs.statSync(fullTarget).isFile()) {
+          expanded.add(target);
+        } else {
+          for (const sourceFile of footprint.sourceFiles) {
+            const normalizedSource = sourceFile.replace(/\\/g, '/');
+            if (pathsOverlap(normalizedSource, target)) {
+              expanded.add(normalizedSource);
+            }
+          }
+        }
+      }
+      filesToScan = [...expanded].sort();
+    } else {
+      filesToScan = footprint.sourceFiles;
+    }
+
+    if (respectBaselineUntouched) {
+      const modifiedFiles = getModifiedWorkspaceFiles(workspacePath, baseline);
+      if (modifiedFiles) {
+        filesToScan = filesToScan.filter((rel) => modifiedFiles.has(rel.replace(/\\/g, '/')));
+      }
+    }
+
+    const commentViolations: CommentViolation[] = [];
+
+    if (commentPolicy === 'none') {
+      const scanItems = filesToScan
+        .map((rel) => {
+          const normalized = rel.replace(/\\/g, '/');
+          const fullPath = path.isAbsolute(rel) ? rel : path.join(workspacePath, rel);
+          const relFromWorkspace = path.isAbsolute(rel) ? path.relative(workspacePath, rel) : normalized;
+          return { fullPath, relFromWorkspace };
+        })
+        .filter((item) => !item.relFromWorkspace.startsWith('..'));
+
+      const useBatchedDiff = Boolean(
+        respectBaselineUntouched &&
+          baseline.isGitRepo &&
+          baseline.headCommit &&
+          scanItems.length > 0
+      );
+      let gitCtx: GitRepoContext | undefined;
+      let batchedDiffs: BatchedDiffResult | undefined;
+      if (useBatchedDiff) {
+        gitCtx = getGitRepoContext(workspacePath, false);
+        if (gitCtx.isGitRepo && gitCtx.topLevel) {
+          const baseRef = resolveDiffBaseRef(gitCtx.topLevel, baseline);
+          if (baseRef) {
+            const gitRels = scanItems.map((item) =>
+              toGitRelativePath(item.relFromWorkspace.replace(/\\/g, '/'), gitCtx?.relPrefix ?? '')
+            );
+            batchedDiffs = batchUnifiedZeroDiffs(gitCtx.topLevel, baseRef, gitRels, { requireTracked: true });
+          }
+        }
+      }
+
+      for (const item of scanItems) {
+        let addedLines: Set<number> | undefined;
+        if (respectBaselineUntouched) {
+          if (useBatchedDiff) {
+            if (batchedDiffs?.ok && gitCtx?.isGitRepo && gitCtx.topLevel) {
+              const gitRel = toGitRelativePath(item.relFromWorkspace.replace(/\\/g, '/'), gitCtx.relPrefix);
+              if (batchedDiffs.inBase.has(gitRel) && batchedDiffs.tracked.has(gitRel)) {
+                const entry = batchedDiffs.diffs.get(gitRel);
+                addedLines = new Set((entry?.addedLines ?? []).map((x) => x.line));
+              }
+            }
+          } else {
+            addedLines = getAddedLineNumbersForFile(
+              workspacePath,
+              baseline,
+              item.relFromWorkspace.replace(/\\/g, '/')
+            );
+          }
+        }
+        const found = scanFileForComments(item.fullPath, item.relFromWorkspace, addedLines);
+        commentViolations.push(...found);
+      }
+    }
+
+    const passed =
+      commentViolations.length === 0 &&
+      footprint.duplicateRepoDirs.length === 0 &&
+      diskDeltaMb <= maxDiskGrowthMb;
+
+    return {
+      scannedFiles: filesToScan.length,
+      scanStatus: filesToScan.length > 0 ? 'scanned' : 'no_changes',
+      commentViolations,
+      duplicateRepoDirs: footprint.duplicateRepoDirs,
+      diskDeltaMb,
+      passed,
+      scannedAt: new Date().toISOString()
+    };
+  });
+}
+
+export interface DiffFileDetails {
+  relPath: string;
+  addedLines: Array<{ line: number; text: string }>;
+  removedLines: string[];
+}
+
+export interface ChangedDiffDetails {
+  changedFiles: DiffFileDetails[];
+  deletedFiles: string[];
+}
+
+function parseUnifiedZeroDiffLines(diffOutput: string): {
+  addedLines: Array<{ line: number; text: string }>;
+  removedLines: string[];
+} {
+  const addedLines: Array<{ line: number; text: string }> = [];
+  const removedLines: string[] = [];
+  let inHunk = false;
+  let nextNewLine = 1;
+  for (const rawLine of diffOutput.split(/\r?\n/)) {
+    const hunkMatch = rawLine.match(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/);
+    if (hunkMatch && hunkMatch[1]) {
+      inHunk = true;
+      nextNewLine = Number.parseInt(hunkMatch[1], 10);
+      continue;
+    }
+    if (!inHunk) {
+      continue;
+    }
+    if (rawLine.startsWith('+')) {
+      addedLines.push({ line: nextNewLine, text: rawLine.slice(1) });
+      nextNewLine += 1;
+    } else if (rawLine.startsWith('-')) {
+      removedLines.push(rawLine.slice(1));
+    } else if (rawLine.startsWith(' ')) {
+      nextNewLine += 1;
+    }
+  }
+  return { addedLines, removedLines };
+}
+
+function resolveStandaloneBaseCommit(
+  workspacePath: string,
+  gitCtx: GitRepoContext,
+  manifest: { baseRef?: string; changedFiles?: string[] } | undefined
+): { resolvedBaseRef?: string; unresolvedExplicitBaseRef?: string } {
+  if (!gitCtx.isGitRepo || !gitCtx.topLevel) {
+    return {};
+  }
+  const manifestChanged = (manifest?.changedFiles ?? [])
+    .map((p) => normalizeRepoPath(workspacePath, p))
+    .filter((p) => !p.startsWith('..') && p !== '.');
+  if (manifest?.baseRef) {
+    const verified = runGitReadOnly(gitCtx.topLevel, [
+      'rev-parse',
+      '--verify',
+      '--quiet',
+      `${manifest.baseRef}^{commit}`
+    ]);
+    if (!verified) {
+      return { unresolvedExplicitBaseRef: manifest.baseRef };
+    }
+    return { resolvedBaseRef: verified };
+  }
+  const headCommit = runGitReadOnly(gitCtx.topLevel, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']);
+  if (!headCommit) {
+    return {};
+  }
+  const statusOut = runGitPorcelainStatus(gitCtx.topLevel);
+  const dirtyEntries = parsePorcelainZ(statusOut);
+  if (dirtyEntries.length > 0) {
+    return { resolvedBaseRef: headCommit };
+  }
+  if (manifestChanged.length > 0) {
+    const parentCommit = runGitReadOnly(gitCtx.topLevel, [
+      'rev-parse',
+      '--verify',
+      '--quiet',
+      'HEAD~1^{commit}'
+    ]);
+    if (parentCommit) {
+      const committedDiffRaw =
+        runGitRaw(gitCtx.topLevel, ['-c', 'core.quotepath=false', 'diff', '--name-only', '-z', parentCommit, 'HEAD']) ??
+        '';
+      const committedFiles = new Set(
+        committedDiffRaw
+          .split('\0')
+          .map((raw) => raw.trim().replace(/\\/g, '/'))
+          .filter(Boolean)
+          .map((gitRel) => toWorkspaceRelativePath(gitRel, gitCtx.relPrefix))
+          .filter((rel): rel is string => Boolean(rel && rel !== '.'))
+      );
+      if (manifestChanged.some((rel) => committedFiles.has(rel))) {
+        return { resolvedBaseRef: parentCommit };
+      }
+    }
+  }
+  return { resolvedBaseRef: headCommit };
+}
+
+export function collectChangedDiffDetails(
+  workspacePath: string,
+  baseline: GitBaseline,
+  scope: 'build' | 'standalone',
+  manifest: { baseRef?: string; changedFiles?: string[] } | undefined,
+  targetFiles?: string[]
+): ChangedDiffDetails {
+  return runWithGitContextCache(() => {
+    const gitCtx = getGitRepoContext(workspacePath, false);
+    const changedFiles: DiffFileDetails[] = [];
+    const deletedSet = new Set<string>();
+    const allowedTargets =
+      targetFiles && targetFiles.length > 0
+        ? new Set(targetFiles.map((p) => normalizeRepoPath(workspacePath, p)).filter((p) => !p.startsWith('..') && p !== '.'))
+        : undefined;
+    const manifestChanged = (manifest?.changedFiles ?? [])
       .map((p) => normalizeRepoPath(workspacePath, p))
-      .filter((p) => !p.startsWith('..'));
-    const expanded = new Set<string>();
-    for (const target of normalizedTargets) {
-      const fullTarget = path.join(workspacePath, target);
-      if (fs.existsSync(fullTarget) && fs.statSync(fullTarget).isFile()) {
-        expanded.add(target);
-      } else {
+      .filter((p) => !p.startsWith('..') && p !== '.');
+
+    const readAllAddedLines = (relPath: string): Array<{ line: number; text: string }> | undefined => {
+      const fullPath = path.join(workspacePath, relPath);
+      try {
+        const stat = fs.statSync(fullPath);
+        if (!stat.isFile() || stat.size > 2 * 1024 * 1024) {
+          return undefined;
+        }
+        return fs
+          .readFileSync(fullPath, 'utf8')
+          .split(/\r?\n/)
+          .map((text, idx) => ({ line: idx + 1, text }));
+      } catch {
+        return undefined;
+      }
+    };
+
+    if (!gitCtx.isGitRepo || !gitCtx.topLevel) {
+      const candidates = allowedTargets ? [...allowedTargets] : manifestChanged;
+      for (const relPath of [...new Set(candidates)].sort()) {
+        const addedLines = readAllAddedLines(relPath);
+        if (addedLines && addedLines.length > 0) {
+          changedFiles.push({ relPath, addedLines, removedLines: [] });
+        }
+      }
+      return { changedFiles, deletedFiles: [] };
+    }
+
+    const resolvedBaseRef =
+      scope === 'standalone'
+        ? resolveStandaloneBaseCommit(workspacePath, gitCtx, manifest).resolvedBaseRef
+        : resolveDiffBaseRef(gitCtx.topLevel, baseline);
+
+    const candidateSet = new Set<string>();
+    if (allowedTargets) {
+      for (const rel of allowedTargets) {
+        candidateSet.add(rel);
+      }
+    } else {
+      if (resolvedBaseRef) {
+        const diffRaw =
+          runGitRaw(gitCtx.topLevel, ['-c', 'core.quotepath=false', 'diff', '--name-only', '-z', resolvedBaseRef]) ?? '';
+        for (const raw of diffRaw.split('\0')) {
+          const gitRel = raw.trim().replace(/\\/g, '/');
+          if (!gitRel) {
+            continue;
+          }
+          const wsRel = toWorkspaceRelativePath(gitRel, gitCtx.relPrefix);
+          if (wsRel && wsRel !== '.') {
+            candidateSet.add(wsRel);
+          }
+        }
+      }
+      const statusRaw = runGitPorcelainStatus(gitCtx.topLevel);
+      for (const gitRel of parsePorcelainZ(statusRaw)) {
+        const wsRel = toWorkspaceRelativePath(gitRel, gitCtx.relPrefix);
+        if (wsRel && wsRel !== '.') {
+          candidateSet.add(wsRel);
+        }
+      }
+      for (const rel of manifestChanged) {
+        candidateSet.add(rel);
+      }
+    }
+
+    if (resolvedBaseRef) {
+      const deletedRaw =
+        runGitRaw(gitCtx.topLevel, [
+          '-c',
+          'core.quotepath=false',
+          'diff',
+          '--name-only',
+          '--diff-filter=D',
+          '-z',
+          resolvedBaseRef
+        ]) ?? '';
+      for (const raw of deletedRaw.split('\0')) {
+        const gitRel = raw.trim().replace(/\\/g, '/');
+        if (!gitRel) {
+          continue;
+        }
+        if (scope === 'build' && baseline.isGitRepo && baseline.dirtyFiles[gitRel] === 'deleted') {
+          continue;
+        }
+        const wsRel = toWorkspaceRelativePath(gitRel, gitCtx.relPrefix);
+        if (wsRel && wsRel !== '.' && (!allowedTargets || allowedTargets.has(wsRel))) {
+          deletedSet.add(wsRel);
+        }
+      }
+    }
+
+    const existingItems: Array<{ relPath: string; fullPath: string; gitRel: string }> = [];
+    for (const relPath of [...candidateSet].sort()) {
+      if (deletedSet.has(relPath)) {
+        continue;
+      }
+      const fullPath = path.join(workspacePath, relPath);
+      if (!fs.existsSync(fullPath)) {
+        continue;
+      }
+      try {
+        if (!fs.statSync(fullPath).isFile()) {
+          continue;
+        }
+      } catch {
+        continue;
+      }
+      const gitRel = toGitRelativePath(relPath, gitCtx.relPrefix);
+      if (scope === 'build' && baseline.isGitRepo && gitRel in baseline.dirtyFiles) {
+        try {
+          const currentHash = sha256Hex(fs.readFileSync(fullPath));
+          if (baseline.dirtyFiles[gitRel] === currentHash) {
+            continue;
+          }
+        } catch {
+          continue;
+        }
+      }
+      existingItems.push({ relPath, fullPath, gitRel });
+    }
+
+    const batched =
+      resolvedBaseRef && existingItems.length > 0
+        ? batchUnifiedZeroDiffs(
+            gitCtx.topLevel,
+            resolvedBaseRef,
+            existingItems.map((item) => item.gitRel),
+            { requireTracked: false }
+          )
+        : undefined;
+
+    for (const item of existingItems) {
+      if (resolvedBaseRef) {
+        if (batched?.ok && batched.inBase.has(item.gitRel)) {
+          const parsed = batched.diffs.get(item.gitRel);
+          if (parsed && (parsed.addedLines.length > 0 || parsed.removedLines.length > 0)) {
+            changedFiles.push({
+              relPath: item.relPath,
+              addedLines: parsed.addedLines,
+              removedLines: parsed.removedLines
+            });
+          }
+          continue;
+        }
+      } else if (scope === 'build' && item.gitRel in baseline.dirtyFiles) {
+        const baselineLineHashes = baseline.dirtyFileLineHashes?.[item.gitRel];
+        if (baselineLineHashes !== undefined) {
+          const allLines = readAllAddedLines(item.relPath);
+          if (allLines) {
+            const addedNums = computeAddedLineNumbersFromLines(
+              baselineLineHashes,
+              allLines.map((entry) => sha256Hex(entry.text).slice(0, 16))
+            );
+            const filtered = addedNums ? allLines.filter((entry) => addedNums.has(entry.line)) : allLines;
+            if (filtered.length > 0) {
+              changedFiles.push({ relPath: item.relPath, addedLines: filtered, removedLines: [] });
+            }
+            continue;
+          }
+        }
+      }
+      const allLines = readAllAddedLines(item.relPath);
+      if (allLines && allLines.length > 0) {
+        changedFiles.push({ relPath: item.relPath, addedLines: allLines, removedLines: [] });
+      }
+    }
+
+    return {
+      changedFiles,
+      deletedFiles: [...deletedSet].sort()
+    };
+  });
+}
+
+export function runStandaloneDiffHygieneScan(
+  workspacePath: string,
+  baseline: GitBaseline,
+  commentPolicy: CommentPolicy,
+  maxDiskGrowthMb: number,
+  manifest: { baseRef?: string; changedFiles?: string[] } | undefined,
+  explicitHygieneFiles?: string[]
+): HygieneReport {
+  return runWithGitContextCache(() => {
+    const footprint = measureWorkspaceFootprint(workspacePath);
+    const diskDeltaMb = Math.max(0, Math.round((footprint.diskUsageMb - baseline.diskUsageMb) * 100) / 100);
+    const gitCtx = getGitRepoContext(workspacePath, false);
+    const scannedAt = new Date().toISOString();
+    const manifestChanged = (manifest?.changedFiles ?? [])
+      .map((p) => normalizeRepoPath(workspacePath, p))
+      .filter((p) => !p.startsWith('..') && p !== '.');
+    const explicitTargets = (explicitHygieneFiles ?? [])
+      .map((p) => normalizeRepoPath(workspacePath, p))
+      .filter((p) => !p.startsWith('..') && p !== '.');
+
+    let resolvedBaseRef: string | undefined;
+    if (gitCtx.isGitRepo && gitCtx.topLevel) {
+      const resolved = resolveStandaloneBaseCommit(workspacePath, gitCtx, manifest);
+      if (resolved.unresolvedExplicitBaseRef) {
+        return {
+          scannedFiles: 0,
+          scanStatus: 'diff_unavailable',
+          baseRef: resolved.unresolvedExplicitBaseRef,
+          scanNote: `Requested standalone review baseRef "${resolved.unresolvedExplicitBaseRef}" could not be resolved to a commit.`,
+          commentViolations: [],
+          duplicateRepoDirs: footprint.duplicateRepoDirs,
+          diskDeltaMb,
+          passed: false,
+          scannedAt
+        };
+      }
+      resolvedBaseRef = resolved.resolvedBaseRef;
+    }
+
+    const expandTargets = (targets: string[]): string[] => {
+      const expanded = new Set<string>();
+      for (const target of targets) {
+        const fullTarget = path.join(workspacePath, target);
+        if (fs.existsSync(fullTarget)) {
+          try {
+            if (fs.statSync(fullTarget).isFile()) {
+              expanded.add(target);
+              continue;
+            }
+          } catch {}
+        }
         for (const sourceFile of footprint.sourceFiles) {
           const normalizedSource = sourceFile.replace(/\\/g, '/');
           if (pathsOverlap(normalizedSource, target)) {
@@ -1404,50 +2289,138 @@ export function runHygieneScan(
           }
         }
       }
-    }
-    filesToScan = [...expanded].sort();
-  } else {
-    filesToScan = footprint.sourceFiles;
-  }
+      return [...expanded].sort();
+    };
 
-  if (respectBaselineUntouched) {
-    const modifiedFiles = getModifiedWorkspaceFiles(workspacePath, baseline);
-    if (modifiedFiles) {
-      filesToScan = filesToScan.filter((rel) => modifiedFiles.has(rel.replace(/\\/g, '/')));
-    }
-  }
-
-  const commentViolations: CommentViolation[] = [];
-
-  if (commentPolicy === 'none') {
-    for (const rel of filesToScan) {
-      const normalized = rel.replace(/\\/g, '/');
-      const fullPath = path.isAbsolute(rel) ? rel : path.join(workspacePath, rel);
-      const relFromWorkspace = path.isAbsolute(rel) ? path.relative(workspacePath, rel) : normalized;
-      if (relFromWorkspace.startsWith('..')) {
-        continue;
+    let candidateFiles: string[];
+    if (explicitTargets.length > 0) {
+      candidateFiles = expandTargets(explicitTargets);
+    } else {
+      const candidateSet = new Set<string>();
+      if (gitCtx.isGitRepo && gitCtx.topLevel) {
+        if (resolvedBaseRef) {
+          const diffRaw =
+            runGitRaw(gitCtx.topLevel, ['-c', 'core.quotepath=false', 'diff', '--name-only', '-z', resolvedBaseRef]) ?? '';
+          for (const raw of diffRaw.split('\0')) {
+            const gitRel = raw.trim().replace(/\\/g, '/');
+            if (!gitRel) {
+              continue;
+            }
+            const wsRel = toWorkspaceRelativePath(gitRel, gitCtx.relPrefix);
+            if (wsRel && wsRel !== '.') {
+              candidateSet.add(wsRel);
+            }
+          }
+        }
+        const untrackedRaw = runGitPorcelainStatus(gitCtx.topLevel);
+        for (const gitRel of parsePorcelainZ(untrackedRaw)) {
+          const wsRel = toWorkspaceRelativePath(gitRel, gitCtx.relPrefix);
+          if (wsRel && wsRel !== '.') {
+            candidateSet.add(wsRel);
+          }
+        }
       }
-      const addedLines = respectBaselineUntouched
-        ? getAddedLineNumbersForFile(workspacePath, baseline, relFromWorkspace.replace(/\\/g, '/'))
-        : undefined;
-      const found = scanFileForComments(fullPath, relFromWorkspace, addedLines);
-      commentViolations.push(...found);
+      for (const rel of manifestChanged) {
+        candidateSet.add(rel);
+      }
+      if (!gitCtx.isGitRepo && manifestChanged.length === 0) {
+        for (const sourceFile of footprint.sourceFiles) {
+          candidateSet.add(sourceFile.replace(/\\/g, '/'));
+        }
+      }
+      candidateFiles = [...candidateSet]
+        .filter((rel) => {
+          const full = path.join(workspacePath, rel);
+          try {
+            return fs.existsSync(full) && fs.statSync(full).isFile();
+          } catch {
+            return false;
+          }
+        })
+        .sort();
     }
-  }
 
-  const passed =
-    commentViolations.length === 0 &&
-    footprint.duplicateRepoDirs.length === 0 &&
-    diskDeltaMb <= maxDiskGrowthMb;
+    const expectedScope = explicitTargets.length > 0 || manifestChanged.length > 0;
+    if (candidateFiles.length === 0) {
+      const status = expectedScope ? 'diff_unavailable' : 'no_changes';
+      return {
+        scannedFiles: 0,
+        scanStatus: status,
+        ...(resolvedBaseRef ? { baseRef: resolvedBaseRef } : {}),
+        ...(status === 'diff_unavailable'
+          ? {
+              scanNote:
+                'Standalone review declared changed/hygiene files, but no readable candidate files could be resolved for diff hygiene scanning.'
+            }
+          : {}),
+        commentViolations: [],
+        duplicateRepoDirs: footprint.duplicateRepoDirs,
+        diskDeltaMb,
+        passed:
+          status === 'no_changes' &&
+          footprint.duplicateRepoDirs.length === 0 &&
+          diskDeltaMb <= maxDiskGrowthMb,
+        scannedAt
+      };
+    }
 
-  return {
-    scannedFiles: filesToScan.length,
-    commentViolations,
-    duplicateRepoDirs: footprint.duplicateRepoDirs,
-    diskDeltaMb,
-    passed,
-    scannedAt: new Date().toISOString()
-  };
+    const commentViolations: CommentViolation[] = [];
+    if (commentPolicy === 'none') {
+      let batched: BatchedDiffResult | undefined;
+      if (gitCtx.isGitRepo && gitCtx.topLevel && resolvedBaseRef && candidateFiles.length > 0) {
+        batched = batchUnifiedZeroDiffs(
+          gitCtx.topLevel,
+          resolvedBaseRef,
+          candidateFiles.map((rel) => toGitRelativePath(rel, gitCtx.relPrefix)),
+          { requireTracked: false }
+        );
+        if (!batched.ok) {
+          const failedRel =
+            (batched.failedPath && toWorkspaceRelativePath(batched.failedPath, gitCtx.relPrefix)) ||
+            candidateFiles[0];
+          return {
+            scannedFiles: 0,
+            scanStatus: 'diff_unavailable',
+            baseRef: resolvedBaseRef,
+            scanNote: `Failed to compute git diff for "${failedRel}" against baseRef "${resolvedBaseRef}".`,
+            commentViolations: [],
+            duplicateRepoDirs: footprint.duplicateRepoDirs,
+            diskDeltaMb,
+            passed: false,
+            scannedAt
+          };
+        }
+      }
+      for (const rel of candidateFiles) {
+        const fullPath = path.join(workspacePath, rel);
+        let addedLines: Set<number> | undefined;
+        if (batched && gitCtx.isGitRepo && gitCtx.topLevel && resolvedBaseRef) {
+          const gitRel = toGitRelativePath(rel, gitCtx.relPrefix);
+          if (batched.inBase.has(gitRel)) {
+            addedLines = new Set((batched.diffs.get(gitRel)?.addedLines ?? []).map((x) => x.line));
+          }
+        }
+        if (addedLines && addedLines.size === 0) {
+          continue;
+        }
+        commentViolations.push(...scanFileForComments(fullPath, rel, addedLines));
+      }
+    }
+
+    return {
+      scannedFiles: candidateFiles.length,
+      scanStatus: 'scanned',
+      ...(resolvedBaseRef ? { baseRef: resolvedBaseRef } : {}),
+      commentViolations,
+      duplicateRepoDirs: footprint.duplicateRepoDirs,
+      diskDeltaMb,
+      passed:
+        commentViolations.length === 0 &&
+        footprint.duplicateRepoDirs.length === 0 &&
+        diskDeltaMb <= maxDiskGrowthMb,
+      scannedAt
+    };
+  });
 }
 
 export function normalizeRepoPath(workspacePath: string, inputPath: string): string {
@@ -1924,14 +2897,7 @@ export function captureDeliverySnapshot(
       }
     }
 
-    const statusRes = runGitDetailed(gitCtx.topLevel, [
-      '-c',
-      'core.quotepath=false',
-      'status',
-      '--porcelain=v1',
-      '-z',
-      '-uall'
-    ]);
+    const statusRes = runGitPorcelainStatusDetailed(gitCtx.topLevel);
     if (!statusRes.ok) {
       throw new SecondnatureError(
         'SNAPSHOT_FAILED',

@@ -71,6 +71,9 @@ const CODEX_ISM_PATTERNS: Array<{ label: string; pattern: RegExp }> = [
   { label: 'collaboration.list_agents', pattern: /collaboration\.list_agents/i }
 ];
 const REQUIRED_SERVER_DIST_MODULES = [
+  'audit.js',
+  'mcp-apps.js',
+  'mcp-apps-assets.js',
   'cli.js',
   'server.js',
   'engine.js',
@@ -837,7 +840,7 @@ export function validateAntigravityBundle(
     const serverDistDir = path.join(resolvedPluginDir, 'server', 'dist');
     const legacyBundle = /^0\.1\.[4-6]$/.test(version ?? '');
     const serverModules = legacyBundle && !fs.lstatSync(path.join(serverDistDir, 'evidence.js'), { throwIfNoEntry: false })
-      ? REQUIRED_SERVER_DIST_MODULES.filter((name) => name !== 'evidence.js')
+      ? REQUIRED_SERVER_DIST_MODULES.filter((name) => name !== 'evidence.js' && name !== 'mcp-apps.js' && name !== 'mcp-apps-assets.js')
       : REQUIRED_SERVER_DIST_MODULES;
     for (const modName of serverModules) {
       checkTrustedRegularFile(path.join(serverDistDir, modName), `compiled MCP server module server/dist/${modName}`);
@@ -1409,9 +1412,9 @@ export function runMcpServerStartupCheck(
       id: 1,
       method: 'initialize',
       params: {
-        protocolVersion: '2024-11-05',
+        protocolVersion: '2025-11-25',
         capabilities: {},
-        clientInfo: { name: 'secondnature-antigravity-doctor', version: '0.2.0' }
+        clientInfo: { name: 'secondnature-antigravity-doctor', version: '1.0.0-rc.1' }
       }
     }),
     JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
@@ -1454,28 +1457,58 @@ export function runMcpServerStartupCheck(
         }
       } catch {}
     }
-    const initRes = byId.get(1) as { serverInfo?: { name?: string; version?: string } } | undefined;
-    const toolsRes = byId.get(2) as { tools?: unknown[] } | undefined;
-    const resourcesRes = byId.get(3) as { resources?: unknown[] } | undefined;
-    const resourceCount = Array.isArray(resourcesRes?.resources) ? resourcesRes.resources.length : 0;
+    const initRes = byId.get(1) as { protocolVersion?: string; serverInfo?: { name?: string; version?: string } } | undefined;
+    const toolsRes = byId.get(2) as {
+      tools?: Array<{
+        name: string;
+        inputSchema?: Record<string, unknown>;
+        _meta?: { ui?: { resourceUri?: string } };
+      }>;
+    } | undefined;
+    const resourcesRes = byId.get(3) as {
+      resources?: Array<{ uri?: string; mimeType?: string }>;
+    } | undefined;
+    const resources = Array.isArray(resourcesRes?.resources) ? resourcesRes.resources : [];
+    const resourceCount = resources.length;
+    const oversizedTools = Array.isArray(toolsRes?.tools)
+      ? toolsRes.tools.filter((tool) => Buffer.byteLength(JSON.stringify(tool.inputSchema ?? {}), 'utf8') >= 4096)
+      : [];
+    const hasUiUri = (toolName: string, expectedUri: string): boolean =>
+      Boolean(
+        toolsRes?.tools?.some(
+          (tool) => tool.name === toolName && tool._meta?.ui?.resourceUri === expectedUri
+        )
+      );
+    const hasAppResource = (expectedUri: string): boolean =>
+      resources.some(
+        (res) => res.uri === expectedUri && res.mimeType === 'text/html;profile=mcp-app'
+      );
+    const uiContractOk =
+      hasUiUri('sn_proposal_create', 'ui://secondnature/proposal-review') &&
+      hasUiUri('sn_delivery_receipt', 'ui://secondnature/delivery-receipt') &&
+      hasAppResource('ui://secondnature/proposal-review') &&
+      hasAppResource('ui://secondnature/delivery-receipt');
     if (
       res.status !== 0 ||
+      initRes?.protocolVersion !== '2025-11-25' ||
       initRes?.serverInfo?.name !== 'secondnature-core' ||
       !Array.isArray(toolsRes?.tools) ||
-      toolsRes.tools.length !== 14 ||
-      resourceCount !== 3
+      toolsRes.tools.length !== 18 ||
+      oversizedTools.length > 0 ||
+      resourceCount !== 5 ||
+      !uiContractOk
     ) {
       const stderrSummary = (res.stderr ?? '').trim().split(/\r?\n/).slice(0, 3).join(' | ');
       return {
         name: 'mcp-server-startup',
         passed: false,
-        detail: `Isolated stdio MCP startup probe failed (exit=${String(res.status)}, tools=${toolsRes?.tools?.length ?? 0}, resources=${resourceCount}${stderrSummary ? `, stderr=${stderrSummary}` : ''})`
+        detail: `Isolated stdio MCP startup probe failed (exit=${String(res.status)}, proto=${initRes?.protocolVersion ?? 'unknown'}, tools=${toolsRes?.tools?.length ?? 0}, oversized=${oversizedTools.length}, resources=${resourceCount}, uiOk=${String(uiContractOk)}${stderrSummary ? `, stderr=${stderrSummary}` : ''})`
       };
     }
     return {
       name: 'mcp-server-startup',
       passed: true,
-      detail: `Isolated stdio MCP startup verified (${initRes.serverInfo.name}@${initRes.serverInfo.version ?? 'unknown'}, ${toolsRes.tools.length} tools, ${resourceCount} resources)`
+      detail: `Isolated stdio MCP startup verified (${initRes.serverInfo.name}@${initRes.serverInfo.version ?? 'unknown'}, proto=${initRes.protocolVersion}, ${toolsRes.tools.length} tools, ${resourceCount} resources)`
     };
   } finally {
     fs.rmSync(tempRoot, { recursive: true, force: true });

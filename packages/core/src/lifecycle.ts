@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { loadProjectConfig, mergeStructuralLimits } from './config.js';
-import { captureGitBaseline } from './hygiene.js';
+import { captureGitBaseline, runWithGitContextCache } from './hygiene.js';
 import {
   applySensitiveTextPolicy,
   assertNoSensitiveDataInToolInput,
@@ -12,7 +12,9 @@ import {
   computeProjectId,
   ensureProjectLayout,
   getProjectPaths,
+  loadAcceptedRunRequests,
   loadProjectState,
+  recordAcceptedRunRequest,
   saveProjectState,
   withProjectLock
 } from './storage.js';
@@ -57,6 +59,7 @@ import {
 import {
   DecisionRecord,
   ProjectState,
+  ResearchFinding,
   ResearchScope,
   ResearchSource,
   SecondnatureError,
@@ -71,9 +74,38 @@ function processAcceptanceCriterion(criterion: string, handling: SensitiveInputH
   return applySensitiveTextPolicy(criterion, handling);
 }
 
-function processSensitiveProjectInitInputs(input: ProjectInitInput): {
+function normalizeResearchSources(
+  rawSources: Array<{ url: string; title?: string; retrievedAt?: string }> | undefined,
+  localEvidence: string[] | undefined,
+  now: string,
+  scanText: (raw: string) => string
+): ResearchSource[] {
+  const sources: ResearchSource[] = (rawSources ?? []).map((s) => ({
+    url: scanText(s.url),
+    ...(s.title !== undefined ? { title: scanText(s.title) } : {}),
+    retrievedAt: s.retrievedAt !== undefined ? scanText(s.retrievedAt) : now
+  }));
+  for (const item of localEvidence ?? []) {
+    const trimmed = item.trim();
+    if (!trimmed) {
+      continue;
+    }
+    const clean = scanText(trimmed);
+    const url = /^[a-z][a-z0-9+.-]*:\/\//i.test(clean) ? clean : `workspace://${clean.replace(/^\/+/, '')}`;
+    sources.push({
+      url,
+      title: 'Workspace inspection',
+      retrievedAt: now
+    });
+  }
+  return sources;
+}
+
+function processSensitiveProjectInitInputs(input: ProjectInitInput, now: string): {
   originalRequest: string;
   initialRequirements: Array<{ id?: string; text: string; acceptanceCriteria?: string[] }>;
+  initialResearch?: ResearchFinding;
+  initialDecisions: DecisionRecord[];
   detectedKinds: string[];
   redactedCount: number;
   privacyWarning?: Record<string, unknown>;
@@ -81,6 +113,15 @@ function processSensitiveProjectInitInputs(input: ProjectInitInput): {
   const handling: SensitiveInputHandling = input.sensitiveInputHandling ?? DEFAULT_SENSITIVE_INPUT_HANDLING;
   const detectedKinds = new Set<string>();
   let redactedCount = 0;
+
+  const scanText = (raw: string): string => {
+    const res = applySensitiveTextPolicy(raw, handling);
+    for (const kind of res.detectedKinds) {
+      detectedKinds.add(kind);
+    }
+    redactedCount += res.redactedCount;
+    return res.text;
+  };
 
   const reqResult = applySensitiveTextPolicy(input.originalRequest ?? '', handling);
   for (const kind of reqResult.detectedKinds) {
@@ -118,7 +159,49 @@ function processSensitiveProjectInitInputs(input: ProjectInitInput): {
     };
   });
 
-  assertNoSensitiveDataInToolInput(input, 'project initialization metadata', ['originalRequest', 'initialRequirements']);
+  let initialResearch: ResearchFinding | undefined;
+  if (input.initialResearch) {
+    const sources = normalizeResearchSources(
+      input.initialResearch.sources,
+      input.initialResearch.localEvidence,
+      now,
+      scanText
+    );
+    if (sources.length === 0) {
+      throw new SecondnatureError(
+        'MISSING_SOURCES',
+        'initialResearch must cite at least one source or localEvidence entry.'
+      );
+    }
+    initialResearch = {
+      id: 'RES-01',
+      topic: scanText(input.initialResearch.topic),
+      conclusion: scanText(input.initialResearch.conclusion),
+      sources,
+      alternatives: (input.initialResearch.alternatives ?? []).map((item) => scanText(item)),
+      constraints: (input.initialResearch.constraints ?? []).map((item) => scanText(item)),
+      scope: 'brief',
+      createdAt: now
+    };
+  }
+
+  const initialDecisions: DecisionRecord[] = (input.initialDecisions ?? []).map((dec, idx) => ({
+    id: `DEC-${String(idx + 1).padStart(2, '0')}`,
+    question: scanText(dec.question),
+    recommendation: scanText(dec.recommendation),
+    chosen: scanText(dec.chosen),
+    alternatives: (dec.alternatives ?? []).map((alt) => scanText(alt)),
+    consequences: scanText(dec.consequences),
+    decidedBy: dec.decidedBy,
+    createdAt: now
+  }));
+
+  assertNoSensitiveDataInToolInput(input, 'project initialization metadata', [
+    'originalRequest',
+    'initialRequirements',
+    'initialResearch',
+    'initialDecisions'
+  ]);
 
   const sortedKinds = [...detectedKinds].sort();
   if (handling === 'reject' && sortedKinds.length > 0) {
@@ -132,6 +215,8 @@ function processSensitiveProjectInitInputs(input: ProjectInitInput): {
   return {
     originalRequest: reqResult.text,
     initialRequirements: processedReqs,
+    ...(initialResearch ? { initialResearch } : {}),
+    initialDecisions,
     detectedKinds: sortedKinds,
     redactedCount,
     ...(handling === 'warn' && sortedKinds.length > 0 ? { privacyWarning: buildPrivacyWarning(sortedKinds) } : {})
@@ -156,12 +241,22 @@ function isFreshUntouchedRun(state: ProjectState): boolean {
 }
 
 export function projectInit(input: ProjectInitInput): Record<string, unknown> {
+  return runWithGitContextCache(() => {
   const workspacePath = assertWorkspaceDir(input.workspacePath);
   const paths = getProjectPaths(workspacePath, input.dataRoot);
-  const processed = processSensitiveProjectInitInputs(input);
+  const initNow = new Date().toISOString();
+  const processed = processSensitiveProjectInitInputs(input, initNow);
+  const allowDestructiveMutation = input.allowDestructiveMutation !== false;
+
+  if (!allowDestructiveMutation && input.startNewRun) {
+    throw new SecondnatureError(
+      'USE_PROJECT_RESET',
+      'Starting a new run archives prior state and requires the destructive sn_project_reset tool.'
+    );
+  }
 
   return withProjectLock(paths, () => {
-    const now = new Date().toISOString();
+    const now = initNow;
     const existing = loadProjectState(paths);
     let archivedPreviousRunPath: string | undefined;
     const startNewRunFingerprint = canonicalHash({
@@ -180,13 +275,18 @@ export function projectInit(input: ProjectInitInput): Record<string, unknown> {
       }
       buildUniqueIncomingRequirements([], processed.initialRequirements, now, false);
 
-      const matchesRequestId = Boolean(
+      const acceptedRequests = loadAcceptedRunRequests(paths);
+      const historicalMatch = input.runRequestId
+        ? acceptedRequests.find((entry) => entry.runRequestId === input.runRequestId)
+        : undefined;
+      const matchesCurrentRequestId = Boolean(
         input.runRequestId && existing.runRequestId && existing.runRequestId === input.runRequestId
       );
       if (
-        matchesRequestId &&
-        existing.lastStartNewRunFingerprint &&
-        existing.lastStartNewRunFingerprint !== startNewRunFingerprint
+        (matchesCurrentRequestId &&
+          existing.lastStartNewRunFingerprint &&
+          existing.lastStartNewRunFingerprint !== startNewRunFingerprint) ||
+        (historicalMatch && historicalMatch.fingerprint !== startNewRunFingerprint)
       ) {
         throw new SecondnatureError(
           'RUN_REQUEST_ID_CONFLICT',
@@ -194,12 +294,27 @@ export function projectInit(input: ProjectInitInput): Record<string, unknown> {
           { runRequestId: input.runRequestId }
         );
       }
+      if (historicalMatch && historicalMatch.runId !== existing.runId) {
+        return {
+          existing: true,
+          deduplicatedStartNewRun: true,
+          staleRunRequest: true,
+          matchedRunId: historicalMatch.runId,
+          activeRunId: existing.runId ?? null,
+          ...(historicalMatch.archivedPreviousRunPath
+            ? { archivedPreviousRunPath: historicalMatch.archivedPreviousRunPath }
+            : {}),
+          ...(processed.privacyWarning ? { privacyWarning: processed.privacyWarning } : {}),
+          status: buildCompactStatus(existing, paths),
+          recordPaths: buildRecordPaths(paths)
+        };
+      }
       const matchesUntouchedRetry = Boolean(
         isFreshUntouchedRun(existing) &&
           existing.lastStartNewRunFingerprint &&
           existing.lastStartNewRunFingerprint === startNewRunFingerprint
       );
-      if (matchesRequestId || matchesUntouchedRetry) {
+      if (matchesCurrentRequestId || matchesUntouchedRetry) {
         return {
           existing: true,
           deduplicatedStartNewRun: true,
@@ -208,6 +323,16 @@ export function projectInit(input: ProjectInitInput): Record<string, unknown> {
           status: buildCompactStatus(existing, paths),
           recordPaths: buildRecordPaths(paths)
         };
+      }
+      if (input.expectedCurrentRunId && existing.runId !== input.expectedCurrentRunId) {
+        throw new SecondnatureError(
+          'STALE_CURRENT_RUN_ID',
+          `expectedCurrentRunId "${input.expectedCurrentRunId}" does not match active runId "${existing.runId ?? ''}"; refusing to archive the active run.`,
+          {
+            expectedCurrentRunId: input.expectedCurrentRunId,
+            actualCurrentRunId: existing.runId ?? null
+          }
+        );
       }
 
       ensureProjectLayout(paths);
@@ -239,6 +364,15 @@ export function projectInit(input: ProjectInitInput): Record<string, unknown> {
         mutated = true;
       }
       if (input.limitOverrides) {
+        if (!allowDestructiveMutation) {
+          const existingProposal = getLatestProposal(existing);
+          if (existingProposal && !existingProposal.invalidatedReason) {
+            throw new SecondnatureError(
+              'USE_PROJECT_RESET',
+              'Mutating structural limits on a run with an active proposal requires sn_project_reset.'
+            );
+          }
+        }
         assertNotHeld(existing, 'update structural limit overrides', ['CHANGE_REVIEW']);
       }
       const reloaded = reloadEffectiveConfig(workspacePath, existing, input.limitOverrides);
@@ -292,6 +426,15 @@ export function projectInit(input: ProjectInitInput): Record<string, unknown> {
         );
       }
       if (input.workflowMode === 'full' && existing.workflowMode === 'focused') {
+        if (!allowDestructiveMutation) {
+          const existingProposal = getLatestProposal(existing);
+          if (existingProposal && !existingProposal.invalidatedReason) {
+            throw new SecondnatureError(
+              'USE_PROJECT_RESET',
+              'Upgrading workflowMode on a run with an active proposal requires sn_project_reset.'
+            );
+          }
+        }
         assertNotHeld(existing, 'upgrade workflow mode', ['CHANGE_REVIEW']);
         existing.workflowMode = 'full';
         const upgradedCfg = reloadEffectiveConfig(workspacePath, existing);
@@ -306,6 +449,15 @@ export function projectInit(input: ProjectInitInput): Record<string, unknown> {
       }
       const upgradingHasUi = input.hasUi === true && !existing.hasUi;
       if (upgradingAssignment || upgradingHasUi) {
+        if (upgradingHasUi && !allowDestructiveMutation) {
+          const existingProposal = getLatestProposal(existing);
+          if (existingProposal && !existingProposal.invalidatedReason) {
+            throw new SecondnatureError(
+              'USE_PROJECT_RESET',
+              'Upgrading hasUi on a run with an active proposal requires sn_project_reset.'
+            );
+          }
+        }
         assertNotHeld(existing, 'upgrade the project run', ['CHANGE_REVIEW']);
         const prevAssignment = existing.assignmentType;
         const prevHasUi = existing.hasUi;
@@ -420,10 +572,13 @@ export function projectInit(input: ProjectInitInput): Record<string, unknown> {
       config.requireVisualPreview = false;
     }
 
+    const newRunId = mintRunId();
     const state: ProjectState = {
       schemaVersion: 1,
+      stateEpoch: 0,
+      strictCriterionCoverage: input.strictCriterionCoverage === true,
       projectId: computeProjectId(workspacePath),
-      runId: mintRunId(),
+      runId: newRunId,
       ...(input.runRequestId ? { runRequestId: input.runRequestId } : {}),
       ...(input.startNewRun || input.runRequestId ? { lastStartNewRunFingerprint: startNewRunFingerprint } : {}),
       ...(archivedPreviousRunPath ? { lastArchivedRunPath: archivedPreviousRunPath } : {}),
@@ -445,8 +600,8 @@ export function projectInit(input: ProjectInitInput): Record<string, unknown> {
       requirements,
       openQuestions: [],
       amendments: [],
-      research: [],
-      decisions: [],
+      research: processed.initialResearch ? [processed.initialResearch] : [],
+      decisions: [...processed.initialDecisions],
       sealedPlans: {},
       proposals: [],
       tickets: [],
@@ -457,6 +612,15 @@ export function projectInit(input: ProjectInitInput): Record<string, unknown> {
     };
 
     saveProjectState(paths, state);
+    if (input.runRequestId) {
+      recordAcceptedRunRequest(paths, {
+        runRequestId: input.runRequestId,
+        runId: newRunId,
+        fingerprint: startNewRunFingerprint,
+        ...(archivedPreviousRunPath ? { archivedPreviousRunPath } : {}),
+        createdAt: now
+      });
+    }
     return {
       existing: false,
       ...(archivedPreviousRunPath ? { archivedPreviousRunPath } : {}),
@@ -465,9 +629,11 @@ export function projectInit(input: ProjectInitInput): Record<string, unknown> {
       recordPaths: buildRecordPaths(paths)
     };
   });
+  });
 }
 
 export function projectStatus(input: ProjectStatusInput): Record<string, unknown> {
+  return runWithGitContextCache(() => {
   const workspacePath = assertWorkspaceDir(input.workspacePath);
   const paths = getProjectPaths(workspacePath, input.dataRoot);
 
@@ -484,9 +650,11 @@ export function projectStatus(input: ProjectStatusInput): Record<string, unknown
     releasedLeases: [],
     status: buildCompactStatus(state, paths)
   };
+  });
 }
 
 export function projectControl(input: ProjectControlInput): Record<string, unknown> {
+  return runWithGitContextCache(() => {
   const workspacePath = assertWorkspaceDir(input.workspacePath);
   const paths = getProjectPaths(workspacePath, input.dataRoot);
 
@@ -768,15 +936,13 @@ export function projectControl(input: ProjectControlInput): Record<string, unkno
       status: buildCompactStatus(state, paths)
     };
   });
+  });
 }
 
 export function recordResearch(input: RecordResearchInput): Record<string, unknown> {
+  return runWithGitContextCache(() => {
   const workspacePath = assertWorkspaceDir(input.workspacePath);
   const paths = getProjectPaths(workspacePath, input.dataRoot);
-
-  if (!input.sources || input.sources.length === 0) {
-    throw new SecondnatureError('MISSING_SOURCES', 'Research findings must cite at least one primary source.');
-  }
 
   const handling: SensitiveInputHandling = input.sensitiveInputHandling ?? DEFAULT_SENSITIVE_INPUT_HANDLING;
   const detectedKinds = new Set<string>();
@@ -791,22 +957,23 @@ export function recordResearch(input: RecordResearchInput): Record<string, unkno
     return res.text;
   };
 
+  const now = new Date().toISOString();
+  const sources = normalizeResearchSources(input.sources, input.localEvidence, now, scanText);
+  if (sources.length === 0) {
+    throw new SecondnatureError('MISSING_SOURCES', 'Research findings must cite at least one primary source or localEvidence entry.');
+  }
+
   const processedTopic = scanText(input.topic);
   const processedConclusion = scanText(input.conclusion);
   const processedAlternatives = (input.alternatives ?? []).map((item) => scanText(item));
   const processedConstraints = (input.constraints ?? []).map((item) => scanText(item));
-  const now = new Date().toISOString();
-  const sources: ResearchSource[] = input.sources.map((s) => ({
-    url: scanText(s.url),
-    ...(s.title !== undefined ? { title: scanText(s.title) } : {}),
-    retrievedAt: s.retrievedAt !== undefined ? scanText(s.retrievedAt) : now
-  }));
   assertNoSensitiveDataInToolInput(input, 'research metadata', [
     'topic',
     'conclusion',
     'alternatives',
     'constraints',
-    'sources'
+    'sources',
+    'localEvidence'
   ]);
 
   const sortedKinds = [...detectedKinds].sort();
@@ -833,6 +1000,12 @@ export function recordResearch(input: RecordResearchInput): Record<string, unkno
     }
 
     if (effectiveScope === 'brief') {
+      if (input.allowProposalInvalidation === false && hasActiveProposal) {
+        throw new SecondnatureError(
+          'PROPOSAL_INVALIDATION_FORBIDDEN',
+          'Active proposal exists; sn_record_research is strictly additive and cannot invalidate an active proposal. Pass scope="standalone" to record isolated research, or formally amend via sn_update_brief(mode="amend").'
+        );
+      }
       assertNotHeld(state, 'record build research', ['CHANGE_REVIEW']);
     }
 
@@ -883,9 +1056,11 @@ export function recordResearch(input: RecordResearchInput): Record<string, unkno
       ...(handling === 'warn' && sortedKinds.length > 0 ? { privacyWarning: buildPrivacyWarning(sortedKinds) } : {})
     };
   });
+  });
 }
 
 export function updateBrief(input: UpdateBriefInput): Record<string, unknown> {
+  return runWithGitContextCache(() => {
   const workspacePath = assertWorkspaceDir(input.workspacePath);
   const paths = getProjectPaths(workspacePath, input.dataRoot);
 
@@ -895,11 +1070,11 @@ export function updateBrief(input: UpdateBriefInput): Record<string, unknown> {
 
   const processedReqs = input.requirements?.map((req) => {
     const idRes = applySensitiveTextPolicy(req.id, handling);
-    const textRes = applySensitiveTextPolicy(req.text, handling);
-    for (const kind of [...idRes.detectedKinds, ...textRes.detectedKinds]) {
+    const textRes = req.text !== undefined ? applySensitiveTextPolicy(req.text, handling) : undefined;
+    for (const kind of [...idRes.detectedKinds, ...(textRes?.detectedKinds ?? [])]) {
       detectedKinds.add(kind);
     }
-    redactedCount += idRes.redactedCount + textRes.redactedCount;
+    redactedCount += idRes.redactedCount + (textRes?.redactedCount ?? 0);
     const criteria = req.acceptanceCriteria?.map((criterion) => {
       const critRes = processAcceptanceCriterion(criterion, handling);
       for (const kind of critRes.detectedKinds) {
@@ -911,7 +1086,7 @@ export function updateBrief(input: UpdateBriefInput): Record<string, unknown> {
     return {
       ...req,
       id: idRes.text.trim(),
-      text: textRes.text,
+      ...(textRes !== undefined ? { text: textRes.text } : {}),
       ...(criteria !== undefined ? { acceptanceCriteria: criteria } : {})
     };
   });
@@ -1122,13 +1297,14 @@ export function updateBrief(input: UpdateBriefInput): Record<string, unknown> {
       for (const req of processedReqs) {
         const existing = state.requirements.find((r) => r.id === req.id);
         if (existing) {
+          const resolvedText = req.text !== undefined ? req.text : existing.text;
           const nextStatus = req.status === 'removed' ? 'removed' : 'active';
           const nextCriteria = req.acceptanceCriteria ?? existing.acceptanceCriteria;
           const materiallyChanged =
-            existing.text !== req.text ||
+            existing.text !== resolvedText ||
             existing.status !== nextStatus ||
             JSON.stringify(existing.acceptanceCriteria) !== JSON.stringify(nextCriteria);
-          existing.text = req.text;
+          existing.text = resolvedText;
           existing.status = nextStatus;
           existing.revision += 1;
           existing.source = input.mode === 'amend' ? 'amendment' : 'clarification';
@@ -1140,6 +1316,13 @@ export function updateBrief(input: UpdateBriefInput): Record<string, unknown> {
             materiallyChangedReqIds.add(existing.id);
           }
         } else {
+          if (req.text === undefined || !req.text.trim()) {
+            throw new SecondnatureError(
+              'MISSING_REQUIREMENT_TEXT',
+              `Creating a new requirement ("${req.id}") requires non-empty text.`,
+              { requirementId: req.id }
+            );
+          }
           state.requirements.push({
             id: req.id,
             text: req.text,
@@ -1299,6 +1482,7 @@ export function updateBrief(input: UpdateBriefInput): Record<string, unknown> {
       duplicateRequirementIds: findDuplicateRequirementIds(state.requirements),
       ...(handling === 'warn' && sortedKinds.length > 0 ? { privacyWarning: buildPrivacyWarning(sortedKinds) } : {})
     };
+  });
   });
 }
 

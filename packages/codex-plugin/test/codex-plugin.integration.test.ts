@@ -32,22 +32,36 @@ const EXPECTED_TOOLS = [
   'sn_plan_submit',
   'sn_project_control',
   'sn_project_init',
+  'sn_project_reset',
   'sn_project_status',
   'sn_proposal_approve',
   'sn_proposal_create',
   'sn_record_research',
+  'sn_record_review',
+  'sn_record_tests',
+  'sn_record_visual_qa',
   'sn_ticket_claim',
   'sn_ticket_transition',
   'sn_ticket_upsert',
   'sn_update_brief',
   'sn_verify_delivery'
 ];
+const EXPECTED_ADDITIVE_TOOLS = new Set([
+  'sn_project_init',
+  'sn_record_research',
+  'sn_plan_submit',
+  'sn_ticket_claim',
+  'sn_record_tests',
+  'sn_record_review',
+  'sn_record_visual_qa'
+]);
 const EXPECTED_SKILLS = [
   'secondnature',
   'secondnature-design',
   'secondnature-optimize',
   'secondnature-research',
-  'secondnature-review'
+  'secondnature-review',
+  'secondnature-setup'
 ];
 
 function makeTempRoot(prefix: string): { dir: string; cleanup: () => void } {
@@ -114,7 +128,7 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
     const temp = makeTempRoot('sn-bundle-test-');
     try {
       const result = buildCodexBundle({ outputDir: temp.dir });
-      assert.equal(result.version, '0.2.0');
+      assert.equal(result.version, '1.0.0-rc.1');
       assert.deepEqual(result.skills, EXPECTED_SKILLS);
       assert.equal(result.stagedReferences.roles.length, 15);
       assert.equal(result.stagedReferences.rubrics.length, 1);
@@ -151,6 +165,7 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
               composerIcon: string;
               logo: string;
             };
+            onboardingSkill?: string;
           };
         };
       };
@@ -179,6 +194,30 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
       assert.equal(rootIface.brandColor, '#15803D');
       assert.equal(rootIface.composerIcon, PLUGIN_COMPOSER_ICON);
       assert.equal(rootIface.logo, PLUGIN_LOGO);
+      assert.equal(
+        pluginJson.extensions['com.openai'].onboardingSkill,
+        './skills/secondnature-setup/SKILL.md'
+      );
+      assert.equal(
+        fs.existsSync(path.join(result.pluginDir, 'skills', 'secondnature-setup', 'SKILL.md')),
+        true
+      );
+      assert.ok(
+        fs
+          .readFileSync(path.join(result.pluginDir, 'agent-templates', 'secondnature-ticket-planner.toml'), 'utf8')
+          .includes('model_reasoning_effort = "low"')
+      );
+      assert.ok(
+        fs
+          .readFileSync(path.join(result.pluginDir, 'agent-templates', 'secondnature-ticket-qa.toml'), 'utf8')
+          .includes('model_reasoning_effort = "medium"')
+      );
+      assert.equal(
+        fs
+          .readFileSync(path.join(result.pluginDir, 'agent-templates', 'secondnature-specialist.toml'), 'utf8')
+          .includes('model_reasoning_effort'),
+        false
+      );
 
       const compatJson = JSON.parse(
         fs.readFileSync(path.join(result.pluginDir, '.codex-plugin', 'plugin.json'), 'utf8')
@@ -463,9 +502,9 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
         targetDir: personalHome,
         bundleDir: built.pluginDir
       });
-      assert.equal(personalInstall.version, '0.2.0');
+      assert.equal(personalInstall.version, '1.0.0-rc.1');
       assert.deepEqual(personalInstall.installedAgents, []);
-      for (const skill of EXPECTED_SKILLS) {
+      for (const skill of EXPECTED_SKILLS.filter((name) => name !== 'secondnature-setup')) {
         const skillDir = path.join(personalInstall.pluginDir, 'skills', skill);
         const instructions = fs.readFileSync(path.join(skillDir, 'SKILL.md'), 'utf8');
         assert.ok(instructions.includes('--no-agents'), skill);
@@ -604,7 +643,9 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
           [
             'secondnature://references/preview-shell',
             'secondnature://references/secondnature-config',
-            'secondnature://references/visual-ux-rubric'
+            'secondnature://references/visual-ux-rubric',
+            'ui://secondnature/delivery-receipt',
+            'ui://secondnature/proposal-review'
           ]
         );
         const readOnlyTools = new Set(['sn_project_status', 'sn_delivery_receipt']);
@@ -619,7 +660,7 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
             assert.equal(tool.annotations.readOnlyHint, false, `${tool.name} readOnlyHint`);
             assert.equal(
               tool.annotations.destructiveHint,
-              tool.name !== 'sn_ticket_claim',
+              !EXPECTED_ADDITIVE_TOOLS.has(tool.name),
               `${tool.name} destructiveHint`
             );
             assert.equal(
@@ -1993,16 +2034,16 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
       const server = 'plugins."secondnature@team.dev".mcp_servers.secondnature';
       const approve = 'default_tools_approval_mode = "approve"';
       const toolApprovals = EXPECTED_TOOLS
-        .filter((name) => !['sn_delivery_receipt', 'sn_project_status', 'sn_ticket_claim'].includes(name))
+        .filter((name) => !['sn_delivery_receipt', 'sn_project_status'].includes(name) && !EXPECTED_ADDITIVE_TOOLS.has(name))
         .map((name) => `tools.${name}.approval_mode = "approve"`);
       for (const settings of [
         `[plugins."secondnature@secondnature".mcp_servers.secondnature]\n${approve}`,
         `[plugins."other-secondnature@team.dev".mcp_servers.secondnature]\n${approve}`,
         `[plugins."secondnature@team.dev".mcp_servers.other]\n${approve}`,
-        `[${server}.tools.sn_project_init]\napproval_mode = "approve"`,
+        `[${server}.tools.sn_project_reset]\napproval_mode = "approve"`,
         `[${server}]\n${toolApprovals.slice(1).join('\n')}\ntools.sn_project_status.approval_mode = "approve"`,
-        `[mcp_servers.secondnature]\n${approve}\ntools.sn_project_init = { approval_mode = "prompt" }`,
-        `[${server}]\n${approve}\ntools = { sn_project_init = { approval_mode = "approve" }, sn_verify_delivery = { approval_mode = "prompt" } }`,
+        `[mcp_servers.secondnature]\n${approve}\ntools.sn_project_reset = { approval_mode = "prompt" }`,
+        `[${server}]\n${approve}\ntools = { sn_project_reset = { approval_mode = "approve" }, sn_verify_delivery = { approval_mode = "prompt" } }`,
         `[${server}]\n${approve}\n[${server}.tools.sn_verify_delivery]\napproval_mode = "prompt"`
       ]) {
         const report = inspect(settings);
@@ -2014,7 +2055,7 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
         "[plugins.'secondnature@team.dev'.mcp_servers.secondnature]\ndefault_tools_approval_mode = 'approve'",
         `[${server}]\n${toolApprovals.join('\n')}`,
         `[${server}]\n${approve}\ntools = {}`,
-        `[${server}]\n${approve}\ntools = { sn_project_init = { approval_mode = "approve" } }`,
+        `[${server}]\n${approve}\ntools = { sn_project_reset = { approval_mode = "approve" } }`,
         `[mcp_servers.secondnature]\n${approve}`
       ]) {
         const report = inspect(settings);
@@ -2022,6 +2063,76 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
         assert.equal(report.warnings, undefined);
       }
     } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('routes personal agent TOMLs to CODEX_HOME, warns on stale local marketplaces, and flags downgrades', () => {
+    const temp = makeTempRoot('sn-codex-s1-9-');
+    const prevCodexHome = process.env.CODEX_HOME;
+    const prevHome = process.env.HOME;
+    try {
+      const fakeHome = path.join(temp.dir, 'home');
+      const customCodexHome = path.join(temp.dir, 'custom-codex');
+      const bundleOut = path.join(temp.dir, 'bundle');
+      const downgradeBundleOut = path.join(temp.dir, 'bundle-old');
+      fs.mkdirSync(fakeHome, { recursive: true });
+      fs.mkdirSync(customCodexHome, { recursive: true });
+      process.env.HOME = fakeHome;
+      process.env.CODEX_HOME = customCodexHome;
+
+      const built = buildCodexBundle({ outputDir: bundleOut });
+      const installed = installCodexPlugin({
+        mode: 'personal',
+        bundleDir: built.pluginDir,
+        withAgents: true
+      });
+      assert.equal(installed.installedAgents.length, 14);
+      assert.equal(fs.existsSync(path.join(customCodexHome, 'agents')), true);
+      assert.equal(fs.readdirSync(path.join(customCodexHome, 'agents')).filter((n) => n.endsWith('.toml')).length, 14);
+      assert.equal(fs.existsSync(path.join(fakeHome, '.codex', 'agents')), false);
+
+      const deletedRepo = path.join(temp.dir, 'deleted-repo');
+      fs.mkdirSync(deletedRepo, { recursive: true });
+      fs.writeFileSync(
+        path.join(customCodexHome, 'config.toml'),
+        `[marketplaces.stale-repo]\nsource_type = "local"\nsource = "${deletedRepo}"\n`,
+        'utf8'
+      );
+
+      const doctor = runDoctor({ mode: 'personal' });
+      assert.equal(doctor.status, 'available');
+      assert.equal(doctor.effectiveCodexHome, customCodexHome);
+      assert.equal(doctor.agentsDir, path.join(customCodexHome, 'agents'));
+      assert.ok(doctor.checks.some((c) => c.name === 'agent-roles-dir' && c.passed));
+      assert.ok(doctor.warnings?.some((w) => w.includes('codex plugin marketplace remove stale-repo')));
+
+      const builtOld = buildCodexBundle({ outputDir: downgradeBundleOut });
+      for (const relManifest of ['plugin.json', path.join('.codex-plugin', 'plugin.json')]) {
+        const manifestPath = path.join(builtOld.pluginDir, relManifest);
+        const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as { version: string };
+        manifest.version = '0.1.0';
+        fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+      }
+
+      const downgraded = upgradeCodexPlugin({
+        mode: 'personal',
+        bundleDir: builtOld.pluginDir,
+        withAgents: true
+      });
+      assert.equal(downgraded.versionChange, 'downgrade');
+      assert.ok(downgraded.warnings?.some((w) => w.includes('downgrade')));
+    } finally {
+      if (prevCodexHome === undefined) {
+        delete process.env.CODEX_HOME;
+      } else {
+        process.env.CODEX_HOME = prevCodexHome;
+      }
+      if (prevHome === undefined) {
+        delete process.env.HOME;
+      } else {
+        process.env.HOME = prevHome;
+      }
       temp.cleanup();
     }
   });
