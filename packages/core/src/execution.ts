@@ -80,6 +80,11 @@ function resolveAndValidateWorktreePath(
   try {
     const out = execFileSync('git', ['-C', realWorktree, 'rev-parse', '--abbrev-ref', 'HEAD'], {
       encoding: 'utf8',
+      env: {
+        ...process.env,
+        GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null',
+        GIT_CONFIG_NOSYSTEM: '1'
+      },
       stdio: ['ignore', 'pipe', 'ignore']
     }).trim();
     if (out && out !== 'HEAD') {

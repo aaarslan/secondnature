@@ -975,12 +975,21 @@ function findAncestorGitMarker(startDir: string): string | undefined {
   }
 }
 
+function isolatedGitEnv(): NodeJS.ProcessEnv {
+  return {
+    ...process.env,
+    GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null',
+    GIT_CONFIG_NOSYSTEM: '1'
+  };
+}
+
 function runGitDetailed(cwd: string, args: string[], maxBuffer = 16 * 1024 * 1024): GitExecResult {
   try {
     const stdout = execFileSync('git', args, {
       cwd,
       encoding: 'utf8',
       maxBuffer,
+      env: isolatedGitEnv(),
       stdio: ['ignore', 'pipe', 'pipe']
     });
     return { ok: true, stdout, stderr: '' };

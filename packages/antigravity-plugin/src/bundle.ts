@@ -81,7 +81,7 @@ const AGENT_ROLE_PROFILES: Record<SubagentRoleId, AgentRoleProfile> = {
   },
   researcher: {
     roleId: 'researcher',
-    model: 'inherit',
+    model: 'flash',
     mainAgent: false,
     subagent: true,
     commandExecutionPolicy: 'sandbox',
@@ -184,7 +184,8 @@ const SKILL_ANTIGRAVITY_NOTES: Record<string, string> = {
   secondnature: [
     '## Antigravity Host Notes',
     '',
-    '- **Bundled subagents (`invoke_subagent`) & model tiers:** Delegate each role to its bundled `secondnature-<role>` agent in a fresh context (`ticket-planner`, `integrator`, `ticket-qa` use `model: flash`; all other roles use `model: inherit`). Every subagent sets `send_message` and `inheritMcp: true` (Antigravity injects `call_mcp_tool`, `list_resources`, and `read_resource` dynamically for `secondnature_secondnature` — never list them in static `tools:`).',
+    '- **Bundled subagents (`invoke_subagent`) & model tiers:** Delegate each role to its bundled `secondnature-<role>` agent in a fresh context (`researcher`, `ticket-planner`, `integrator`, `ticket-qa` use `model: flash`; all other roles use `model: inherit`). Every subagent sets `send_message` and `inheritMcp: true` (Antigravity injects `call_mcp_tool`, `list_resources`, and `read_resource` dynamically for `secondnature_secondnature` — never list them in static `tools:`).',
+    '- **Permissions & sandbox hygiene:** Recommend granting `mcp(secondnature_secondnature/*)` via `/permissions` or Settings upfront so background subagents do not hit 60-second prompt timeouts. On a 60s timeout (*"not an explicit denial"*), pause at `BLOCKED_PERMISSION` and resume/retry sequentially instead of treating it as a permanent session denial. Prefix read-only `git` commands with `GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1` to avoid `~/.config/.../gitconfig` sandbox errors.',
     '- **Blind planner & read-only enforcement:** `secondnature-planner-a` and `secondnature-planner-b` run shell-free (`commandExecutionPolicy: "off"`, static `read_file`, `send_message`, `inheritMcp: true`), submit solely via `sn_plan_submit`, return sealed metadata JSON via `send_message` to the parent caller ID, and never read sibling transcripts or `tasks.json` sealed plans. Discovery, review, QA, and visual roles exclude `write_file`/`edit_file` and load shared references via `read_resource(ServerName="secondnature_secondnature", ...)`.',
     '- **Top-level 1-shot `browser` capture & batched wave:** Antigravity blocks nested `browser` subagents. For interactive previews and live Visual QA, the **main orchestrator** starts the local server (`run_command(IsDaemon: true)`), invokes `invoke_subagent(TypeName="browser", Model="flash")` once across desktop (`>=1280px`), tablet (`768–834px`) and mobile (`~390px`) in all supported themes, empty/populated/loading/error/recovery states, closed + open dropdowns, keyboard traversal, and console/404 checks (`BROWSER_HOST_FACTS`), stops the daemon (`manage_task(Action="kill")`), stores screenshots and `browser-facts.json` strictly in `recordPaths.visualQaDir` (never inside `previewsDir`), and for live QA passes those paths, facts, `recordPaths`, `scope: "build"`, and the latest `record_manifest` result (`revisionId`, `manifestToken`, `changedFiles`) to `secondnature-visual-ux-inspector` (`hostSurface: "host_browser_subagent"`, `sn_record_visual_qa`) alongside Final Reviews A & B (Full `dual_parallel`) or the combined dual-lens reviewer (Focused `combined_single`, `sn_record_review`) in **one turn** up to `maxConcurrentWorkers`. Use `ask_question` for consequential product/UX trade-offs.',
     '- **Bundled MCP engine & progressive MCP Apps:** Ground every workflow transition, hold lock, lease, `manifestToken`-bound review, and hygiene gate in `secondnature-core` (`sn_*` on `secondnature_secondnature`). On hosts supporting SEP-1865 MCP Apps, `sn_proposal_create` (`ui://secondnature/proposal-review`) and `sn_delivery_receipt` (`ui://secondnature/delivery-receipt`) render inline interactive UI while keeping full text output.',
@@ -324,6 +325,7 @@ function renderAntigravityAgentMarkdown(role: MethodologyRoleEntry, roleMarkdown
       '## Antigravity Read-Only Command Discipline',
       '',
       '- `run_command` (with `manage_task`) is granted under `commandExecutionPolicy: "sandbox"` strictly for read-only inspection (`ls`, `rg`/`grep`, `git status`, `git diff`, toolchain checks, non-mutating test/benchmark runs) because `write_file` and `edit_file` are excluded from this allowlist.',
+      '- Prefix read-only `git` commands with `GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1` to avoid `~/.config/.../gitconfig` sandbox errors, and prefer `read_file` over redundant `git`/`node -v` probes when files are already accessible.',
       '- Never modify repository files, never install packages, and never alter git state via shell commands; report concise structured results to your parent caller ID via `send_message`.'
     );
   } else if (role.id === 'preview-designer') {
@@ -334,6 +336,7 @@ function renderAntigravityAgentMarkdown(role: MethodologyRoleEntry, roleMarkdown
       '- For interactive previews, load `secondnature://references/preview-shell` and `secondnature://references/visual-ux-rubric` via dynamically inherited `read_resource(ServerName="secondnature_secondnature", ...)` (or absolute paths provided by the orchestrator).',
       '- Use the supplied `recordPaths.previewsDir` for every artifact. For `nonvisual_demo`, show representative inputs, exact outputs, failure and recovery, then return the labeled demo path without browser work.',
       '- For `interactive_ui`, write a compact (`~300–600` lines inside `#preview-stage`), isolated, zero-comment HTML preview.',
+      '- Prefix any read-only `git` commands with `GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1` and keep all checks inside the workspace or `recordPaths.previewsDir`.',
       '- Do NOT attempt to launch Antigravity\'s built-in `browser` subagent from this nested subagent (live Antigravity blocks nested `browser` subagents; `invoke_subagent` and `manage_subagents` are intentionally excluded). Use `run_command` only for lightweight local static syntax checks if needed; the **main orchestrator** starts the local preview server (`run_command(IsDaemon: true)`), invokes `invoke_subagent(TypeName="browser", Model="flash")` directly to verify desktop (`>=1280px`), tablet (`768–834px`), mobile (`~390px`), all supported themes, and closed+open dropdown states, and stops the daemon (`manage_task(Action="kill")`).',
       '- Reply to your parent caller ID via `send_message` with the exact preview file path, covered journeys/states, and how the orchestrator should serve and verify it.'
     );
@@ -355,6 +358,7 @@ function renderAntigravityAgentMarkdown(role: MethodologyRoleEntry, roleMarkdown
       '## Antigravity Isolated Worktree Handoff',
       '',
       '- When spawned with `Workspace="branch"`, pass the canonical parent `workspacePath` plus your isolated checkout path as `worktreePath` to `sn_ticket_claim` and `sn_ticket_transition(targetStatus="IN_QA")`.',
+      '- Prefix read-only `git` commands with `GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1` and keep all execution checks inside the workspace.',
       '- Report your branch name, `worktreePath`, and modified `ownedPaths` back to the parent caller via `send_message` so edits can be merged into canonical `workspacePath` before the subagent is terminated.'
     );
   } else if (role.id === 'ticket-qa') {
@@ -369,7 +373,16 @@ function renderAntigravityAgentMarkdown(role: MethodologyRoleEntry, roleMarkdown
       '',
       '## Antigravity Branch Integration Check',
       '',
+      '- Prefix read-only `git` commands with `GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1` and keep verification commands inside canonical `workspacePath`.',
       '- Ensure all `Workspace="branch"` specialist edits have been merged into canonical `workspacePath` before claiming/transitioning `INTEGRATED` or calling `sn_verify_delivery(action="record_manifest")`, and never pass an unmerged `worktreePath` as the final integration root.'
+    );
+  } else if (role.id === 'e2e-tester') {
+    sections.push(
+      '',
+      '## Antigravity Sandboxed Test Execution',
+      '',
+      '- Prefix read-only `git` commands with `GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1` to avoid `~/.config/.../gitconfig` sandbox errors, and prefer `read_file` over redundant `git`/`node -v` probes.',
+      '- Execute all tests strictly inside the workspace (never execute copies under `<appDataDir>/brain/.../scratch/`). Run original-code failure checks inline (`node --input-type=module -e ...`) or via a workspace-local temp file deleted before `record_manifest`.'
     );
   }
 
@@ -380,21 +393,23 @@ function renderPluginRulesMarkdown(): string {
   return [
     '# Secondnature Engineering Rules',
     '',
-    '## 1. When to Activate Secondnature Skills',
+    '## 1. When to Activate Secondnature Skills (Explicit Opt-In Only)',
     '',
-    '- Use `secondnature` for end-to-end feature or application builds, or when resuming an active Secondnature project.',
-    '- Use `secondnature-research` for read-only discovery, feasibility analysis, or stack comparison without writing code.',
-    '- Use `secondnature-design` for independent architecture comparison and isolated interactive previews without production edits.',
-    '- Use `secondnature-review` for independent pre-merge maintainer, edge-case, hygiene, and visual UX audits without editing files.',
-    '- Use `secondnature-optimize` for bounded performance or simplification improvements under a recorded 6-part pre-edit contract (max 2 attempts).',
+    '> **Never auto-activate Secondnature or call `sn_*` MCP tools on ordinary requests** that do not mention Secondnature (even if the user asks to build software or preview before editing). Activate a Secondnature skill **ONLY** when the user explicitly requests Secondnature (e.g., `"Use Secondnature..."`, `/secondnature`) or when continuing an active Secondnature conversation.',
+    '',
+    '- When explicitly invoked for end-to-end feature or application builds, or when resuming an active Secondnature project, use `secondnature`.',
+    '- When explicitly invoked for read-only discovery, feasibility analysis, or stack comparison without writing code, use `secondnature-research`.',
+    '- When explicitly invoked for independent architecture comparison and isolated interactive previews without production edits, use `secondnature-design`.',
+    '- When explicitly invoked for independent pre-merge maintainer, edge-case, hygiene, and visual UX audits without editing files, use `secondnature-review`.',
+    '- When explicitly invoked for bounded performance or simplification improvements under a recorded 6-part pre-edit contract (max 2 attempts), use `secondnature-optimize`.',
     '',
     '## 2. Deterministic Core Gates (`secondnature-core` MCP)',
     '',
     '> Apply Sections 2 and 3 **ONLY when a Secondnature skill is active or when resuming an initialized Secondnature project**. Never impose Secondnature workflow gates, `sn_project_init`, or zero-comment defaults on ordinary non-Secondnature conversations.',
     '',
     '- Ground workflow state in the bundled `secondnature-core` MCP server (`sn_*` tools and `secondnature://references/*` resources, exposed in Antigravity under the runtime-namespaced server `secondnature_secondnature` via dynamically inherited `call_mcp_tool` / `read_resource` when lazy-loaded) rather than ad-hoc workspace markdown.',
-    '- If the host rejects any `sn_*` tool call due to approval or permission policy, never retry the same denied call or probe plugin cache files; disclose the exact block and unavailable guarantees (external records, approval locks, digest and hygiene checks, and delivery receipt), explain how to approve the full Secondnature MCP server, and end with an explicit 2-option choice between stopping to enable permissions or continuing locally without Secondnature guarantees.',
-    '- Check `sn_project_status` read-only first. Resume active runs in their recorded mode. Before initializing a new build explain likely host effort and recommend Full by default. Offer Focused only for an isolated low-risk fix. Require explicit agreement before passing `workflowMode: "focused"`. Never downgrade Full. If risk grows, stop, agree to upgrade in place, replan and seek fresh approval.',
+    '- If the host rejects any `sn_*` tool call due to approval or permission policy, never retry the same denied call or probe plugin cache files; disclose the exact block and unavailable guarantees (external records, approval locks, digest and hygiene checks, and delivery receipt), explain how to approve the full Secondnature MCP server, and end with an explicit 2-option choice between stopping to enable permissions or continuing locally without Secondnature guarantees. By contrast, a 60-second subagent permission-prompt timeout (`timed out waiting for user response after 60s`) is not an explicit denial: pause at `BLOCKED_PERMISSION`, recommend granting `mcp(secondnature_secondnature/*)` via `/permissions`, and allow resuming and retrying (sequentially if per-call prompts remain active).',
+    '- Check `sn_project_status` read-only first. Resume active runs in their recorded mode. Before initializing a new build explain likely host effort and recommend Full by default. Offer Focused only for a small, isolated, single-module low-risk fix or utility. Require explicit agreement before passing `workflowMode: "focused"`. Never downgrade Full. If risk grows, stop, agree to upgrade in place, replan and seek fresh approval.',
     '- Capture the verbatim request via `sn_project_init` (default `sensitiveInputHandling: "reject"` blocks detected credentials before writing across persisted tool inputs, explicit `"redact"` masks them) and freeze requirements before planning.',
     '- When `requireIndependentPlans` is `true`, run blind Planner A and Planner B against the same frozen `briefHash` using bundled `secondnature-planner-a` and `secondnature-planner-b` subagents (`invoke_subagent`) — dispatching up to active `maxConcurrentWorkers` independent workers per wave (in parallel when `maxConcurrentWorkers >= 2`, or sequentially when capped at `1`); planners write architectural content exclusively via `sn_plan_submit` and reply via `send_message` only to the parent caller ID with sealed metadata JSON. When `requireIndependentPlans` is `false`, record the single plan via `sn_plan_finalize(action="record_review", decision="single_plan")`.',
     '- After `sn_proposal_create`, present the exact proposal and preview or demonstration in plain language and stop. Only after explicit approval in a later turn, recheck the current run and `proposalHash` against what the user saw before calling `sn_proposal_approve`. Never ask users to copy a hash or claim implementation tickets before approval.',
@@ -430,10 +445,15 @@ function renderPluginReadme(version: string): string {
     '## Included Components',
     '',
     '- **5 Skills:** `secondnature`, `secondnature-research`, `secondnature-design`, `secondnature-review`, and `secondnature-optimize`.',
-    '- **14 Bundled Subagents:** Shell-free blind planners (`secondnature-planner-a`, `secondnature-planner-b`) and `secondnature-discipline-lead`, no-write read-only shell roles (`secondnature-researcher`, `secondnature-plan-critic`, `secondnature-ticket-planner`, `secondnature-final-review-maintainer`, `secondnature-final-review-edge-cases`, `secondnature-ticket-qa`, `secondnature-visual-ux-inspector`), and sandboxed builders (`secondnature-preview-designer`, `secondnature-specialist`, `secondnature-integrator`, `secondnature-e2e-tester`). All 14 set `inheritMcp: true` without listing dynamic MCP tool names in static `tools:` frontmatter; mechanical roles (`ticket-planner`, `integrator`, `ticket-qa`) use `model: flash` while architectural, coding, preview, and final review roles use `model: inherit`. Built-in `browser` capture is invoked directly by the top-level orchestrator.',
+    '- **14 Bundled Subagents:** Shell-free blind planners (`secondnature-planner-a`, `secondnature-planner-b`) and `secondnature-discipline-lead`, no-write read-only shell roles (`secondnature-researcher`, `secondnature-plan-critic`, `secondnature-ticket-planner`, `secondnature-final-review-maintainer`, `secondnature-final-review-edge-cases`, `secondnature-ticket-qa`, `secondnature-visual-ux-inspector`), and sandboxed builders (`secondnature-preview-designer`, `secondnature-specialist`, `secondnature-integrator`, `secondnature-e2e-tester`). All 14 set `inheritMcp: true` without listing dynamic MCP tool names in static `tools:` frontmatter; discovery and mechanical roles (`researcher`, `ticket-planner`, `integrator`, `ticket-qa`) use `model: flash` while architectural, coding, preview, and final review roles use `model: inherit`. Built-in `browser` capture is invoked directly by the top-level orchestrator.',
     '- **MCP Server (`secondnature` -> runtime `secondnature_secondnature`):** Local Node.js >= 22 stdio `secondnature-core` server providing 18 deterministic `sn_*` tools (2 read-only, 7 strictly additive, 9 destructive/state-updating; all schemas < 4 KB) with parsed test receipts, anti-reward-hacking diff audits, `browser-facts.json` checks, and `worktreePath` isolation support for `Workspace="branch"` parallel specialist waves, plus 3 MCP reference resources (`secondnature://references/{visual-ux-rubric,preview-shell,secondnature-config}`) and 2 progressive SEP-1865 MCP App UI resources (`ui://secondnature/proposal-review`, `ui://secondnature/delivery-receipt`) with private 4-record state, `visualQaDir`, and external `receipt.md` enforced outside the workspace and containing Git worktree.',
     '- **Standalone CLI (`cli/cli.js`):** Self-contained `install`, `upgrade`, `uninstall`, and `doctor` commands runnable directly from an extracted release archive.',
     '- **Scoped Always-On Rules (`rules/AGENTS.md`):** Skill routing, active-session-only deterministic gates & craft defaults, and Antigravity lifecycle safety.',
+    '',
+    '## Recommended Antigravity Permissions',
+    '',
+    '- Add `mcp(secondnature_secondnature/*)` via `/permissions` or Settings so background subagents do not hit 60-second MCP prompt timeouts across the 18 `sn_*` tools.',
+    '- If Node.js is installed under a home-directory version manager (for example `mise`, `nvm`, `asdf`, `fnm`, or `volta`), allow read access inside `/permissions` (for example `read_file(~/.local/share/mise/*)`) so sandboxed subagents can run `node`.',
     '',
     '## Requirements',
     '',
@@ -668,7 +688,7 @@ export function buildAntigravityBundle(options: BuildOptions = {}): BuildResult 
   const methodologyDir = path.resolve(options.methodologyDir ?? path.join(repoRoot, 'packages', 'methodology'));
   const assetsDir = path.resolve(options.assetsDir ?? path.join(repoRoot, 'assets'));
   const outputDir = path.resolve(options.outputDir ?? getDefaultBundleOutputDir());
-  const version = options.version ?? pkgMeta.version ?? '1.0.0-rc.1';
+  const version = options.version ?? pkgMeta.version ?? '1.0.0-rc.2';
 
   const manifestPath = path.join(methodologyDir, 'manifest.json');
   if (!fs.existsSync(manifestPath)) {

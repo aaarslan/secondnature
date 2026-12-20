@@ -10,6 +10,7 @@ import {
   DELIVERY_RECEIPT_APP_URI,
   MCP_APP_MIME_TYPE,
   PROPOSAL_REVIEW_APP_URI,
+  captureGitBaseline,
   getProjectPaths,
   loadProjectState,
   planFinalize,
@@ -18,6 +19,7 @@ import {
   proposalApprove,
   proposalCreate,
   recordResearch,
+  runAntiRewardHackingAudit,
   ticketClaim,
   ticketTransition,
   ticketUpsert,
@@ -422,6 +424,51 @@ describe('stage 3 MCP 2025-11-25, SEP-1865 MCP Apps, and worktreePath isolation'
         'rev-wt'
       );
     } finally {
+      fs.rmSync(temp, { recursive: true, force: true });
+    }
+  });
+
+  it('ignores unreadable or broken GIT_CONFIG_GLOBAL in baseline capture and diff audit', () => {
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-s3-gitconfig-'));
+    const ws = path.join(temp, 'ws');
+    const brokenConfig = path.join(temp, 'broken.gitconfig');
+    const prevGlobal = process.env.GIT_CONFIG_GLOBAL;
+    const prevNoSystem = process.env.GIT_CONFIG_NOSYSTEM;
+    fs.mkdirSync(ws, { recursive: true });
+    fs.writeFileSync(
+      brokenConfig,
+      '[include]\n  path = /nonexistent-dir-sn-test/missing.gitconfig\n[bad syntax\n',
+      'utf8'
+    );
+    try {
+      initGitRepo(ws);
+      fs.writeFileSync(path.join(ws, 'app.mjs'), 'export const value = 1;\n', 'utf8');
+      commitAll(ws, 'init');
+
+      process.env.GIT_CONFIG_GLOBAL = brokenConfig;
+      delete process.env.GIT_CONFIG_NOSYSTEM;
+
+      const baseline = captureGitBaseline(ws);
+      assert.equal(baseline.isGitRepo, true);
+      assert.ok(baseline.headCommit);
+
+      fs.writeFileSync(path.join(ws, 'skip.test.mjs'), 'import { it } from "node:test";\nit.skip("x", () => {});\n', 'utf8');
+      const report = runAntiRewardHackingAudit(ws, baseline, 'standalone', {
+        changedFiles: ['skip.test.mjs']
+      });
+      assert.equal(report.passed, false);
+      assert.ok(report.blockingCount >= 1);
+    } finally {
+      if (prevGlobal === undefined) {
+        delete process.env.GIT_CONFIG_GLOBAL;
+      } else {
+        process.env.GIT_CONFIG_GLOBAL = prevGlobal;
+      }
+      if (prevNoSystem === undefined) {
+        delete process.env.GIT_CONFIG_NOSYSTEM;
+      } else {
+        process.env.GIT_CONFIG_NOSYSTEM = prevNoSystem;
+      }
       fs.rmSync(temp, { recursive: true, force: true });
     }
   });

@@ -147,7 +147,7 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
     const temp = makeTempRoot('sn-agy-bundle-');
     try {
       const result = buildAntigravityBundle({ outputDir: temp.dir });
-      assert.equal(result.version, '1.0.0-rc.1');
+      assert.equal(result.version, '1.0.0-rc.2');
       assert.deepEqual(result.skills, [...EXPECTED_SKILL_NAMES]);
       assert.deepEqual(result.agents, EXPECTED_AGENTS);
       assert.equal(result.agents.length, 14);
@@ -166,7 +166,7 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
       assert.equal(pluginJson.$schema, PLUGIN_SCHEMA_URL);
       assert.equal(pluginJson.name, PLUGIN_NAME);
       assert.equal(pluginJson.displayName, 'Secondnature');
-      assert.equal(pluginJson.version, '1.0.0-rc.1');
+      assert.equal(pluginJson.version, '1.0.0-rc.2');
       assert.equal(pluginJson.logo, PLUGIN_LOGO);
       assert.equal(pluginJson.license, 'MIT');
       assert.equal(pluginJson.homepage, 'https://secondnature.dev');
@@ -192,6 +192,12 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
 
       const rulesRaw = fs.readFileSync(path.join(result.pluginDir, 'rules', 'AGENTS.md'), 'utf8');
       assert.equal(rulesRaw.startsWith('---\n'), false);
+      assert.ok(rulesRaw.includes('Explicit Opt-In Only'));
+      assert.ok(rulesRaw.includes('Never auto-activate Secondnature'));
+      assert.equal(
+        rulesRaw.includes('- Use `secondnature` for end-to-end feature or application builds'),
+        false
+      );
       assert.ok(
         rulesRaw.includes(
           'ONLY when a Secondnature skill is active or when resuming an initialized Secondnature project'
@@ -201,6 +207,14 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
       assert.ok(rulesRaw.includes('[Secondnature](customization://secondnature)'));
       assert.ok(rulesRaw.includes('~/.gemini/config/config.json'));
       assert.ok(rulesRaw.includes('never retry the same denied call'));
+      assert.ok(rulesRaw.includes('mcp(secondnature_secondnature/*)'));
+      assert.ok(rulesRaw.includes('timed out waiting for user response after 60s'));
+      const skillRaw = fs.readFileSync(path.join(result.pluginDir, 'skills', 'secondnature', 'SKILL.md'), 'utf8');
+      assert.ok(skillRaw.includes('GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1'));
+      assert.ok(skillRaw.includes('mcp(secondnature_secondnature/*)'));
+      const readmeRaw = fs.readFileSync(path.join(result.pluginDir, 'README.md'), 'utf8');
+      assert.ok(readmeRaw.includes('mcp(secondnature_secondnature/*)'));
+      assert.ok(FLASH_MODEL_ROLES.includes('researcher'));
       assert.ok(rulesRaw.includes('maxConcurrentWorkers'));
       assert.ok(rulesRaw.includes('in parallel when `maxConcurrentWorkers >= 2`, or sequentially when capped at `1`'));
       assert.ok(rulesRaw.includes('queuing any remainder across waves on the same `revisionId` + `manifestToken`'));

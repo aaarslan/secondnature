@@ -27,7 +27,7 @@ For builds, inspect the changed files and tests against `brief.md`, `plan.md` an
    - **Clean delivered repo hygiene:** Are runnable verification scripts kept cleanly under `test/` (if wired as a real runnable check) or outside the delivered repo root, with zero stray ad-hoc `checks/` folders cluttering the user's app root?
 3. **Real-World Usability (`usabilityChecked`):**
    - Are error messages actionable, defaults sensible, installation/startup ergonomics clean, and operational failure/recovery behaviors maintainable long-term?
-   - Does the product honor the **Product Ergonomics & Human Forgiveness** principles in [visual-ux-rubric.md](../rubrics/visual-ux-rubric.md) — reversible actions over unrequested permanent lock-ins, no form defaults that immediately trigger an irreversible lock-in upon saving, practical everyday context where natural, and both lossless round-trip backups and plain human-authored file imports when CSV/structured import/export is supported?
+   - When `hasUi: true`, verify the product honors the **Product Ergonomics & Human Forgiveness** principles in [visual-ux-rubric.md](../rubrics/visual-ux-rubric.md) — reversible actions over unrequested permanent lock-ins, no form defaults that immediately trigger an irreversible lock-in upon saving, practical everyday context where natural, and both lossless round-trip backups and plain human-authored file imports when CSV/structured import/export is supported. For non-UI libraries or CLIs (`hasUi: false`), skip loading the visual rubric and evaluate ergonomic APIs, reversible defaults, and clear error messages directly.
 
 ## Severity Calibration & Anti-Churn Discipline
 

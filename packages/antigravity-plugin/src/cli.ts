@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import os from 'node:os';
 import { buildAntigravityBundle, findPackagedBundleRoot } from './bundle.js';
 import {
   installAntigravityPlugin,
@@ -417,6 +418,14 @@ function main(): void {
           lines.push(`  - ${issue}`);
         }
       }
+      if (report.status === 'available') {
+        lines.push('Recommended Permissions:');
+        lines.push('  - Grant mcp(secondnature_secondnature/*) via /permissions to prevent 60s subagent MCP prompt timeouts.');
+        const nodeManagerRule = detectNodeManagerReadRule(process.execPath, os.homedir());
+        if (nodeManagerRule) {
+          lines.push(`  - Grant ${nodeManagerRule} via /permissions so sandboxed subagents can run node.`);
+        }
+      }
       process.stdout.write(`${lines.join('\n')}\n`);
     }
     if (report.status !== 'available') {
@@ -426,6 +435,25 @@ function main(): void {
   }
 
   throw new Error(`Unknown command "${command}". Run "secondnature-antigravity help" for usage.`);
+}
+
+function detectNodeManagerReadRule(execPath: string, homeDir: string): string | undefined {
+  const normalizedExec = execPath.replace(/\\/g, '/');
+  const normalizedHome = homeDir.replace(/\\/g, '/').replace(/\/+$/, '');
+  const managers = [
+    '.local/share/mise',
+    '.nvm',
+    '.asdf',
+    '.fnm',
+    '.volta'
+  ];
+  for (const rel of managers) {
+    const absPrefix = `${normalizedHome}/${rel}`;
+    if (normalizedExec === absPrefix || normalizedExec.startsWith(`${absPrefix}/`)) {
+      return `read_file(~/${rel}/*)`;
+    }
+  }
+  return undefined;
 }
 
 try {

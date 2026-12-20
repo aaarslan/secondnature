@@ -38,6 +38,19 @@ node evaluation/transfer/check.mjs "$CANDIDATE"
 
 Run the candidate's own tests separately. For notes, verify the original tests remain intact and pass. Run the added regression against the unchanged seed and then the fix in disposable copies. It must fail for the reported behavior and pass after the fix. The original two tests pass on the seed while the independent checks expose two failures.
 
+## Automated runner (`evaluation/runner.mjs`)
+
+To prepare, run headlessly without manual prompting, and score paired comparisons in isolated temporary directories (without mutating `~/.codex/config.toml` or `~/.gemini/config/config.json`):
+
+```sh
+node evaluation/runner.mjs run --host codex --fixtures notes --out-dir /tmp/sn-eval-codex --dry-run
+node evaluation/runner.mjs run --host antigravity --fixtures all --out-dir /tmp/sn-eval-agy --dry-run
+node evaluation/runner.mjs run --host codex --fixtures all --out-dir /tmp/sn-eval-codex
+node evaluation/runner.mjs run --host antigravity --fixtures all --out-dir /tmp/sn-eval-agy
+```
+
+For `tasks`, `score` and `run` automatically invoke the zero-dependency Chrome CDP verifier (`evaluation/tasks/browser-check.mjs`) covering the four core checks, keyboard submission, 390 px overflow, and separate storage/XSS holdouts (`"{}"`, `"{broken"`, and `<img src=x onerror=...>`). For `notes`, `score` automatically verifies that both original seed test titles remain intact, the added regression fails on the unchanged seed, and the suite passes on the candidate.
+
 ## Scoring and reporting
 
 - Mark each of the four product checks **pass**, **fail** or **unverified** with observed evidence. A missing required export is a failure. A blocked browser check is unverified. A passing count never hides either. Assign **complete** only if all four pass, all explicit product requirements are met, the delivered revision launches as documented and there are no blocking regressions. Otherwise assign **open** and name the reason.

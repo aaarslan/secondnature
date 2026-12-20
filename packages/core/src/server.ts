@@ -33,7 +33,7 @@ import { getProjectPaths, loadProjectState } from './storage.js';
 import { SecondnatureError } from './types.js';
 
 export const SERVER_NAME = 'secondnature-core';
-export const SERVER_VERSION = '1.0.0-rc.1';
+export const SERVER_VERSION = '1.0.0-rc.2';
 const MAX_STRUCTURED_CONTENT_BYTES = 512_000;
 
 function okResult(

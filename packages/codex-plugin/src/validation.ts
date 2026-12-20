@@ -1086,7 +1086,7 @@ export function probeMcpServer(
       params: {
         protocolVersion: '2025-11-25',
         capabilities: {},
-        clientInfo: { name: 'secondnature-codex-doctor', version: '1.0.0-rc.1' }
+        clientInfo: { name: 'secondnature-codex-doctor', version: '1.0.0-rc.2' }
       }
     }),
     JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),

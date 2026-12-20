@@ -1165,13 +1165,14 @@ export function validateAntigravityBundle(
       ruleErrors.push(`rules/AGENTS.md is ${byteLength} bytes, which reaches/exceeds the ${MAX_RULES_BYTES}-byte cap`);
     }
     if (
+      !rawRules.includes('Never auto-activate Secondnature') ||
       !rawRules.includes(
         'ONLY when a Secondnature skill is active or when resuming an initialized Secondnature project'
       ) ||
       !rawRules.includes('ordinary non-Secondnature conversations')
     ) {
       ruleErrors.push(
-        'rules/AGENTS.md must explicitly scope Sections 2 and 3 to active Secondnature sessions and exclude ordinary non-Secondnature conversations'
+        'rules/AGENTS.md must explicitly forbid auto-activation, scope Sections 2 and 3 to active Secondnature sessions, and exclude ordinary non-Secondnature conversations'
       );
     }
     if (ruleErrors.length === 0) {
@@ -1414,7 +1415,7 @@ export function runMcpServerStartupCheck(
       params: {
         protocolVersion: '2025-11-25',
         capabilities: {},
-        clientInfo: { name: 'secondnature-antigravity-doctor', version: '1.0.0-rc.1' }
+        clientInfo: { name: 'secondnature-antigravity-doctor', version: '1.0.0-rc.2' }
       }
     }),
     JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),

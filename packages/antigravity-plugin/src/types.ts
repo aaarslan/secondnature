@@ -100,6 +100,7 @@ export const MCP_DYNAMIC_TOOLS_FORBIDDEN_SET = new Set<string>(
 );
 
 export const FLASH_MODEL_ROLES: readonly SubagentRoleId[] = [
+  'researcher',
   'ticket-planner',
   'integrator',
   'ticket-qa'
