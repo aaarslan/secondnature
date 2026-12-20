@@ -147,7 +147,7 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
     const temp = makeTempRoot('sn-agy-bundle-');
     try {
       const result = buildAntigravityBundle({ outputDir: temp.dir });
-      assert.equal(result.version, '1.0.0-rc.2');
+      assert.equal(result.version, '1.0.0');
       assert.deepEqual(result.skills, [...EXPECTED_SKILL_NAMES]);
       assert.deepEqual(result.agents, EXPECTED_AGENTS);
       assert.equal(result.agents.length, 14);
@@ -166,7 +166,7 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
       assert.equal(pluginJson.$schema, PLUGIN_SCHEMA_URL);
       assert.equal(pluginJson.name, PLUGIN_NAME);
       assert.equal(pluginJson.displayName, 'Secondnature');
-      assert.equal(pluginJson.version, '1.0.0-rc.2');
+      assert.equal(pluginJson.version, '1.0.0');
       assert.equal(pluginJson.logo, PLUGIN_LOGO);
       assert.equal(pluginJson.license, 'MIT');
       assert.equal(pluginJson.homepage, 'https://secondnature.dev');
@@ -210,6 +210,7 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
       assert.ok(rulesRaw.includes('mcp(secondnature_secondnature/*)'));
       assert.ok(rulesRaw.includes('timed out waiting for user response after 60s'));
       const skillRaw = fs.readFileSync(path.join(result.pluginDir, 'skills', 'secondnature', 'SKILL.md'), 'utf8');
+      assert.ok(Buffer.byteLength(skillRaw, 'utf8') < 13_000);
       assert.ok(skillRaw.includes('GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1'));
       assert.ok(skillRaw.includes('mcp(secondnature_secondnature/*)'));
       const readmeRaw = fs.readFileSync(path.join(result.pluginDir, 'README.md'), 'utf8');
@@ -1102,6 +1103,16 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
           fs.writeFileSync(p, content, 'utf8');
         },
         'agents'
+      );
+
+      runNegativeCase(
+        'ordinary-mcp-calls-allowed',
+        (copyDir) => {
+          const p = path.join(copyDir, 'rules', 'AGENTS.md');
+          const original = fs.readFileSync(p, 'utf8');
+          fs.writeFileSync(p, original.replace('or call `sn_*`', 'but call `sn_*`'), 'utf8');
+        },
+        'rules'
       );
 
       runNegativeCase(

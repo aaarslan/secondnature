@@ -448,7 +448,11 @@ describe('stage 3 MCP 2025-11-25, SEP-1865 MCP Apps, and worktreePath isolation'
       process.env.GIT_CONFIG_GLOBAL = brokenConfig;
       delete process.env.GIT_CONFIG_NOSYSTEM;
 
+      const indexPath = path.join(ws, '.git', 'index');
+      const originalIndex = fs.readFileSync(indexPath);
+      fs.utimesSync(path.join(ws, 'app.mjs'), 1, 1);
       const baseline = captureGitBaseline(ws);
+      assert.deepEqual(fs.readFileSync(indexPath), originalIndex);
       assert.equal(baseline.isGitRepo, true);
       assert.ok(baseline.headCommit);
 

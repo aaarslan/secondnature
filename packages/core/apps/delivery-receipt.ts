@@ -459,7 +459,8 @@ function renderReceipt(app: App, root: HTMLElement, payload: Record<string, unkn
     addKv('Workspace matches manifest', matchVal === true ? 'yes' : matchVal === false ? 'no' : 'unknown');
     addKv('Workspace digest', integrity.workspaceDigest ? shortHash(asString(integrity.workspaceDigest)) : 'none');
     addKv('Proposal hash', integrity.proposalHash ? shortHash(asString(integrity.proposalHash)) : 'none');
-    addKv('Preview hash', integrity.previewHash ? shortHash(asString(integrity.previewHash)) : 'none');
+    addKv('Preview content hash', integrity.previewContentHash ? shortHash(asString(integrity.previewContentHash)) : 'none');
+    addKv('Preview metadata hash', integrity.previewHash ? shortHash(asString(integrity.previewHash)) : 'none');
     addKv('Artifact digest', integrity.artifactDigest ? shortHash(asString(integrity.artifactDigest)) : 'none');
     panel.appendChild(kv);
 
@@ -593,9 +594,11 @@ function renderReceipt(app: App, root: HTMLElement, payload: Record<string, unkn
   renderPanel();
 }
 
+declare const __SECONDNATURE_APP_VERSION__: string;
+
 const root = document.getElementById('app');
 if (root) {
-  const app = new App({ name: 'secondnature-delivery-receipt', version: '1.0.0-rc.1' }, {});
+  const app = new App({ name: 'secondnature-delivery-receipt', version: __SECONDNATURE_APP_VERSION__ }, {});
   renderStateCard(root, 'Secondnature · Delivery Receipt', 'Loading receipt', 'Waiting for delivery receipt data from the host.');
   initHostStyling(app);
 

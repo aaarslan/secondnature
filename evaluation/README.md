@@ -1,6 +1,6 @@
 # Comparing builds with and without Secondnature
 
-These five fixtures define a repeatable comparison. No host comparisons have been run and no results are implied. The checks use synthetic inputs and Node.js 22 or later. Starting a host trial or spending account usage requires separate authorization.
+These five fixtures define a repeatable comparison. See the [qualification matrix](qualification-matrix.md) for earlier trials and limitations. The checks use synthetic inputs and Node.js 22 or later. Starting a host trial or spending account usage requires separate authorization.
 
 | Project | Give the builder | Start from | Keep with the evaluator |
 | --- | --- | --- | --- |
@@ -40,16 +40,20 @@ Run the candidate's own tests separately. For notes, verify the original tests r
 
 ## Automated runner (`evaluation/runner.mjs`)
 
-To prepare, run headlessly without manual prompting, and score paired comparisons in isolated temporary directories (without mutating `~/.codex/config.toml` or `~/.gemini/config/config.json`):
+Use a new empty output location for each run. Dry runs prepare plans without launching hosts. Live runs use host accounts and can spend usage. The runner sends a fixed approval reply when it detects a build approval request. This heuristic cannot judge whether a proposal meets the brief. Review transcripts before scoring the process.
+
+Use a trusted, isolated evaluation environment. Scoring executes candidate code with the evaluator’s permissions. Live Codex runs use per-arm config directories with links to host authentication and, for the plugin arm, plugins. Keep those directories and logs private. Share only reviewed, anonymous product files.
+
+The last two commands require explicit authorization for live usage.
 
 ```sh
-node evaluation/runner.mjs run --host codex --fixtures notes --out-dir /tmp/sn-eval-codex --dry-run
-node evaluation/runner.mjs run --host antigravity --fixtures all --out-dir /tmp/sn-eval-agy --dry-run
-node evaluation/runner.mjs run --host codex --fixtures all --out-dir /tmp/sn-eval-codex
-node evaluation/runner.mjs run --host antigravity --fixtures all --out-dir /tmp/sn-eval-agy
+node evaluation/runner.mjs run --host codex --fixtures notes --out-dir "${TMPDIR:-/tmp}/sn-plan-codex" --dry-run
+node evaluation/runner.mjs run --host antigravity --fixtures all --out-dir "${TMPDIR:-/tmp}/sn-plan-agy" --dry-run
+node evaluation/runner.mjs run --host codex --fixtures all --out-dir "${TMPDIR:-/tmp}/sn-eval-codex"
+node evaluation/runner.mjs run --host antigravity --fixtures all --out-dir "${TMPDIR:-/tmp}/sn-eval-agy"
 ```
 
-For `tasks`, `score` and `run` automatically invoke the zero-dependency Chrome CDP verifier (`evaluation/tasks/browser-check.mjs`) covering the four core checks, keyboard submission, 390 px overflow, and separate storage/XSS holdouts (`"{}"`, `"{broken"`, and `<img src=x onerror=...>`). For `notes`, `score` automatically verifies that both original seed test titles remain intact, the added regression fails on the unchanged seed, and the suite passes on the candidate.
+For `tasks`, `score` and `run` automatically invoke the zero-dependency Chrome CDP verifier (`evaluation/tasks/browser-check.mjs`) covering the four core checks, keyboard submission, 390 px overflow, and separate storage/XSS holdouts (`"{}"`, `"{broken"`, and `<img src=x onerror=...>`). Saved CDP results require a matching workspace digest. For `notes`, `score` checks for a test failure on the seed and a passing suite including the two original test titles on the candidate. Inspect the assertions and failure reason separately.
 
 ## Scoring and reporting
 

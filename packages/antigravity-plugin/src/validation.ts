@@ -1165,7 +1165,8 @@ export function validateAntigravityBundle(
       ruleErrors.push(`rules/AGENTS.md is ${byteLength} bytes, which reaches/exceeds the ${MAX_RULES_BYTES}-byte cap`);
     }
     if (
-      !rawRules.includes('Never auto-activate Secondnature') ||
+      !rawRules.includes('Never auto-activate Secondnature or call `sn_*` MCP tools on ordinary requests') ||
+      !rawRules.includes('Activate a Secondnature skill **ONLY** when the user explicitly requests Secondnature') ||
       !rawRules.includes(
         'ONLY when a Secondnature skill is active or when resuming an initialized Secondnature project'
       ) ||
@@ -1415,7 +1416,7 @@ export function runMcpServerStartupCheck(
       params: {
         protocolVersion: '2025-11-25',
         capabilities: {},
-        clientInfo: { name: 'secondnature-antigravity-doctor', version: '1.0.0-rc.2' }
+        clientInfo: { name: 'secondnature-antigravity-doctor', version: '1.0.0' }
       }
     }),
     JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),

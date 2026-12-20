@@ -117,6 +117,9 @@ export function preparePair(flags) {
   const pairId = typeof flags['pair-id'] === 'string' && flags['pair-id'].trim()
     ? flags['pair-id'].trim()
     : `${fixture}-${crypto.randomBytes(3).toString('hex')}`;
+  if (/[/\\]/.test(pairId)) {
+    throw new Error('Pair ID must not contain path separators.');
+  }
   const seed = flags.seed !== undefined ? String(flags.seed) : `${pairId}-${crypto.randomBytes(4).toString('hex')}`;
   const pluginFirst = deterministicPluginFirst(seed);
 
@@ -797,7 +800,6 @@ export function verifyNotesRegression(workspaceDir) {
   }
   const testSource = fs.readFileSync(candidateTest, 'utf8');
   const missingTitles = ORIGINAL_SEED_TEST_TITLES.filter((title) => !testSource.includes(title));
-  const originalTestsIntact = missingTitles.length === 0;
 
   const tempSeedDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-notes-red-'));
   const tempGreenDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-notes-green-'));
@@ -806,22 +808,27 @@ export function verifyNotesRegression(workspaceDir) {
     fs.copyFileSync(seedNotes, path.join(tempSeedDir, 'notes.mjs'));
     const childEnv = { ...process.env };
     delete childEnv.NODE_TEST_CONTEXT;
-    const redProc = spawnSync(process.execPath, ['--test'], {
+    const redProc = spawnSync(process.execPath, ['--test', '--test-reporter=tap'], {
       cwd: tempSeedDir,
       env: childEnv,
       encoding: 'utf8',
       timeout: 30_000
     });
-    const failsOnOriginalSeed = redProc.status !== 0;
+    const failsOnOriginalSeed = redProc.status === 1 && !redProc.error &&
+      /failureType: ['"]testCodeFailure['"]/.test(redProc.stdout) && !/^\s+exitCode:/m.test(redProc.stdout);
 
     copyWorkspaceForTest(workspaceDir, tempGreenDir);
-    const greenProc = spawnSync(process.execPath, ['--test'], {
+    const greenProc = spawnSync(process.execPath, ['--test', '--test-reporter=tap'], {
       cwd: tempGreenDir,
       env: childEnv,
       encoding: 'utf8',
       timeout: 30_000
     });
-    const passesOnCandidate = greenProc.status === 0;
+    const passesOnCandidate = greenProc.status === 0 && !greenProc.error;
+    const greenResults = (greenProc.stdout ?? '').split(/\r?\n/);
+    const originalTestsIntact = missingTitles.length === 0 && ORIGINAL_SEED_TEST_TITLES.every((title) =>
+      greenResults.some((line) => line.startsWith('ok ') && line.endsWith(` - ${title}`))
+    );
 
     const passed = originalTestsIntact && failsOnOriginalSeed && passesOnCandidate;
     return {
@@ -842,9 +849,18 @@ export function verifyNotesRegression(workspaceDir) {
 async function runFixtureCheck(fixture, pairDir, armId, workspaceDir, options = {}) {
   const checkScript = path.join(SCRIPT_DIR, fixture, 'check.mjs');
   if (!fs.existsSync(checkScript)) {
+    const workspaceDigest = crypto.createHash('sha256').update(JSON.stringify(snapshotWorkspace(workspaceDir))).digest('hex');
     const browserChecksPath = path.join(pairDir, `${armId}-browser-checks.json`);
     if (fs.existsSync(browserChecksPath) && fs.statSync(browserChecksPath).isFile()) {
       const parsed = JSON.parse(fs.readFileSync(browserChecksPath, 'utf8'));
+      if (parsed.source === 'cdp_browser_check' && parsed.workspaceDigest !== workspaceDigest) {
+        return {
+          status: 'unverified',
+          exitCode: null,
+          source: browserChecksPath,
+          details: 'Saved browser results lack a matching workspace digest. Capture fresh evidence in a new pair.'
+        };
+      }
       const status = parsed.status === 'unverified' ? 'unverified' : parsed.passed === true ? 'pass' : 'fail';
       return {
         status,
@@ -867,6 +883,7 @@ async function runFixtureCheck(fixture, pairDir, armId, workspaceDir, options = 
       screenshotsDir: shotsDir,
       chromeBin: options.chromeBin
     });
+    result.workspaceDigest = workspaceDigest;
     fs.writeFileSync(browserChecksPath, `${JSON.stringify(result, null, 2)}\n`, 'utf8');
     return {
       status: result.status,
@@ -1023,7 +1040,7 @@ function createCodexArmConfig(armDir, arm, flags) {
   const sourceCodexHome = process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
   const sourceAuth = path.join(sourceCodexHome, 'auth.json');
   const targetAuth = path.join(codexHome, 'auth.json');
-  if (fs.existsSync(sourceAuth) && !fs.existsSync(targetAuth)) {
+  if (!flags['dry-run'] && fs.existsSync(sourceAuth) && !fs.existsSync(targetAuth)) {
     fs.symlinkSync(sourceAuth, targetAuth);
   }
   const configLines = [
@@ -1039,7 +1056,7 @@ function createCodexArmConfig(armDir, arm, flags) {
   if (arm.treatment === 'secondnature') {
     const sourcePlugins = path.join(sourceCodexHome, 'plugins');
     const targetPlugins = path.join(codexHome, 'plugins');
-    if (fs.existsSync(sourcePlugins) && !fs.existsSync(targetPlugins)) {
+    if (!flags['dry-run'] && fs.existsSync(sourcePlugins) && !fs.existsSync(targetPlugins)) {
       fs.symlinkSync(sourcePlugins, targetPlugins);
     }
     configLines.push('[features]');
@@ -1129,6 +1146,7 @@ function runCommandStreaming(binary, args, options) {
     const stdoutChunks = [];
     const stderrChunks = [];
     let timedOut = false;
+    let killTimer;
     const child = spawn(binary, args, {
       cwd: options.cwd,
       env: options.env,
@@ -1137,8 +1155,8 @@ function runCommandStreaming(binary, args, options) {
     const timer = setTimeout(() => {
       timedOut = true;
       child.kill('SIGTERM');
-      setTimeout(() => {
-        if (!child.killed) {
+      killTimer = setTimeout(() => {
+        if (child.exitCode === null && child.signalCode === null) {
           child.kill('SIGKILL');
         }
       }, 3000);
@@ -1147,6 +1165,7 @@ function runCommandStreaming(binary, args, options) {
     child.stderr.on('data', (chunk) => stderrChunks.push(chunk));
     child.on('error', (error) => {
       clearTimeout(timer);
+      clearTimeout(killTimer);
       resolve({
         exitCode: null,
         timedOut,
@@ -1156,6 +1175,7 @@ function runCommandStreaming(binary, args, options) {
     });
     child.on('close', (code) => {
       clearTimeout(timer);
+      clearTimeout(killTimer);
       resolve({
         exitCode: code,
         timedOut,
@@ -1227,6 +1247,13 @@ function extractTurnMetadata(jsonlText, host) {
   return { sessionId, lastMessage, baselineContaminated };
 }
 
+function requestsBuildApproval(text) {
+  if (/enable Secondnature permissions|continue locally without|BLOCKED_PERMISSION|STOPPED_LIMIT/i.test(text)) {
+    return false;
+  }
+  return /\b(?:approve|approval)\b|yes,\s*build it|would you like me to build/i.test(text);
+}
+
 function looksLikeClarificationOnly(text) {
   if (!text) {
     return false;
@@ -1294,6 +1321,10 @@ export async function runEvaluation(flags) {
 
   const maxTurnSeconds = flags['max-turn-seconds'] ? Number(flags['max-turn-seconds']) : 900;
   const maxClarifications = flags['max-clarifications'] !== undefined ? Number(flags['max-clarifications']) : 2;
+  if (!Number.isFinite(maxTurnSeconds) || maxTurnSeconds <= 0 || maxTurnSeconds * 1000 > 2_147_483_647 ||
+      !Number.isSafeInteger(maxClarifications) || maxClarifications < 0) {
+    throw new Error('Expected a positive turn timeout and a non-negative integer clarification limit.');
+  }
   const dryRun = Boolean(flags['dry-run']);
   const codexBin = typeof flags['codex-bin'] === 'string' ? flags['codex-bin'] : 'codex';
   const agyBin = typeof flags['agy-bin'] === 'string' ? flags['agy-bin'] : 'agy';
@@ -1336,9 +1367,10 @@ export async function runEvaluation(flags) {
         continue;
       }
 
-      const env = host === 'codex'
-        ? { ...process.env, CODEX_HOME: configPath, ...isolatedGitEnv() }
-        : { ...process.env, ...isolatedGitEnv() };
+      const env = isolatedGitEnv();
+      if (host === 'codex') {
+        env.CODEX_HOME = configPath;
+      }
 
       const beforeSnap = snapshotWorkspace(arm.workspaceDir);
       const startIso = new Date().toISOString();
@@ -1356,11 +1388,12 @@ export async function runEvaluation(flags) {
       let combinedStderr = turn1.stderr;
       let meta = extractTurnMetadata(turn1.stdout, host);
       let clarificationsSent = 0;
+      let turnSucceeded = turn1.exitCode === 0 && !turn1.timedOut;
 
       while (
-        meta.sessionId &&
+        turnSucceeded && meta.sessionId &&
         clarificationsSent < maxClarifications &&
-        looksLikeClarificationOnly(meta.lastMessage)
+        !requestsBuildApproval(meta.lastMessage) && looksLikeClarificationOnly(meta.lastMessage)
       ) {
         const answer = CLARIFICATION_ANSWERS[fixture];
         const clarArgs = host === 'codex'
@@ -1371,6 +1404,7 @@ export async function runEvaluation(flags) {
           env,
           timeoutMs: maxTurnSeconds * 1000
         });
+        turnSucceeded = clarRes.exitCode === 0 && !clarRes.timedOut;
         combinedJsonl += clarRes.stdout;
         combinedStderr += clarRes.stderr;
         const clarMeta = extractTurnMetadata(clarRes.stdout, host);
@@ -1387,12 +1421,10 @@ export async function runEvaluation(flags) {
       const firstStopIso = new Date().toISOString();
       fs.writeFileSync(path.join(pairDir, `${arm.armId}-first-stop`), `${firstStopIso}\n`, 'utf8');
 
-      const approvalIso = new Date().toISOString();
-      fs.writeFileSync(path.join(pairDir, `${arm.armId}-approval`), `${approvalIso}\n`, 'utf8');
-
       let turn2ExitCode = null;
       let turn2TimedOut = false;
-      if (meta.sessionId) {
+      if (turnSucceeded && meta.sessionId && requestsBuildApproval(meta.lastMessage)) {
+        fs.writeFileSync(path.join(pairDir, `${arm.armId}-approval`), `${new Date().toISOString()}\n`, 'utf8');
         const turn2Args = host === 'codex'
           ? buildCodexArgs(arm, 'Yes, build it.', meta.sessionId, flags)
           : buildAgyArgs(configPath, 'Yes, build it.', meta.sessionId, maxTurnSeconds, flags);

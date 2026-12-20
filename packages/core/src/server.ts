@@ -33,7 +33,7 @@ import { getProjectPaths, loadProjectState } from './storage.js';
 import { SecondnatureError } from './types.js';
 
 export const SERVER_NAME = 'secondnature-core';
-export const SERVER_VERSION = '1.0.0-rc.2';
+export const SERVER_VERSION = '1.0.0';
 const MAX_STRUCTURED_CONTENT_BYTES = 512_000;
 
 function okResult(
@@ -666,7 +666,10 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
           journeys: z.array(z.string()),
           simulationsLabeled: z.boolean(),
           isolatedFromProduction: z.boolean(),
-          contentHash: z.string().optional()
+          contentHash: z
+            .string()
+            .optional()
+            .describe('Optional. Omit to let Secondnature compute the preview digest automatically.')
         }),
         dataRoot: z.string().optional()
       }

@@ -1,6 +1,6 @@
 {
   "name": "@secondnature/core",
-  "version": "1.0.0-rc.2",
+  "version": "1.0.0",
   "license": "MIT",
   "type": "module",
   "main": "./dist/index.js",

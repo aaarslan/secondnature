@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,6 +15,7 @@ import {
   SERVER_VERSION,
   deliveryReceipt,
   getProjectPaths,
+  loadMcpAppHtml,
   loadProjectState,
   planFinalize,
   projectInit,
@@ -73,7 +75,7 @@ function commitAll(dir: string, message: string): void {
 describe('stage 4 v1.0.0 GA contract freeze and historical migrations', () => {
   it('locks all workspace versions, 18-tool annotations, 5 resources, and dual MCP protocol handshakes at the current release version', async () => {
     const expectedVersion = readVersion('package.json');
-    assert.match(expectedVersion, /^1\.0\.0(?:-[a-z0-9.]+)?$/i);
+    assert.equal(expectedVersion, '1.0.0');
     const versionFiles = [
       'package.json',
       'packages/core/package.json',
@@ -84,6 +86,14 @@ describe('stage 4 v1.0.0 GA contract freeze and historical migrations', () => {
     ];
     for (const rel of versionFiles) {
       assert.equal(readVersion(rel), expectedVersion, `${rel} must match root version ${expectedVersion}`);
+    }
+    const lock = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package-lock.json'), 'utf8'));
+    assert.equal(lock.version, expectedVersion);
+    for (const workspace of ['', 'packages/core', 'packages/cli', 'packages/codex-plugin', 'packages/antigravity-plugin']) {
+      assert.equal(lock.packages[workspace].version, expectedVersion, workspace);
+      if (workspace.endsWith('-plugin')) {
+        assert.equal(lock.packages[workspace].devDependencies['@secondnature/core'], expectedVersion);
+      }
     }
     assert.equal(SERVER_VERSION, expectedVersion);
 
@@ -98,7 +108,7 @@ describe('stage 4 v1.0.0 GA contract freeze and historical migrations', () => {
     fs.writeFileSync(path.join(refsDir, 'templates', 'SECONDNATURE.md'), '# SECONDNATURE.md\n');
 
     for (const proto of ['2025-11-25', '2024-11-05']) {
-      const rpcInput = [
+      const rpcInput: string = [
         JSON.stringify({
           jsonrpc: '2.0',
           id: 1,
@@ -509,6 +519,114 @@ describe('stage 4 v1.0.0 GA contract freeze and historical migrations', () => {
       assert.ok(loaded);
       saveProjectState(paths, loaded);
       expectCode(() => saveProjectState(paths, { ...loaded, stateEpoch: 0 }), 'STATE_EPOCH_CONFLICT');
+    } finally {
+      fs.rmSync(temp, { recursive: true, force: true });
+    }
+  });
+
+  it('embeds the exact server version in both MCP Apps', async () => {
+    for (const id of ['proposal-review', 'delivery-receipt'] as const) {
+      const html = await loadMcpAppHtml(id);
+      assert.ok(html.includes(`name:"secondnature-${id}",version:"${SERVER_VERSION}"`));
+      if (id === 'proposal-review') {
+        assert.ok(html.includes('untrusted input'));
+      } else {
+        assert.ok(html.includes('Preview content hash'));
+        assert.ok(html.includes('Preview metadata hash'));
+      }
+    }
+  });
+
+  it('checks single-file preview digests against bytes and binds approval and receipt to the canonical digest', () => {
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-s4-preview-apps-'));
+    try {
+      const ws = path.join(temp, 'ws');
+      const dataRoot = path.join(temp, 'data');
+      fs.mkdirSync(ws, { recursive: true });
+      projectInit({
+        workspacePath: ws,
+        dataRoot,
+        originalRequest: 'Preview hash probe',
+        workflowMode: 'focused',
+        hasUi: false,
+        initialRequirements: [{ id: 'R1', text: 'Works', acceptanceCriteria: ['Returns ok'] }]
+      });
+      recordResearch({
+        workspacePath: ws,
+        dataRoot,
+        topic: 'Scope',
+        conclusion: 'Single module',
+        localEvidence: ['empty']
+      });
+      planFinalize({
+        workspacePath: ws,
+        dataRoot,
+        action: 'record_review',
+        reviewerWorkerId: 'orchestrator',
+        decision: 'single_plan',
+        selectedTitle: 'Simple',
+        selectedArchitecture: 'Single file',
+        rationale: 'Minimal'
+      });
+      ticketUpsert({
+        workspacePath: ws,
+        dataRoot,
+        tickets: [
+          {
+            id: 'T-01',
+            title: 'Implement',
+            description: 'Implement module',
+            discipline: 'backend',
+            requirementIds: ['R1'],
+            ownedPaths: ['app.js'],
+            acceptanceCriteria: ['Returns ok']
+          }
+        ]
+      });
+
+      const paths = getProjectPaths(ws, dataRoot);
+      fs.mkdirSync(paths.previewsDir, { recursive: true });
+      const wrongHash = '0'.repeat(64);
+      const filename = process.platform === 'win32' ? 'demo.txt' : `demo:file:${wrongHash}:file:preview.txt`;
+      const previewFile = path.join(paths.previewsDir, filename);
+      const original = 'demo output ok\n';
+      fs.writeFileSync(previewFile, original);
+      const rawSha256 = crypto.createHash('sha256').update(original).digest('hex');
+      const canonical = crypto.createHash('sha256').update(`${filename}:file:${rawSha256}`).digest('hex');
+      const create = (contentHash: string) => proposalCreate({
+        workspacePath: ws,
+        dataRoot,
+        scopeSummary: 'Demo',
+        exclusions: [],
+        risks: [],
+        preview: {
+          kind: 'nonvisual_demo',
+          location: previewFile,
+          summary: 'Demo',
+          journeys: ['R1'],
+          simulationsLabeled: true,
+          isolatedFromProduction: true,
+          contentHash
+        }
+      });
+      assert.throws(() => create(wrongHash), { code: 'STALE_PREVIEW' });
+      const created = create(rawSha256.toUpperCase());
+      const approve = () => proposalApprove({
+        workspacePath: ws,
+        dataRoot,
+        proposalHash: created.proposalHash as string,
+        approved: true
+      });
+      fs.writeFileSync(previewFile, 'changed');
+      assert.throws(() => create(rawSha256), { code: 'STALE_PREVIEW' });
+      assert.throws(approve, { code: 'PREVIEW_CHANGED' });
+      fs.writeFileSync(previewFile, original);
+      approve();
+      const receiptMd = deliveryReceipt({ workspacePath: ws, dataRoot, format: 'markdown' }) as { markdown: string };
+      assert.ok(receiptMd.markdown.includes(`- Preview Content Hash: \`${canonical}\``));
+      const metadata = loadProjectState(paths)?.proposals.at(-1)?.previewHash;
+      assert.ok(metadata && metadata !== canonical);
+      assert.ok(receiptMd.markdown.includes(`- Preview Metadata Hash: \`${metadata}\``));
     } finally {
       fs.rmSync(temp, { recursive: true, force: true });
     }

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.0 (2026-12-20)
+
+- The stable release supports Codex and Google Antigravity through the unified installer and standalone ZIPs. Both hosts share 18 MCP tools, five resources and the same local verification engine.
+- Local previews accept a single file’s SHA-256 and retain the canonical digest for approval. Receipts distinguish content and metadata hashes. Read-only Git checks ignore global and system configuration and skip optional index writes.
+- Proposal cards and receipts use the core package version. The root agent presents proposals and requests chat confirmation when a host marks an approval message as untrusted.
+- Antigravity requires explicit invocation in ordinary conversations. Both hosts include shorter workflow guidance, independent test reporting on reopens and instructions for browser evidence and cleanup.
+- See the [qualification matrix](evaluation/qualification-matrix.md) for the earlier CLI and desktop trials and their limitations.
+
 ## 1.0.0-rc.1 (2026-12-19 — Pre-release Candidate)
 
 First release candidate ahead of `v1.0.0` GA, freezing the 18-tool MCP contract, `2/7/9` safety annotations, 5 MCP resources, hardened JSON state schema (`schemaVersion: 1`), and error codes across Codex and Google Antigravity for live host evaluation.

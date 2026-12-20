@@ -7,6 +7,10 @@ const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const coreRoot = path.resolve(scriptDir, '..');
 const appsDir = path.join(coreRoot, 'apps');
 const distDir = path.join(coreRoot, 'dist');
+const corePkg = JSON.parse(fs.readFileSync(path.join(coreRoot, 'package.json'), 'utf8'));
+if (typeof corePkg.version !== 'string' || !corePkg.version.trim()) {
+  throw new Error('Missing core package version');
+}
 const MAX_APP_HTML_BYTES = 512 * 1024;
 
 function extractBaseCss() {
@@ -45,7 +49,10 @@ async function bundleEntry(entryFile) {
     target: 'es2022',
     minify: true,
     legalComments: 'none',
-    treeShaking: true
+    treeShaking: true,
+    define: {
+      __SECONDNATURE_APP_VERSION__: JSON.stringify(corePkg.version)
+    }
   });
   const output = result.outputFiles?.[0]?.text;
   if (!output) {

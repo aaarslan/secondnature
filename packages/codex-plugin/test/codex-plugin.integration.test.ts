@@ -128,7 +128,7 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
     const temp = makeTempRoot('sn-bundle-test-');
     try {
       const result = buildCodexBundle({ outputDir: temp.dir });
-      assert.equal(result.version, '1.0.0-rc.2');
+      assert.equal(result.version, '1.0.0');
       assert.deepEqual(result.skills, EXPECTED_SKILLS);
       assert.equal(result.stagedReferences.roles.length, 15);
       assert.equal(result.stagedReferences.rubrics.length, 1);
@@ -333,6 +333,7 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
         Buffer.byteLength(sourceSkillLf, 'utf8') < 13_000,
         `Main SKILL.md should stay under 13,000 bytes (LF) for root context (got ${Buffer.byteLength(sourceSkillLf, 'utf8')})`
       );
+      assert.ok(Buffer.byteLength(stagedMainSkill, 'utf8') < 13_000);
       assert.ok(stagedMainSkill.startsWith(sourceSkillRaw.trimEnd()));
       assert.ok(stagedMainSkill.includes('## Codex Host Notes'));
       assert.ok(stagedMainSkill.includes('workspace-write'));
@@ -502,7 +503,7 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
         targetDir: personalHome,
         bundleDir: built.pluginDir
       });
-      assert.equal(personalInstall.version, '1.0.0-rc.2');
+      assert.equal(personalInstall.version, '1.0.0');
       assert.deepEqual(personalInstall.installedAgents, []);
       for (const skill of EXPECTED_SKILLS.filter((name) => name !== 'secondnature-setup')) {
         const skillDir = path.join(personalInstall.pluginDir, 'skills', skill);
@@ -1064,7 +1065,7 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
     }
   });
 
-  it('preserves verbatim owner review prompts, accurate 14-tool methodology references, SECONDNATURE.md parsing, and zero stray code comments', () => {
+  it('preserves verbatim owner review prompts, accurate 18-tool methodology references, SECONDNATURE.md parsing, and zero stray code comments', () => {
     const { maintainerPrompt, edgeCasesPrompt } = readProductReviewPrompts();
     const bundlePluginDir = path.join(REPO_ROOT, 'packages', 'codex-plugin', 'dist', 'bundle', 'secondnature');
 

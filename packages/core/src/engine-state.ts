@@ -512,7 +512,7 @@ export function hashFileOrDirectory(
   maxMb: number,
   missingCode: 'PREVIEW_NOT_FOUND' | 'PREVIEW_CHANGED',
   isolationCheck?: PreviewIsolationCheck
-): { hash: string; sizeMb: number } {
+): { hash: string; sizeMb: number; rawFileSha256?: string } {
   let rootLstat: fs.Stats;
   try {
     rootLstat = fs.lstatSync(targetPath);
@@ -528,6 +528,7 @@ export function hashFileOrDirectory(
   }
 
   let totalBytes = 0;
+  let rawFileSha256: string | undefined;
   const parts: string[] = [];
 
   function walk(
@@ -594,7 +595,11 @@ export function hashFileOrDirectory(
         );
       }
       totalBytes += bytes.length;
-      parts.push(`${rel}:file:${sha256Hex(bytes)}`);
+      const digest = sha256Hex(bytes);
+      if (current === targetPath) {
+        rawFileSha256 = digest;
+      }
+      parts.push(`${rel}:file:${digest}`);
       return;
     }
 
@@ -660,7 +665,7 @@ export function hashFileOrDirectory(
       targetPath
     });
   }
-  return { hash: sha256Hex(parts.join('\n')), sizeMb };
+  return { hash: sha256Hex(parts.join('\n')), sizeMb, ...(rawFileSha256 ? { rawFileSha256 } : {}) };
 }
 
 export function buildRecordPaths(paths: ProjectPaths): {
@@ -885,6 +890,7 @@ export function computeLivePreviewHash(
   isolationCheck?: PreviewIsolationCheck
 ): {
   contentHash: string;
+  rawFileSha256?: string;
   isFileBacked: boolean;
   verificationMode: PreviewVerificationMode;
   verificationNote?: string;
@@ -896,6 +902,7 @@ export function computeLivePreviewHash(
     const checked = hashFileOrDirectory(candidate.fsPath, maxPreviewMb, missingCode, isolationCheck);
     return {
       contentHash: checked.hash,
+      ...(checked.rawFileSha256 ? { rawFileSha256: checked.rawFileSha256 } : {}),
       isFileBacked: true,
       verificationMode: 'file_bytes',
       resolvedPath: candidate.fsPath

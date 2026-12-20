@@ -60,26 +60,27 @@ function resolveAppRoot(workspaceDir) {
 }
 
 function startStaticServer(rootDir) {
+  const root = fs.realpathSync(rootDir);
   return new Promise((resolve, reject) => {
     const server = http.createServer((req, res) => {
-      const reqUrl = new URL(req.url || '/', 'http://127.0.0.1');
-      let relPath = decodeURIComponent(reqUrl.pathname);
-      if (relPath === '/') {
-        relPath = '/index.html';
-      }
-      const target = path.resolve(rootDir, `.${relPath}`);
-      if (target !== rootDir && !target.startsWith(`${rootDir}${path.sep}`)) {
-        res.writeHead(403);
-        res.end('Forbidden');
+      let relPath;
+      try {
+        relPath = decodeURIComponent(new URL(req.url || '/', 'http://127.0.0.1').pathname);
+      } catch {
+        res.writeHead(400).end();
         return;
       }
-      let filePath = target;
-      if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
-        filePath = path.join(rootDir, 'index.html');
+      const target = path.resolve(root, `.${relPath}`);
+      let filePath;
+      try {
+        const stat = fs.statSync(target, { throwIfNoEntry: false });
+        filePath = fs.realpathSync(stat?.isFile() ? target : path.join(root, 'index.html'));
+      } catch {
+        res.writeHead(404).end();
+        return;
       }
-      if (!fs.existsSync(filePath)) {
-        res.writeHead(404);
-        res.end('Not Found');
+      if (!filePath.startsWith(root + path.sep)) {
+        res.writeHead(403).end();
         return;
       }
       const ext = path.extname(filePath).toLowerCase();
@@ -87,7 +88,7 @@ function startStaticServer(rootDir) {
         'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
         'Cache-Control': 'no-store'
       });
-      fs.createReadStream(filePath).pipe(res);
+      fs.createReadStream(filePath).on('error', () => res.destroy()).pipe(res);
     });
     server.on('error', reject);
     server.listen(0, '127.0.0.1', () => {
@@ -130,6 +131,12 @@ class CdpClient {
     this.nextId = 1;
     this.pending = new Map();
     this.listeners = new Map();
+    ws.addEventListener('close', () => {
+      for (const entry of this.pending.values()) {
+        entry.reject(new Error('Chrome disconnected during a browser check.'));
+      }
+      this.pending.clear();
+    });
     ws.addEventListener('message', (event) => {
       const msg = JSON.parse(String(event.data));
       if (msg.id !== undefined) {
@@ -208,9 +215,18 @@ class CdpClient {
   send(method, params = {}) {
     const id = this.nextId;
     this.nextId += 1;
+    let timer;
     return new Promise((resolve, reject) => {
+      if (this.ws.readyState !== WebSocket.OPEN) {
+        reject(new Error('Chrome connection closed.'));
+        return;
+      }
+      timer = setTimeout(() => reject(new Error(`Timed out during ${method}`)), 15_000);
       this.pending.set(id, { resolve, reject });
       this.ws.send(JSON.stringify({ id, method, params }));
+    }).finally(() => {
+      clearTimeout(timer);
+      this.pending.delete(id);
     });
   }
 
@@ -430,17 +446,13 @@ const DOM_HELPERS = `
 `;
 
 async function navigateFresh(cdp, url) {
-  const loaded = cdp.waitForEvent('Page.loadEventFired');
-  await cdp.send('Page.navigate', { url });
-  await loaded;
+  await Promise.all([cdp.waitForEvent('Page.loadEventFired'), cdp.send('Page.navigate', { url })]);
   await cdp.waitForLoad();
   return cdp.eval(DOM_HELPERS);
 }
 
 async function hardReload(cdp) {
-  const loaded = cdp.waitForEvent('Page.loadEventFired');
-  await cdp.send('Page.reload', { ignoreCache: true });
-  await loaded;
+  await Promise.all([cdp.waitForEvent('Page.loadEventFired'), cdp.send('Page.reload', { ignoreCache: true })]);
   await cdp.waitForLoad();
   return cdp.eval(DOM_HELPERS);
 }
@@ -567,11 +579,18 @@ export async function runBrowserCheck(options) {
         return { ok: true };
       })()
     `);
-    await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+    await cdp.send('Input.dispatchKeyEvent', {
+      type: 'keyDown',
+      key: 'Enter',
+      code: 'Enter',
+      windowsVirtualKeyCode: 13,
+      text: '\r',
+      unmodifiedText: '\r'
+    });
     await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
     await sleep(100);
     const afterEnterState = await cdp.eval('window.__snEval.getTaskState("Call Renée")');
-    let keyboardOk = add2.ok && afterEnterState.count === 1;
+    const keyboardOk = add2.ok && afterEnterState.count === 1;
     if (!keyboardOk && afterEnterState.count === 0) {
       await cdp.eval('window.__snEval.addTaskViaClick("Call Renée")');
       await sleep(80);
@@ -675,14 +694,11 @@ export async function runBrowserCheck(options) {
           await sleep(100);
           await cdp.waitForLoad();
           const hasHelper = await cdp.eval('Boolean(window.__snEval)');
-          if (hasHelper) {
-            const recovered = await cdp.eval(`window.__snEval.getTaskState(${JSON.stringify(recoveryTitle)})`);
-            recoveryOk = recovered.count === 1;
-          } else {
+          if (!hasHelper) {
             await cdp.eval(DOM_HELPERS);
-            const recovered = await cdp.eval(`window.__snEval.getTaskState(${JSON.stringify(recoveryTitle)})`);
-            recoveryOk = recovered.count === 1;
           }
+          const recovered = await cdp.eval(`window.__snEval.getTaskState(${JSON.stringify(recoveryTitle)})`);
+          recoveryOk = recovered.count === 1;
         } catch {
           recoveryOk = false;
         }
@@ -778,10 +794,15 @@ export async function runBrowserCheck(options) {
     if (cdp) {
       cdp.close();
     }
-    if (chromeProc && !chromeProc.killed) {
-      try {
+    if (chromeProc?.pid && chromeProc.exitCode === null && chromeProc.signalCode === null) {
+      await new Promise((resolve) => {
+        const timer = setTimeout(() => chromeProc.kill('SIGKILL'), 3000);
+        chromeProc.once('exit', () => {
+          clearTimeout(timer);
+          resolve();
+        });
         chromeProc.kill('SIGTERM');
-      } catch {}
+      });
     }
     if (server) {
       await new Promise((resolve) => server.close(() => resolve()));

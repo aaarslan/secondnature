@@ -286,7 +286,7 @@ function renderProposal(app: App, root: HTMLElement, data: Record<string, unknow
       el(
         'p',
         'sn-muted',
-        'Approval sends a message to this conversation so the orchestrator verifies the exact proposal hash before writing project code.'
+        'Approval sends a message to this conversation so the orchestrator verifies the exact proposal hash before writing project code. If your host marks app messages as untrusted input, confirm once in chat.'
       )
     );
 
@@ -336,7 +336,10 @@ function renderProposal(app: App, root: HTMLElement, data: Record<string, unknow
             requestBtn.disabled = false;
             return;
           }
-          setStatus('Approval message sent to the conversation.', 'success');
+          setStatus(
+            'Approval message sent. If your host marks app messages as untrusted input, confirm once in chat.',
+            'success'
+          );
         })
         .catch(() => {
           setStatus('Could not send approval message. Reply in chat to approve.', 'error');
@@ -402,9 +405,11 @@ function renderProposal(app: App, root: HTMLElement, data: Record<string, unknow
   root.appendChild(statusBar);
 }
 
+declare const __SECONDNATURE_APP_VERSION__: string;
+
 const root = document.getElementById('app');
 if (root) {
-  const app = new App({ name: 'secondnature-proposal-review', version: '1.0.0-rc.1' }, {});
+  const app = new App({ name: 'secondnature-proposal-review', version: __SECONDNATURE_APP_VERSION__ }, {});
   renderStateCard(root, 'Secondnature · Proposal Gate', 'Loading proposal', 'Waiting for proposal details from the host.');
   initHostStyling(app);
 

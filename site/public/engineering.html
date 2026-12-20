@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="light dark">
   <script>try{const s=localStorage.getItem('color-scheme');if(s==='light'||s==='dark')document.querySelector('meta[name="color-scheme"]').content=s;}catch{}</script>
   <title>Engineering and evidence — Secondnature</title>
-  <meta name="description" content="Watch Secondnature v0.2.0 check a calculator, flag stale tests after an edit and verify the fix. Explore the delivery receipt and approval safeguards.">
+  <meta name="description" content="See what Secondnature v1.0.0 verifies in Codex and Google Antigravity. Explore approval, test evidence and the delivery receipt.">
   <link rel="canonical" href="https://secondnature.dev/engineering">
   <link rel="icon" type="image/svg+xml" href="/assets/icon.svg">
   <link rel="apple-touch-icon" href="/assets/icon.png">
@@ -104,7 +104,7 @@
 
           <aside class="hero-proof" aria-label="Local release checks">
             <div class="hero-proof-head">
-              <span class="hero-proof-title">Secondnature v1.0.0-rc.2</span>
+              <span class="hero-proof-title">Secondnature v1.0.0</span>
               <span class="verdict-badge verdict-badge-pass">LOCAL CHECKS PASSED</span>
             </div>
             <ol class="hero-proof-steps">
@@ -126,7 +126,7 @@
         <div class="section-head">
           <h2 id="demo-heading">Explore a delivery receipt</h2>
           <p>
-            Every completed run produces an inspectable <strong>Delivery Receipt</strong> distinguishing <code>engine_verified</code> disk/digest/hygiene checks from <code>agent_reported</code> tests and reviews — and automatically refuses stale verdicts whenever code changes outside scope or after approval.
+            Every completed run produces an inspectable <strong>Delivery Receipt</strong> distinguishing <code>engine_verified</code> disk/digest/hygiene checks from <code>receipt_parsed</code> test output and <code>agent_reported</code> results — and automatically refuses stale verdicts whenever code changes outside scope or after approval.
           </p>
         </div>
 
@@ -408,14 +408,14 @@ $ sn_verify_delivery({ action: "evaluate" })
               <h3>Full workflow (default)</h3>
               <span class="ev-pill ev-engine">workflowMode: "full"</span>
             </div>
-            <p>Built for new apps, UIs, multi-file features, and high-stakes changes. Runs research, blind dual planners + independent Critic, isolated interactive preview, exact-hash approval, independent Ticket QA, end-of-phase tests, dual final reviews, live Visual QA, and an inspectable delivery receipt with requirement and acceptance-criterion traceability. Uses more host allowance and time than a single chat and pays off most on real applications rather than tiny standalone utilities.</p>
+            <p>Built for new apps, UIs, multi-file features, and high-stakes changes. Runs research, blind dual planners + independent Critic, isolated interactive preview, exact-hash approval, independent ticket QA for multi-ticket builds, end-of-phase tests, two final reviewers, live visual QA for UI work, and an inspectable delivery receipt with requirement and acceptance-criterion traceability. Uses more host allowance and time than a single chat and pays off most on real applications rather than tiny standalone utilities.</p>
           </article>
           <article class="mode-card">
             <div class="demo-header-row">
               <h3>Focused workflow (explicit opt-in)</h3>
               <span class="ev-pill ev-agent">workflowMode: "focused"</span>
             </div>
-            <p>For isolated, low-risk fixes in existing repos when you explicitly opt in. Uses direct single-plan review and an inline demonstration instead of competing plans and standalone HTML prototypes while keeping <code>proposalHash</code> approval, ownership locks, independent Ticket QA, end-of-phase tests, dual reviews, live digests, and an inspectable <code>receipt.md</code>. Active full runs cannot be downgraded in place.</p>
+            <p>Choose Focused for an isolated, low-risk fix or a small single-module utility. You approve one plan and a demonstration. An independent tester runs the tests, and one fresh reviewer checks both maintainability and edge cases. Approval locks, file checks and <code>receipt.md</code> still apply. Active Full runs cannot be downgraded.</p>
           </article>
         </div>
 
@@ -425,8 +425,8 @@ $ sn_verify_delivery({ action: "evaluate" })
             <li><strong>1. Intake &amp; Research</strong>Lock verbatim request, external records, default-reject secret guard, and primary-source research.</li>
             <li><strong>2. Plan &amp; Critic</strong>Blind dual plans + Critic (Full) or direct single-plan review (Focused), hash-bound to brief.</li>
             <li><strong>3. Preview &amp; Approval</strong>Review the preview or verification plan. Your approval is tied to that exact revision through <code>proposalHash</code>.</li>
-            <li><strong>4. Build &amp; Ticket QA</strong>Scoped ownership leases, zero-comment craft defaults, and <code>author != reviewer</code> QA.</li>
-            <li><strong>5. Tests, Reviews &amp; Receipt</strong>End-of-phase tests, dual reviews, live Visual QA, digest verification, and <code>receipt.md</code>.</li>
+            <li><strong>4. Build &amp; Ticket QA</strong>Scoped ownership and zero comments by default. Independent ticket QA is required for two or more active tickets and optional for one.</li>
+            <li><strong>5. Tests, Reviews &amp; Receipt</strong>Independent tests, both review questions, live visual QA for UIs, file checks and <code>receipt.md</code>.</li>
           </ol>
         </div>
       </div>
@@ -459,7 +459,7 @@ $ sn_verify_delivery({ action: "evaluate" })
           <article class="feature-card">
             <h3>Exportable receipts &amp; hashed evidence</h3>
             <p>
-              Read-only <code>sn_delivery_receipt</code> (and external <code>receipt.md</code>) labels every check as <code>engine_verified</code>, <code>agent_reported</code>, <code>carried_over</code>, <code>stale</code>, or <code>unverified</code>, and hashes optional test-log and screenshot files on disk.
+              Read-only <code>sn_delivery_receipt</code> (and external <code>receipt.md</code>) labels evidence as <code>engine_verified</code>, <code>receipt_parsed</code>, <code>agent_reported</code>, <code>carried_over</code>, <code>stale</code>, or <code>unverified</code>, and hashes optional test-log and screenshot files on disk.
             </p>
           </article>
 
@@ -480,7 +480,7 @@ $ sn_verify_delivery({ action: "evaluate" })
           <article class="feature-card">
             <h3>Installation diagnostics</h3>
             <p>
-              <code>@secondnature/cli</code> auto-detects Local Codex and Google Antigravity, runs preflighted rollback installs preserving unrelated plugins and configs, verifies every compiled core module plus an isolated 14-tool MCP startup probe, and separates local installation health from Codex runtime MCP tool approval settings.
+              <code>@secondnature/cli</code> auto-detects Local Codex and Google Antigravity, runs preflighted rollback installs preserving unrelated plugins and configs, verifies every compiled core module plus an isolated 18-tool MCP startup probe, and separates local installation health from Codex runtime MCP tool approval settings.
             </p>
           </article>
         </div>
@@ -498,7 +498,7 @@ $ sn_verify_delivery({ action: "evaluate" })
           <ul class="skills-list">
             <li>
               <code>secondnature</code>
-              <span>End-to-end Full or Focused build through approval, implementation, Ticket QA, end-of-phase tests, dual reviews, live Visual QA, digest verification, and <code>receipt.md</code>.</span>
+              <span>Full or Focused build with approval, implementation, testing, independent review, visual checks for UIs, file verification and <code>receipt.md</code>.</span>
             </li>
             <li>
               <code>secondnature-research</code>
@@ -679,12 +679,12 @@ $ sn_verify_delivery({ action: "evaluate" })
               <tr>
                 <th scope="row">Workflow &amp; freshness gates</th>
                 <td><code>secondnature-core</code> (deterministic)</td>
-                <td>External storage outside your workspace and Git worktree, verbatim intent capture with default-reject credential scanning across all persisted tool inputs, requirement ID reservation and acceptance-criterion traceability (requiring passing results for mapped criteria while surfacing requirement-only or unverified gaps), orthogonal holds under one write guard, strictly read-only <code>sn_project_status</code> and <code>sn_delivery_receipt</code> separated from <code>sn_project_control</code>, exact-hash <code>proposalHash</code> approval, anti-downgrade <code>full</code>/<code>focused</code> mode locks, sealed plan slots, symmetric ownership locks, distinct reported worker IDs across contributors and 3-way reviewers, immutable <code>manifestToken</code> evidence binding, hashed referenced evidence files, file-diff-audited targeted carryover, diff-only comment hygiene, POSIX execution-bit digests, and live workspace + artifact digest verification.</td>
+                <td>External storage outside your workspace and Git worktree, verbatim intent capture with default-reject credential scanning across all persisted tool inputs, requirement ID reservation and acceptance-criterion traceability (requiring passing results for mapped criteria while surfacing requirement-only or unverified gaps), orthogonal holds under one write guard, strictly read-only <code>sn_project_status</code> and <code>sn_delivery_receipt</code> separated from <code>sn_project_control</code>, exact-hash <code>proposalHash</code> approval, anti-downgrade <code>full</code>/<code>focused</code> mode locks, sealed plan slots, symmetric ownership locks, distinct reported worker IDs across contributors, testers and required reviewers, immutable <code>manifestToken</code> evidence binding, hashed referenced evidence files, file-diff-audited targeted carryover, diff-only comment hygiene, POSIX execution-bit digests, and live workspace + artifact digest verification.</td>
               </tr>
               <tr>
                 <th scope="row">Verification substance &amp; identity</th>
                 <td>Independent host subagents (pinned by core)</td>
-                <td>Running tests, reviewing code and edge cases, inspecting live running UIs, and isolating subagent identities. Reported tests, reviews, and visual verdicts are labeled <code>agent_reported</code> in <code>sn_delivery_receipt</code>; worker authentication remains host-enforced.</td>
+                <td>Running tests, reviewing code and edge cases, inspecting live running UIs, and isolating subagent identities. The receipt distinguishes agent reports from parsed test output. The host authenticates the workers.</td>
               </tr>
               <tr>
                 <th scope="row">OS safety &amp; spend</th>

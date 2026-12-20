@@ -978,7 +978,8 @@ export function renderDeliveryReceiptMarkdown(receipt: DeliveryReceipt): string 
     `- Revision ID: \`${receipt.integrity.revisionId ?? 'none'}\``,
     `- Manifest Token: \`${receipt.integrity.manifestToken ?? 'none'}\``,
     `- Proposal Hash: \`${receipt.integrity.proposalHash ?? 'none'}\` (approved: \`${receipt.integrity.proposalApproved ? 'yes' : 'no'}\`)`,
-    `- Preview Hash: \`${receipt.integrity.previewHash ?? 'none'}\` (mode: \`${receipt.integrity.previewVerificationMode ?? 'none'}\`)`,
+    `- Preview Content Hash: \`${receipt.integrity.previewContentHash ?? 'none'}\` (mode: \`${receipt.integrity.previewVerificationMode ?? 'none'}\`)`,
+    `- Preview Metadata Hash: \`${receipt.integrity.previewHash ?? 'none'}\``,
     `- Workspace Digest: \`${receipt.integrity.workspaceDigest ?? 'none'}\` (matches live: \`${receipt.integrity.workspaceMatchesManifest === null ? 'unknown' : receipt.integrity.workspaceMatchesManifest ? 'yes' : 'no'}\`)`,
     `- Artifact Digest: \`${receipt.integrity.artifactDigest ?? 'none'}\` (${receipt.integrity.artifactPaths.length} artifact(s))`,
     `- Changed Files (${receipt.integrity.changedFiles.length}): ${receipt.integrity.changedFiles.length > 0 ? receipt.integrity.changedFiles.map((f) => `\`${f}\``).join(', ') : '_none_'}`

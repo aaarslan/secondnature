@@ -914,10 +914,15 @@ export function proposalCreate(input: ProposalCreateInput): Record<string, unkno
       'PREVIEW_NOT_FOUND',
       previewIsolationCheck
     );
-    if (input.preview.contentHash && input.preview.contentHash !== computedPreview.contentHash) {
+    const suppliedHash = input.preview.contentHash?.trim().toLowerCase();
+    if (
+      suppliedHash !== undefined &&
+      suppliedHash !== computedPreview.contentHash &&
+      suppliedHash !== computedPreview.rawFileSha256
+    ) {
       throw new SecondnatureError(
         'STALE_PREVIEW',
-        'Supplied preview contentHash does not match the actual preview contents on disk.',
+        'Supplied preview contentHash does not match the computed preview digest.',
         {
           location: input.preview.location,
           expectedContentHash: computedPreview.contentHash,

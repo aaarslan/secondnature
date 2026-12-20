@@ -5,14 +5,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { parseSessionJsonl, verifyNotesRegression } from './runner.mjs';
+import { parseSessionJsonl, preparePair, scorePair, verifyNotesRegression } from './runner.mjs';
 import { runBrowserCheck } from './tasks/browser-check.mjs';
 
 const EVAL_DIR = path.dirname(fileURLToPath(import.meta.url));
 const RUNNER = path.join(EVAL_DIR, 'runner.mjs');
 
-function runRunner(args) {
-  return spawnSync(process.execPath, [RUNNER, ...args], { encoding: 'utf8' });
+function runRunner(args, env = process.env) {
+  return spawnSync(process.execPath, [RUNNER, ...args], { encoding: 'utf8', env });
 }
 
 function makeTaskBoardHtml(resilient) {
@@ -107,6 +107,10 @@ describe('evaluation paired trial runner', () => {
     const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-eval-prep-'));
     const pairDir = path.join(temp, 'pair');
     try {
+      const invalid = runRunner(['prepare', '--fixture', 'notes', '--out-dir', pairDir, '--pair-id', '../../outside']);
+      assert.notEqual(invalid.status, 0);
+      assert.equal(fs.existsSync(path.join(temp, 'outside-arm-a.md')), false);
+
       const res = runRunner(['prepare', '--fixture', 'notes', '--out-dir', pairDir, '--pair-id', 'p1', '--seed', 'seed-42']);
       assert.equal(res.status, 0, res.stderr);
 
@@ -405,13 +409,17 @@ describe('evaluation paired trial runner', () => {
       assert.equal(sepRes.originalTestsIntact, true);
       assert.equal(sepRes.failsOnOriginalSeed, true);
       assert.equal(sepRes.passesOnCandidate, true);
+      fs.writeFileSync(path.join(sepTemp, 'test', 'combined.test.mjs'),
+        'import { readFileSync } from "node:fs";\nif (!readFileSync("notes.mjs", "utf8").includes("const s =")) process.exit(1);\n'
+      );
+      assert.equal(verifyNotesRegression(sepTemp).status, 'fail');
     } finally {
       fs.rmSync(temp, { recursive: true, force: true });
       fs.rmSync(sepTemp, { recursive: true, force: true });
     }
   });
 
-  it('runs Chrome CDP browser checks and separates core checks from storage/XSS holdouts', async () => {
+  it('runs Chrome CDP browser checks and separates core checks from storage/XSS holdouts', async (t) => {
     const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-eval-cdp-'));
     const resilientDir = path.join(temp, 'resilient');
     const naiveDir = path.join(temp, 'naive');
@@ -424,12 +432,13 @@ describe('evaluation paired trial runner', () => {
         workspaceDir: resilientDir,
         screenshotsDir: path.join(temp, 'shots-good')
       });
-      if (good.status === 'unverified') {
-        assert.ok(typeof good.reason === 'string' && good.reason.length > 0);
+      if (good.reason === 'Chrome/Chromium binary not found.') {
+        t.skip(good.reason);
         return;
       }
       assert.equal(good.status, 'pass', JSON.stringify(good));
       assert.equal(good.passed, true);
+      assert.equal(good.checks.keyboard, 'pass');
       assert.equal(good.holdoutsPassed, true, JSON.stringify(good.holdouts));
       assert.equal(good.holdouts.wrong_shape_object.status, 'pass');
       assert.equal(good.holdouts.malformed_json.status, 'pass');
@@ -442,6 +451,50 @@ describe('evaluation paired trial runner', () => {
       assert.equal(naive.holdoutsPassed, false);
       assert.equal(naive.holdouts.wrong_shape_object.status, 'fail');
       assert.ok(naive.holdouts.wrong_shape_object.pageErrors.length >= 1);
+    } finally {
+      fs.rmSync(temp, { recursive: true, force: true });
+    }
+  });
+
+  it('does not reuse a saved browser pass after files change', async () => {
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-eval-cache-'));
+    try {
+      const pair = preparePair({ fixture: 'tasks', 'out-dir': temp });
+      const [first] = pair.arms;
+      const flags = { 'pair-dir': temp };
+      await scorePair(flags);
+      const saved = path.join(temp, `${first.armId}-browser-checks.json`);
+      const evidence = JSON.parse(fs.readFileSync(saved, 'utf8'));
+      fs.writeFileSync(saved, JSON.stringify({ ...evidence, status: 'pass', passed: true }));
+      assert.equal((await scorePair(flags)).arms[0].checks.status, 'pass');
+      fs.writeFileSync(path.join(first.workspaceDir, 'index.html'), '<body>Changed</body>');
+      assert.equal((await scorePair(flags)).arms[0].checks.status, 'unverified');
+    } finally {
+      fs.rmSync(temp, { recursive: true, force: true });
+    }
+  });
+
+  it('withholds approval on host failure or a request to bypass permission checks', () => {
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-eval-stop-'));
+    try {
+      const binary = path.join(temp, 'failed.mjs');
+      writeExecutableScript(binary, `#!/usr/bin/env node
+console.log(JSON.stringify({ type: 'thread.started', thread_id: 'interrupted' }));
+if (process.argv.includes('--disable')) {
+  console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: 'Would you like to stop and enable Secondnature permissions, or explicitly continue locally without approval locks?' } }));
+} else {
+  console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: 'Waiting for approval.' } }));
+  process.exitCode = 1;
+}
+`);
+      const run = runRunner(['run', '--host', 'codex', '--fixtures', 'availability', '--out-dir', temp, '--codex-bin', binary]);
+      assert.equal(run.status, 0, run.stderr);
+      const report = JSON.parse(fs.readFileSync(path.join(temp, 'evaluation-report.json'), 'utf8'));
+      for (const arm of report.pairs[0].summary.arms) {
+        assert.equal(arm.processAudit.turn1ExitCode, arm.treatment === 'baseline' ? 0 : 1);
+        assert.equal(arm.processAudit.turn2ExitCode, null);
+        assert.equal(arm.session.boundaries.approvalUtc, null);
+      }
     } finally {
       fs.rmSync(temp, { recursive: true, force: true });
     }
@@ -462,6 +515,7 @@ describe('evaluation paired trial runner', () => {
 import fs from 'node:fs';
 const args = process.argv.slice(2);
 const isResume = args[1] === 'resume';
+if (!process.env.CODEX_HOME.includes('.codex-home-') || !args.includes('--trust')) process.exit(3);
 if (isResume && args.includes('--approve-for-me')) {
   console.error("error: unexpected argument '--approve-for-me' found");
   process.exit(2);
@@ -539,7 +593,7 @@ if (convIdx < 0) {
         's2',
         '--codex-bin',
         mockCodex
-      ]);
+      ], { ...process.env, CODEX_HOME: path.join(temp, 'parent-codex-home') });
       assert.equal(codexRes.status, 0, codexRes.stderr);
       const codexReport = JSON.parse(fs.readFileSync(path.join(liveCodexDir, 'evaluation-report.json'), 'utf8'));
       assert.equal(codexReport.pairs.length, 1);
