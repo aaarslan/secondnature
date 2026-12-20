@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="light dark">
   <script>try{const s=localStorage.getItem('color-scheme');if(s==='light'||s==='dark')document.querySelector('meta[name="color-scheme"]').content=s;}catch{}</script>
   <title>Get started with Secondnature — Codex and Google Antigravity</title>
-  <meta name="description" content="Choose your AI app and operating system. Install Secondnature, enable it in Codex or Google Antigravity and preview your first project.">
+  <meta name="description" content="Choose your AI app and operating system. Install Secondnature v1.0.0, enable it in Codex or Google Antigravity and preview your first project.">
   <link rel="canonical" href="https://secondnature.dev/install">
   <link rel="icon" type="image/svg+xml" href="/assets/icon.svg">
   <link rel="apple-touch-icon" href="/assets/icon.png">
@@ -64,7 +64,7 @@
     <section class="container setup-layout" id="quick-cli" aria-labelledby="quick-cli-heading">
       <div class="setup-intro">
         <h1 id="quick-cli-heading">Set up <em>Secondnature.</em></h1>
-        <p>Choose your account to install the stable release in Codex or Google Antigravity on your computer.</p>
+        <p>Choose your account and operating system to install Secondnature v1.0.0 for Codex or Google Antigravity.</p>
         <fieldset>
           <legend>Your AI account</legend>
           <div class="setup-hosts">
@@ -162,8 +162,8 @@
       <div class="container setup-layout">
         <div class="starter-intro">
           <h2 id="first-run-heading">Your first <em>project.</em></h2>
-          <p>Open an empty project folder in <span data-host="codex">Codex</span><span data-host="antigravity">Antigravity</span> and start a new chat. Pick a prompt or describe your own idea.</p>
-          <p>Look over the proposed result. Ask for changes or approve the plan. After the build, check the delivery receipt for anything still open.</p>
+          <p>Open an empty project folder in <span data-host="codex">Codex</span><span data-host="antigravity">Antigravity</span> and start a new chat. Pick a prompt or describe your own idea.<span data-host="antigravity"> Start with “Use Secondnature” so Antigravity knows to run the plugin.</span></p>
+          <p>Try the preview and approve the revision you want. If the app asks you to confirm a card approval, reply in chat. After the build, check the delivery receipt for anything still open.</p>
         </div>
         <div class="starter-example">
           <fieldset>
@@ -353,7 +353,7 @@
                     </div>
                     <pre role="region" aria-labelledby="maint-codex-repo-upgrade-label" tabindex="0"><code id="cmd-maint-codex-repo-upgrade">node ./secondnature-codex-v1.0.0/cli/cli.js upgrade --mode repo --target-dir /path/to/repo &amp;&amp; if command -v codex &gt;/dev/null 2&gt;&amp;1; then codex plugin marketplace add /path/to/repo &amp;&amp; (codex plugin remove secondnature@secondnature || true) &amp;&amp; codex plugin add secondnature@secondnature; fi</code></pre>
                     <p class="install-step-note">
-                      Migrates verified <code>v0.1.1</code> repository installs cleanly to <code>.codex/plugins/secondnature</code>. If you used a custom <code>--marketplace-name</code> to coexist with a personal install, replace <code>@secondnature</code> with your chosen name.
+                      Moves verified legacy Codex installs from <code>.agents/plugins/secondnature</code> to <code>.codex/plugins/secondnature</code>. If you used a custom <code>--marketplace-name</code> to coexist with a personal install, replace <code>@secondnature</code> with your chosen name.
                     </p>
                   </div>
 
@@ -968,7 +968,7 @@
                                     </div>
                                     <pre role="region" aria-labelledby="agy-rel-ws-install-label" tabindex="0"><code id="cmd-agy-rel-ws-install">node ./secondnature-antigravity-v1.0.0/cli/cli.js install --mode workspace --target-dir /path/to/repo</code></pre>
                                     <p class="install-step-note">
-                                      Refuses collisions with legacy v0.1.1 Codex repo directories, foreign plugins, or symlinks before mutating anything.
+                                      The installer stops before making changes if it finds an older Codex install, another plugin or a symlink at the destination.
                                     </p>
                                   </div>
 

@@ -82,7 +82,7 @@
         <section class="doc-card">
           <h2 id="diagnostics-heading">2. Quick local health checks</h2>
           <p>
-            Confirm Node.js 22 or newer is on <code>PATH</code> and run <code>doctor</code> for the host you installed (each block checks one host and one scope; local <code>doctor</code> checks plugin files and stdio server startup separately from host runtime MCP tool approvals):
+            With Node.js 22 or newer on <code>PATH</code>, run <code>doctor</code> for your app. For v1.0.0, look for <code>available</code> and a startup check showing 18 tools and 5 resources. Your app handles tool permissions separately.
           </p>
 
           <div class="install-step">
@@ -134,6 +134,11 @@
           <h2 id="faq-heading">3. Troubleshooting &amp; FAQ</h2>
           <div class="faq-list">
             <details name="support-faq">
+              <summary>Why didn’t Antigravity start Secondnature?</summary>
+              <p>Secondnature v1.0.0 waits for an explicit request in Antigravity. Enable the plugin, open a project and start your message with “Use Secondnature”. You can also copy a <a href="/install?host=antigravity#first-run">starter prompt</a>.</p>
+            </details>
+
+            <details name="support-faq">
               <summary>Why did Codex ask me to confirm after I clicked Approve?</summary>
               <p>Codex Desktop can mark a proposal card’s message as untrusted input. Confirm the same proposal once in chat. Google Antigravity App also supports approval from the card. In either CLI, review the proposal and reply in text. Tool permissions are separate from approval to build.</p>
             </details>
@@ -148,7 +153,7 @@
             <details name="support-faq">
               <summary>Can I install both Codex and Antigravity in the same repository?</summary>
               <p>
-                Yes. Codex repository installs live at <code>&lt;repo&gt;/.codex/plugins/secondnature</code> (referenced from <code>&lt;repo&gt;/.agents/plugins/marketplace.json</code>), while Antigravity workspace installs live at <code>&lt;repo&gt;/.agents/plugins/secondnature</code>. If a repository still has a legacy v0.1.1 Codex install in <code>.agents/plugins/secondnature</code>, Antigravity refuses to overwrite it; run Codex <code>upgrade --mode repo</code> to migrate Codex cleanly first, or install Antigravity globally (<code>--mode global</code>).
+                Yes. Codex repository installs live at <code>&lt;repo&gt;/.codex/plugins/secondnature</code> (referenced from <code>&lt;repo&gt;/.agents/plugins/marketplace.json</code>), while Antigravity workspace installs live at <code>&lt;repo&gt;/.agents/plugins/secondnature</code>. If an older Codex install occupies the Antigravity path, the installer stops. Run Codex <code>upgrade --mode repo</code> to move the existing install first, or install Antigravity globally (<code>--mode global</code>).
               </p>
             </details>
 
@@ -171,7 +176,7 @@ default_tools_approval_mode = "approve"</code></pre>
             <details name="support-faq">
               <summary>Why did live status switch to UNVERIFIED and evaluate return OPEN after an edit?</summary>
               <p>
-                <code>secondnature-core</code> binds every verification record to an immutable <code>manifestToken</code> and recomputes the live cryptographic digest of Git <code>HEAD</code>, tracked and untracked file contents relative to the containing worktree root, declared build artifacts (including POSIX execution-bit changes such as <code>0755</code> to <code>0644</code>), and live comment hygiene. Any post-verification edit, missing or changed artifact, or strict hygiene violation drops <code>currentlyVerified</code> to <code>false</code> and keeps <code>evaluate</code> <code>OPEN</code> until a fresh manifest and required checks pass.
+                A verified receipt applies to the files and evidence the team checked. If a file changes, the next status check flags the mismatch. Ask Secondnature to inspect the change, record the updated revision and rerun the required checks. <a href="/engineering#demo">See what happens when a saved task loses its checkmark</a>.
               </p>
             </details>
 

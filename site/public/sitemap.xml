@@ -2,11 +2,11 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
     <loc>https://secondnature.dev/</loc>
-    <lastmod>2026-12-18</lastmod>
+    <lastmod>2026-12-20</lastmod>
   </url>
   <url>
     <loc>https://secondnature.dev/install</loc>
-    <lastmod>2026-12-18</lastmod>
+    <lastmod>2026-12-20</lastmod>
   </url>
   <url>
     <loc>https://secondnature.dev/privacy</loc>
@@ -14,7 +14,7 @@
   </url>
   <url>
     <loc>https://secondnature.dev/support</loc>
-    <lastmod>2026-12-18</lastmod>
+    <lastmod>2026-12-20</lastmod>
   </url>
   <url>
     <loc>https://secondnature.dev/terms</loc>
@@ -22,6 +22,6 @@
   </url>
   <url>
     <loc>https://secondnature.dev/engineering</loc>
-    <lastmod>2026-12-18</lastmod>
+    <lastmod>2026-12-20</lastmod>
   </url>
 </urlset>

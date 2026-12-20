@@ -91,10 +91,15 @@ function setupTabs(shell) {
       }
     }
     syncStepper(activeIndex >= 0 ? activeIndex : 0);
+    const revealStep = scroll && stepCounter &&
+      tablist.getBoundingClientRect().top < Number.parseFloat(getComputedStyle(tablist).scrollMarginTop);
+    if (revealStep) {
+      tablist.scrollIntoView({ block: 'start' });
+    }
     if (scroll) {
       selectedTab.scrollIntoView({ block: 'nearest', inline: 'nearest', container: 'nearest' });
     }
-    if (focus) {
+    if (focus || revealStep) {
       selectedTab.focus({ preventScroll: true });
     }
   }

@@ -59,65 +59,22 @@
   </header>
 
   <main id="main">
-    <section class="section">
-      <div class="container">
+    <section class="section section-alt" aria-labelledby="verification">
+      <div class="container verification-intro">
         <div class="section-head">
-          <h1 class="install-page-title">What does “verified” mean?</h1>
-          <p>The local engine checks that the files on disk still match the version your AI tested and reviewed. It records what the agents reported and flags outdated evidence. It cannot guarantee a bug-free product.</p>
+          <h1 class="install-page-title" id="verification">What does “verified” mean?</h1>
+          <p>The required tests and reviews passed, and the local engine confirmed that the files still match the version the team checked. A receipt shows what the team tested and what the engine could verify. Bugs can still slip through.</p>
           <p><a href="#demo">Explore the receipt</a> · <a href="#guardrails">Safeguards</a> · <a href="#customize">Configure your workflow</a> · <a href="#boundaries">Responsibilities</a></p>
         </div>
-        <div class="recording">
-          <figure class="hero-media">
-            <video
-              class="hero-video"
-              controls
-              playsinline
-              width="1600"
-              height="900"
-              poster="/assets/engine-v020-poster.webp"
-              preload="none"
-              aria-label="How Secondnature v0.2.0 verifies a calculator fix"
-              aria-describedby="hero-video-caption"
-              aria-details="hero-video-transcript"
-            >
-              <source src="/assets/engine-v020.webm" type="video/webm">
-              <source src="/assets/engine-v020.mp4" type="video/mp4">
-              <track src="/assets/engine-v020.en.vtt" kind="captions" srclang="en" label="English">
-              <a href="/assets/engine-v020.mp4">Download the walkthrough (MP4)</a>
-            </video>
-            <figcaption class="hero-media-caption">
-              <span class="hero-caption-note" id="hero-video-caption">v0.2.0 walkthrough · 48 seconds · Local engine results with simulated workers</span>
-              <details class="video-transcript" id="hero-video-transcript">
-                <summary>Transcript and walkthrough details</summary>
-                <p class="hero-caption-note">This silent animation uses real calculator results and responses from the local Secondnature v0.2.0 engine in Full mode. The interface is illustrated. A script simulated approval, worker identities, code reviews and visual QA.</p>
-                <ol class="transcript-list">
-                  <li><strong>0:00–0:04 · When 1 + 2 stops being 3.</strong> What happens when a verified calculator changes?</li>
-                  <li><strong>0:04–0:12 · Approval.</strong> The request is “Add two numbers with a styled Add button.” The preview shows 1 + 2 = 3. The project still has zero files when the user approves proposal <code>4cd94716…</code>.</li>
-                  <li><strong>0:12–0:21 · Test evidence.</strong> The first example passes. The addition requirement stays unverified until the report also covers −2 + 2 = 0. With both examples, the button check and the reviews complete, the receipt for <code>rev-1</code> reads <code>VERIFIED</code>.</li>
-                  <li><strong>0:21–0:29 · Review scope.</strong> A request to darken the button only covers <code>button.css</code>. An extra change to <code>calc.mjs</code> invalidates both previous code reviews. Fresh tests and reviews verify <code>rev-2</code>.</li>
-                  <li><strong>0:29–0:38 · File change.</strong> Replacing <code>+</code> with <code>−</code> makes the calculator return −1 for 1 + 2. The next status check returns <code>UNVERIFIED</code>. The receipt reads <code>OPEN</code> and marks the test evidence stale.</li>
-                  <li><strong>0:38–0:48 · Verification.</strong> Restoring addition gives 3 again. The engine rejects the old test report because its token belongs to <code>rev-2</code>. After three fresh test suites, two code reviews and visual QA, the receipt for <code>rev-3</code> reads <code>VERIFIED</code>.</li>
-                </ol>
-              </details>
-            </figcaption>
-          </figure>
-
-          <aside class="hero-proof" aria-label="Local release checks">
-            <div class="hero-proof-head">
-              <span class="hero-proof-title">Secondnature v1.0.0</span>
-              <span class="verdict-badge verdict-badge-pass">LOCAL CHECKS PASSED</span>
-            </div>
-            <ol class="hero-proof-steps">
-              <li><strong>1.</strong><span>When a test report maps individual acceptance criteria, the engine keeps the requirement open until every criterion passes.</span></li>
-              <li class="proof-bad"><strong>2.</strong><span>Editing a verified file changes the live project status to <code>UNVERIFIED</code> and the current receipt verdict to <code>OPEN</code>.</span></li>
-              <li><strong>3.</strong><span>Both ZIPs passed local validation, including <code>13/13</code> Codex checks and <code>16/16</code> Antigravity checks. They contain the same engine.</span></li>
-            </ol>
-            <div class="hero-proof-foot">
-              <span>Host permissions still apply.</span>
-              <a href="#demo">Inspect walkthrough outputs &rarr;</a>
-            </div>
-          </aside>
-        </div>
+        <aside class="release-checks" aria-labelledby="release-heading">
+          <h2 id="release-heading"><a href="https://github.com/aaarslan/secondnature/releases/tag/v1.0.0" target="_blank" rel="noopener noreferrer">v1.0.0</a> release checks</h2>
+          <dl>
+            <div><dt>Codex ZIP</dt><dd>13/13 passed</dd></div>
+            <div><dt>Google Antigravity ZIP</dt><dd>16/16 passed</dd></div>
+          </dl>
+          <p>Both v1.0.0 plugins passed local smoke tests on macOS. Each started with 18 MCP tools and 5 resources, then rejected stale test results in the example below.</p>
+          <p>In earlier trials with the release candidate, both desktop apps delivered verified task boards. <a href="https://github.com/aaarslan/secondnature/blob/v1.0.0/evaluation/qualification-matrix.md" target="_blank" rel="noopener noreferrer">See the host tests and their limits</a>.</p>
+        </aside>
       </div>
     </section>
 
@@ -125,266 +82,202 @@
       <div class="container">
         <div class="section-head">
           <h2 id="demo-heading">Explore a delivery receipt</h2>
-          <p>
-            Every completed run produces an inspectable <strong>Delivery Receipt</strong> distinguishing <code>engine_verified</code> disk/digest/hygiene checks from <code>receipt_parsed</code> test output and <code>agent_reported</code> results — and automatically refuses stale verdicts whenever code changes outside scope or after approval.
-          </p>
+          <p>A saved task should keep its title and checkmark when you reload it. See how the receipt changes when a one-line edit clears the checkmark.</p>
         </div>
-
-        <p>Since <code>v0.2.0</code>, the receipt shows which requirements passed, failed, or still need evidence. Once a test names an acceptance criterion, every criterion for that requirement needs a passing result. Tests linked only to a requirement leave its individual criteria unverified.</p>
         <p class="demo-disclosure">
-          <strong>Local engine capture</strong> &middot; These abbreviated calls and responses come from <code>secondnature-core</code> <code>v0.2.0</code> running locally. A script tested a sample calculator and simulated the worker records, including code reviews and visual QA. The run used no AI model or host plugin.
+          <strong>Local v1.0.0 run</strong> · We tested a sample Node.js module in Focused mode. Both plugins’ local engines returned the results shown in these excerpts. A script simulated approval, worker identities and review. No AI models or desktop apps took part.
         </p>
 
         <div class="tabs-shell" data-tabs="demo">
-          <div class="tablist" role="tablist" focusgroup="tablist nomemory" aria-label="Secondnature verification walkthrough">
-            <button type="button" role="tab" id="demo-tab-1" aria-selected="true" focusgroupstart>1. Verified + Delivery Receipt</button>
-            <button type="button" role="tab" id="demo-tab-2" aria-selected="false">2. Extra edit invalidates review</button>
-            <button type="button" role="tab" id="demo-tab-3" aria-selected="false">3. File change detected (&minus;1)</button>
-            <button type="button" role="tab" id="demo-tab-4" aria-selected="false">4. Repaired &amp; re-verified</button>
+          <div class="tablist" id="receipt-steps" role="tablist" focusgroup="tablist nomemory" aria-label="Task storage verification">
+            <button type="button" role="tab" id="demo-tab-1" aria-controls="demo-panel-1" aria-selected="true" focusgroupstart>1. Tests pass</button>
+            <button type="button" role="tab" id="demo-tab-2" aria-controls="demo-panel-2" aria-selected="false">2. File changes</button>
+            <button type="button" role="tab" id="demo-tab-3" aria-controls="demo-panel-3" aria-selected="false">3. Old report rejected</button>
+            <button type="button" role="tab" id="demo-tab-4" aria-controls="demo-panel-4" aria-selected="false">4. Fix verified</button>
           </div>
 
           <div class="tabpanels">
-            <div role="tabpanel" aria-labelledby="demo-tab-1" tabindex="0">
+            <div role="tabpanel" id="demo-panel-1" aria-labelledby="demo-tab-1" tabindex="0">
               <div class="panel-card demo-grid">
                 <div class="demo-col">
                   <div class="demo-header-row">
-                    <h3>Both requirements pass on <code>rev-1</code></h3>
+                    <h3>The task stays checked</h3>
                     <span class="verdict-badge verdict-badge-pass">VERIFIED</span>
                   </div>
-                  <p>
-                    The first report covered just one of two <code>SUM</code> criteria, <code>1 + 2 = 3</code>. The requirement stayed <code>unverified</code> until the report also showed <code>&minus;2 + 2 = 0</code> passing. The button test covered <code>BTN</code> at the requirement level.
-                  </p>
-                  <div class="table-wrapper receipt-table-wrap" role="region" aria-label="Delivery receipt evidence levels" tabindex="0">
-                    <table class="receipt-mini-table">
-                      <thead>
-                        <tr>
-                          <th scope="col">Check</th>
-                          <th scope="col">Evidence level</th>
-                          <th scope="col">Result</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        <tr>
-                          <th scope="row">Workspace digest</th>
-                          <td><span class="ev-pill ev-engine">engine_verified</span></td>
-                          <td>Matched <code>rev-1</code></td>
-                        </tr>
-                        <tr>
-                          <th scope="row">Comment check (3 files)</th>
-                          <td><span class="ev-pill ev-engine">engine_verified</span></td>
-                          <td>0 stray comments</td>
-                        </tr>
-                        <tr>
-                          <th scope="row">End-of-phase tests</th>
-                          <td><span class="ev-pill ev-agent">agent_reported</span></td>
-                          <td>3/3 suites passed</td>
-                        </tr>
-                        <tr>
-                          <th scope="row">Maintainer &amp; Edge-Case reviews</th>
-                          <td><span class="ev-pill ev-agent">agent_reported</span></td>
-                          <td>Both approved</td>
-                        </tr>
-                        <tr>
-                          <th scope="row">Visual QA</th>
-                          <td><span class="ev-pill ev-agent">agent_reported</span></td>
-                          <td>7/7 simulated checks</td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </div>
+                  <p>Both tests passed on <code>rev-1</code>. The engine read the test runner’s TAP output and checked the pass and fail counts. The receipt shows which results came from the tests, the engine and the reviewer.</p>
+                  <dl class="demo-kv">
+                    <div>
+                      <dt>Saved title</dt>
+                      <dd>Pick a name</dd>
+                    </div>
+                    <div>
+                      <dt>Completion state</dt>
+                      <dd class="demo-val-ok">Checked</dd>
+                    </div>
+                    <div>
+                      <dt>File match</dt>
+                      <dd><code>engine_verified</code></dd>
+                    </div>
+                    <div>
+                      <dt>Simulated review</dt>
+                      <dd><code>agent_reported</code></dd>
+                    </div>
+                  </dl>
                 </div>
-
                 <div class="demo-col">
-                  <pre role="region" aria-label="Abbreviated read-only delivery receipt output" tabindex="0"><code>$ sn_delivery_receipt({ format: "json" })
+                  <pre role="region" aria-label="Original receipt excerpt" tabindex="0"><code>sn_delivery_receipt({ format: "json" })
 {
   "verdict": "VERIFIED",
   "receipt": {
-    "summary": {
-      "requirementsVerifiedByPassingTests": 2,
-      "unmetConditionsCount": 0
-    },
-    "requirements": [
-      {
-        "id": "SUM",
-        "testStatus": "passed",
-        "traceability": "criteria",
-        "criteria": [
-          { "criterion": "1 + 2 = 3", "testStatus": "passed" },
-          { "criterion": "-2 + 2 = 0", "testStatus": "passed" }
-        ]
-      },
-      {
-        "id": "BTN",
-        "testStatus": "passed",
-        "traceability": "requirement"
+    "summary": { "criteriaCoverageLabel": "2/2" },
+    "tests": {
+      "revisionId": "rev-1",
+      "evidenceLevel": "receipt_parsed",
+      "parsedReceipt": {
+        "passedTests": 2,
+        "failedTests": 0
       }
-    ]
+    }
   }
 }</code></pre>
                 </div>
               </div>
             </div>
 
-            <div role="tabpanel" aria-labelledby="demo-tab-2" hidden="until-found">
+            <div role="tabpanel" id="demo-panel-2" aria-labelledby="demo-tab-2" hidden="until-found">
               <div class="panel-card demo-grid">
                 <div class="demo-col">
                   <div class="demo-header-row">
-                    <h3>A button fix also changes <code>calc.mjs</code></h3>
-                    <span class="verdict-badge verdict-badge-open">OPEN · CARRYOVER REVOKED</span>
+                    <h3>One edit clears the checkmark</h3>
+                    <span class="verdict-badge verdict-badge-open">OPEN</span>
                   </div>
-                  <p>
-                    Reopening <code>T-BTN</code> to improve contrast calls for a new visual check. A CSS-only fix could keep the previous code reviews. When the engine compares <code>rev-2</code> with <code>rev-1</code>, it finds a change to the addition function outside the ticket’s scope and requires both reviews again.
-                  </p>
+                  <p>We changed <code>tasks.mjs</code> to return <code>done: false</code> for every saved task. The next status check caught the file change. Rerunning the tests showed exactly what broke.</p>
                   <dl class="demo-kv">
                     <div>
-                      <dt>Reopened ticket scope</dt>
-                      <dd><code>T-BTN</code> (<code>button.css</code>)</dd>
+                      <dt>Restore the title</dt>
+                      <dd class="demo-val-ok">Passed</dd>
                     </div>
                     <div>
-                      <dt>Unexpected changed file</dt>
-                      <dd class="demo-val-bad"><code>calc.mjs</code> (outside the ticket)</dd>
+                      <dt>Keep the checkmark</dt>
+                      <dd class="demo-val-bad">Failed</dd>
                     </div>
                     <div>
-                      <dt>Carryover status</dt>
-                      <dd class="demo-val-bad"><code>carryoverRevoked: true</code></dd>
+                      <dt>Previous test evidence</dt>
+                      <dd class="demo-val-bad"><code>stale</code></dd>
                     </div>
                     <div>
-                      <dt>Required checks</dt>
-                      <dd class="demo-val-bad">Tests, both code reviews and visual QA</dd>
+                      <dt>Last verified revision</dt>
+                      <dd><code>rev-1</code></dd>
                     </div>
                   </dl>
                 </div>
-
                 <div class="demo-col">
-                  <pre role="region" aria-label="Abbreviated carryover revocation output" tabindex="0"><code>$ sn_verify_delivery({ action: "record_manifest", ... })
-{
-  "recorded": "manifest",
-  "revisionId": "rev-2",
-  "carryoverAudit": {
-    "changedWorkspacePaths": ["button.css", "calc.mjs"],
-    "outOfScopePaths": ["calc.mjs"],
-    "nonVisualChangedPaths": ["calc.mjs"],
-    "autoInvalidatedGates": ["maintainer", "edge_cases"],
-    "carryoverRevoked": true
-  },
-  "targetedReopen": null
-}</code></pre>
-                </div>
-              </div>
-            </div>
-
-            <div role="tabpanel" aria-labelledby="demo-tab-3" hidden="until-found">
-              <div class="panel-card demo-grid">
-                <div class="demo-col">
-                  <div class="demo-header-row">
-                    <h3>A later edit breaks <code>add(1, 2)</code></h3>
-                    <span class="verdict-badge verdict-badge-open">OPEN · DRIFT CAUGHT</span>
-                  </div>
-                  <p>
-                    Fresh tests and reviews bring <code>rev-2</code> back to <code>VERIFIED</code>. Then a one-character edit changes <code>a + b</code> to <code>a - b</code>. The read-only status and receipt checks detect the changed file. The receipt marks both requirements <code>stale</code>.
-                  </p>
-                  <dl class="demo-kv">
-                    <div>
-                      <dt><code>add(1, 2)</code> result</dt>
-                      <dd class="demo-val-bad">&minus;1 (broken)</dd>
-                    </div>
-                    <div>
-                      <dt>Read-only status</dt>
-                      <dd class="demo-val-bad"><code>phase: "UNVERIFIED"</code> (<code>currentlyVerified: false</code>)</dd>
-                    </div>
-                    <div>
-                      <dt>Receipt digest check</dt>
-                      <dd class="demo-val-bad"><code>evidenceLevel: "stale"</code></dd>
-                    </div>
-                    <div>
-                      <dt>Historical record</dt>
-                      <dd><code>lastVerifiedDelivery.revisionId: "rev-2"</code></dd>
-                    </div>
-                  </dl>
-                </div>
-
-                <div class="demo-col">
-                  <pre role="region" aria-label="Abbreviated drift refusal output" tabindex="0"><code>$ node -e "import('./calc.mjs').then(m =&gt; console.log(m.add(1, 2)))"
--1
-
-$ sn_project_status()
+                  <pre role="region" aria-label="Status and receipt after the file change" tabindex="0"><code>sn_project_status()
 {
   "status": {
     "phase": "UNVERIFIED",
     "verification": {
-      "currentlyVerified": false,
       "workspaceMatchesManifest": false,
       "driftDetected": true
     }
   }
 }
 
-$ sn_delivery_receipt({ format: "json" })
+sn_delivery_receipt({ format: "json" })
+{
+  "verdict": "OPEN",
+  "receipt": { "tests": { "evidenceLevel": "stale" } }
+}</code></pre>
+                </div>
+              </div>
+            </div>
+
+            <div role="tabpanel" id="demo-panel-3" aria-labelledby="demo-tab-3" hidden="until-found">
+              <div class="panel-card demo-grid">
+                <div class="demo-col">
+                  <div class="demo-header-row">
+                    <h3>Why the old report failed</h3>
+                    <span class="verdict-badge verdict-badge-open">OPEN</span>
+                  </div>
+                  <p>We restored the original code and recorded a new delivery manifest for <code>rev-2</code>. Even though the file contents matched the original, the new manifest had a different token. The engine rejected the report from <code>rev-1</code>.</p>
+                  <dl class="demo-kv">
+                    <div>
+                      <dt>Report revision</dt>
+                      <dd><code>rev-1</code></dd>
+                    </div>
+                    <div>
+                      <dt>Current revision</dt>
+                      <dd><code>rev-2</code></dd>
+                    </div>
+                    <div>
+                      <dt>Criteria covered</dt>
+                      <dd class="demo-val-bad">0/2</dd>
+                    </div>
+                    <div>
+                      <dt>Reviews approved</dt>
+                      <dd class="demo-val-bad">0/1</dd>
+                    </div>
+                  </dl>
+                </div>
+                <div class="demo-col">
+                  <pre role="region" aria-label="Rejected test report and open receipt" tabindex="0"><code>sn_record_tests({ revisionId: "rev-1", … })
+{
+  "ok": false,
+  "error": { "code": "MANIFEST_TOKEN_MISMATCH" }
+}
+
+sn_delivery_receipt({ format: "json" })
 {
   "verdict": "OPEN",
   "receipt": {
-    "requirements": [
-      { "id": "SUM", "testStatus": "stale" },
-      { "id": "BTN", "testStatus": "stale" }
-    ]
+    "summary": {
+      "criteriaCoverageLabel": "0/2",
+      "reviewsApproved": 0
+    }
   }
 }</code></pre>
                 </div>
               </div>
             </div>
 
-            <div role="tabpanel" aria-labelledby="demo-tab-4" hidden="until-found">
+            <div role="tabpanel" id="demo-panel-4" aria-labelledby="demo-tab-4" hidden="until-found">
               <div class="panel-card demo-grid">
                 <div class="demo-col">
                   <div class="demo-header-row">
-                    <h3>Repaired and verified on <code>rev-3</code></h3>
+                    <h3>Fresh tests confirm the fix</h3>
                     <span class="verdict-badge verdict-badge-pass">VERIFIED</span>
                   </div>
-                  <p>
-                    Restoring <code>a + b</code> brings back the exact file contents from <code>rev-2</code>. Recording <code>rev-3</code> creates a new manifest token, so the engine rejects the previous test report. After fresh tests and reviews, <code>evaluate</code> writes an updated <code>receipt.md</code> outside the workspace.
-                  </p>
+                  <p>Both tests passed again. After a new simulated review, the engine matched the files to <code>rev-2</code> and wrote <code>receipt.md</code> outside the project. The saved task kept its title and checkmark.</p>
                   <dl class="demo-kv">
                     <div>
-                      <dt><code>add(1, 2)</code> result</dt>
-                      <dd class="demo-val-ok">3 (repaired)</dd>
+                      <dt>Criteria covered</dt>
+                      <dd class="demo-val-ok">2/2</dd>
                     </div>
                     <div>
-                      <dt>Fresh manifest token</dt>
-                      <dd><code>mf_aa90e29f34cc…</code></dd>
+                      <dt>Reviews approved</dt>
+                      <dd class="demo-val-ok">1/1</dd>
                     </div>
                     <div>
-                      <dt>Final verdict</dt>
-                      <dd class="demo-val-ok"><code>VERIFIED</code> (<code>unmetConditions: []</code>)</dd>
+                      <dt>Workspace files</dt>
+                      <dd>Match <code>rev-2</code></dd>
                     </div>
                     <div>
-                      <dt>Requirements covered</dt>
-                      <dd class="demo-val-ok">2/2 with passing tests</dd>
+                      <dt>Visual checks</dt>
+                      <dd>Not applicable to this module</dd>
                     </div>
                   </dl>
                 </div>
-
                 <div class="demo-col">
-                  <pre role="region" aria-label="Abbreviated repaired verification output" tabindex="0"><code>$ sn_record_tests({ ... })
-{
-  "ok": false,
-  "error": {
-    "code": "MANIFEST_TOKEN_MISMATCH",
-    "details": {
-      "expectedManifestToken": "mf_aa90e29f34cc9f83dd0b03e1605d35cb",
-      "receivedManifestToken": "mf_eadcab53d80aa01de710acb58d6750dc"
-    }
-  }
-}
-
-$ sn_verify_delivery({ action: "evaluate" })
+                  <pre role="region" aria-label="Verification result for the repaired revision" tabindex="0"><code>sn_verify_delivery({ action: "evaluate" })
 {
   "verdict": "VERIFIED",
-  "phase": "VERIFIED",
+  "currentlyVerified": true,
   "deliveryManifest": {
-    "revisionId": "rev-3",
-    "manifestToken": "mf_aa90e29f34cc9f83dd0b03e1605d35cb"
+    "revisionId": "rev-2"
   },
-  "currentWorkspace": { "matchesManifest": true },
+  "currentWorkspace": {
+    "matchesManifest": true
+  },
   "hygieneReport": { "passed": true },
   "unmetConditions": []
 }</code></pre>
@@ -408,7 +301,7 @@ $ sn_verify_delivery({ action: "evaluate" })
               <h3>Full workflow (default)</h3>
               <span class="ev-pill ev-engine">workflowMode: "full"</span>
             </div>
-            <p>Built for new apps, UIs, multi-file features, and high-stakes changes. Runs research, blind dual planners + independent Critic, isolated interactive preview, exact-hash approval, independent ticket QA for multi-ticket builds, end-of-phase tests, two final reviewers, live visual QA for UI work, and an inspectable delivery receipt with requirement and acceptance-criterion traceability. Uses more host allowance and time than a single chat and pays off most on real applications rather than tiny standalone utilities.</p>
+            <p>Use Full for new apps, interfaces and changes across multiple files. Two planners work independently and a critic compares their approaches. You approve a preview before implementation. An independent tester and two final reviewers check the work. UI projects also require a live visual inspection.</p>
           </article>
           <article class="mode-card">
             <div class="demo-header-row">
@@ -437,29 +330,29 @@ $ sn_verify_delivery({ action: "evaluate" })
         <div class="section-head">
           <h2 id="guardrails-heading">What the local engine checks</h2>
           <p>
-            A modular local Node.js stdio MCP engine (<code>secondnature-core</code>, 18 tools including strictly read-only status &amp; delivery receipt queries and 7 strictly additive write tools, plus 5 resources including 2 progressive SEP-1865 MCP Apps, zero native addons) checks state, privacy, anti-reward-hacking diffs, test receipts, carryover diffs, and digest invariants at every gate.
+            Codex and Google Antigravity share the same local engine. In v1.0.0, supported apps can display the proposal and delivery receipt as interactive cards. In a terminal, you can review the same information in text.
           </p>
         </div>
 
         <div class="card-grid">
           <article class="feature-card">
-            <h3>Immutable manifest tokens &amp; live digests</h3>
+            <h3>Approval and file changes</h3>
             <p>
-              <code>record_manifest</code> mints an immutable <code>manifestToken</code> bound to run, proposal, preview, workspace bytes, declared artifacts, and POSIX execution bits (<code>0755 &rarr; 0644</code> invalidates). Late reports are rejected even under unchanged Git <code>HEAD</code>.
+              Approval covers one proposal revision. The engine checks the contents of local preview files. For a URL alone, it can check only the recorded metadata. Each delivery manifest ties test and review reports to the project files, declared artifacts and executable permissions.
             </p>
           </article>
 
           <article class="feature-card">
-            <h3>File-diff audited targeted carryover</h3>
+            <h3>When a review still counts</h3>
             <p>
-              Targeted reopens compare per-file snapshots between prior and replacement manifests. Code-review carryover survives only pure visual asset fixes inside reopened ticket ownership; any executable code, out-of-scope edit, or non-visual artifact revokes carryover automatically.
+              A targeted fix to a stylesheet or image can keep earlier code reviews if the change stays within the reopened ticket. Change executable code or a file outside that scope and the engine requires fresh reviews.
             </p>
           </article>
 
           <article class="feature-card">
-            <h3>Exportable receipts &amp; hashed evidence</h3>
+            <h3>Test results and coverage</h3>
             <p>
-              Read-only <code>sn_delivery_receipt</code> (and external <code>receipt.md</code>) labels evidence as <code>engine_verified</code>, <code>receipt_parsed</code>, <code>agent_reported</code>, <code>carried_over</code>, <code>stale</code>, or <code>unverified</code>, and hashes optional test-log and screenshot files on disk.
+              Once a test names an acceptance criterion, every criterion for that requirement needs a passing result. A test linked only to the requirement leaves individual criteria unverified. The engine can also check saved test logs and screenshots for changes.
             </p>
           </article>
 
@@ -490,7 +383,7 @@ $ sn_verify_delivery({ action: "evaluate" })
     <section class="section section-alt" id="customize" aria-labelledby="customize-heading">
       <div class="container customize-grid">
         <div>
-          <h2 id="customize-heading">Five skills, one plain-English spec sheet</h2>
+          <h2 id="customize-heading">Five shared skills, one project file</h2>
           <p class="section-sub">
             Invoke a Full or Focused build, or call any engineering service independently. Precedence: Host/OS permissions &rarr; Explicit user request &amp; approved requirements &rarr; Hard engine ceilings &rarr; <code>SECONDNATURE.md</code> &rarr; Built-in defaults.
           </p>

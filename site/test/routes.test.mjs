@@ -131,16 +131,16 @@ test('local links, fragments, scripts, images, stylesheets and CSS assets resolv
   assert.deepEqual([...failures], []);
 });
 
-test('local recording supports seeking, suffix reads and out-of-range requests in both formats', async () => {
+test('local images support partial reads, suffix reads and out-of-range requests', async () => {
   const assets = new URL('assets/', publicRoot);
-  for (const format of ['mp4', 'webm']) {
+  for (const format of ['webp', 'png']) {
     const files = readdirSync(assets).filter((file) => file.endsWith('.' + format));
     assert.ok(files.length, format);
     for (const file of files) {
       const route = '/assets/' + file;
       const original = readFileSync(new URL(file, assets));
       const head = await request(route, 200, { method: 'HEAD' });
-      assert.equal(head.headers.get('content-type'), 'video/' + format);
+      assert.equal(head.headers.get('content-type'), 'image/' + format);
       assert.equal(head.headers.get('content-length'), String(original.length));
       assert.equal(head.headers.get('accept-ranges'), 'bytes');
       for (const [range, start, end] of [['64-127', 64, 127], ['-32', original.length - 32, original.length - 1]]) {

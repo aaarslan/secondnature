@@ -446,90 +446,58 @@ li {
   border-color: var(--accent);
 }
 
-.recording {
+.verification-intro {
   display: grid;
-  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
-  align-items: start;
-  gap: 26px;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(28px, 5vw, 72px);
 }
 
-.hero-proof {
-  padding: 16px 18px;
-  border-radius: var(--radius-md);
+.verification-intro .section-head {
+  margin: 0;
+}
+
+.verification-intro a {
+  color: var(--accent-ink);
+  font-weight: 600;
+  text-underline-offset: 3px;
+}
+
+.release-checks {
+  padding: clamp(18px, 2vw, 28px);
+  border-radius: var(--radius-lg);
   background: var(--surface);
   border: 1px solid var(--border);
   box-shadow: var(--shadow);
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
-  min-width: 0;
+  font-size: .94rem;
 }
 
-.hero-proof-head {
+.release-checks h2 {
+  font-size: 1.25rem;
+}
+
+.release-checks dl {
+  margin: 14px 0;
+}
+
+.release-checks dl div {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 2px 12px;
+  padding-block: 8px;
+  border-block-end: 1px solid var(--border);
+  font-weight: 650;
 }
 
-.hero-proof-title {
-  font-size: 0.84rem;
-  font-weight: 700;
-  color: var(--ink);
-}
-
-.hero-proof-steps {
-  list-style: none;
+.release-checks dd {
   margin: 0;
-  padding: 0;
-  display: grid;
-  gap: 6px;
-  font-size: 0.85rem;
-  color: var(--muted);
-}
-
-.hero-proof-steps li {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: baseline;
-  gap: 8px;
-}
-
-.hero-proof-steps strong {
-  color: var(--ink);
-}
-
-.hero-proof-steps code {
-  font-size: 0.84em;
-  padding: 1px 5px;
-  border-radius: 5px;
-  background: var(--accent-soft);
   color: var(--accent-ink);
 }
 
-.hero-proof-steps .proof-bad code {
-  background: var(--warn-soft);
-  color: var(--warn-ink);
-}
-
-.hero-proof-foot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding-block-start: 8px;
-  border-block-start: 1px solid var(--border);
-  font-size: 0.8rem;
+.release-checks p {
+  margin: 10px 0 0;
   color: var(--muted);
-}
-
-.hero-proof-foot a {
-  font-weight: 600;
-  color: var(--accent-ink);
-  text-decoration: underline;
-  text-underline-offset: 2px;
 }
 
 .eyebrow {
@@ -547,67 +515,6 @@ li {
   display: flex;
   flex-wrap: wrap;
   gap: 14px;
-}
-
-.hero-media {
-  margin: 0;
-  border-radius: var(--radius-lg);
-  overflow: hidden;
-  border: 1px solid var(--border);
-  box-shadow: var(--shadow);
-  background: var(--surface);
-}
-
-.hero-media img,
-.hero-video {
-  display: block;
-  width: 100%;
-  height: auto;
-  aspect-ratio: 16 / 9;
-  object-fit: cover;
-  background: #070c09;
-}
-
-.hero-media-caption {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
-  padding: 10px 14px;
-  border-block-start: 1px solid var(--border);
-  background: var(--surface);
-  font-size: 0.79rem;
-  color: var(--muted);
-}
-
-.hero-caption-note code,
-.transcript-list code {
-  font-size: 0.88em;
-  padding: 1px 4px;
-  border-radius: 4px;
-  background: var(--accent-soft);
-  color: var(--accent-ink);
-}
-
-.video-transcript summary {
-  display: inline-flex;
-  align-items: center;
-  min-block-size: 26px;
-  cursor: pointer;
-  font-weight: 600;
-  color: var(--accent-ink);
-}
-
-.transcript-list {
-  margin: 8px 0 2px;
-  padding-inline-start: 18px;
-  display: grid;
-  gap: 6px;
-  font-size: 0.8rem;
-  color: var(--muted);
-}
-
-.transcript-list strong {
-  color: var(--ink);
 }
 
 .section {
@@ -1582,7 +1489,7 @@ pre code {
 }
 
 @media (max-width: 960px) {
-  .recording {
+  .verification-intro {
     grid-template-columns: minmax(0, 1fr);
   }
 
@@ -1736,36 +1643,6 @@ pre code {
   border-radius: 5px;
   background: var(--accent-soft);
   color: var(--accent-ink);
-}
-
-.receipt-table-wrap {
-  margin-block-start: 14px;
-}
-
-.receipt-mini-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.86rem;
-}
-
-.receipt-mini-table th,
-.receipt-mini-table td {
-  padding: 9px 10px;
-  text-align: start;
-  border-block-end: 1px solid var(--border);
-  vertical-align: middle;
-}
-
-.receipt-mini-table thead th {
-  font-size: 0.78rem;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--muted);
-}
-
-.receipt-mini-table tbody tr:last-child th,
-.receipt-mini-table tbody tr:last-child td {
-  border-block-end: 0;
 }
 
 .ev-pill {

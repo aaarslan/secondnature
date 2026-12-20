@@ -6,15 +6,15 @@
   <meta name="color-scheme" content="light dark">
   <script>try{const s=localStorage.getItem('color-scheme');if(s==='light'||s==='dark')document.querySelector('meta[name="color-scheme"]').content=s;}catch{}</script>
   <title>Secondnature — Make great software second nature.</title>
-  <meta name="description" content="Describe your idea, preview the design and see what passed. A free, open-source plugin for Codex and Google Antigravity that plans, tests and reviews the code with you.">
+  <meta name="description" content="Secondnature v1.0.0 is a free, open-source plugin for Codex and Google Antigravity. Preview your project, approve a plan and see what passed in the delivery receipt.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://secondnature.dev/">
   <meta property="og:title" content="Secondnature — Make great software second nature.">
-  <meta property="og:description" content="Build with Codex or Google Antigravity. Preview the design, approve the plan and see what passed.">
+  <meta property="og:description" content="Build with Secondnature v1.0.0 in Codex or Google Antigravity. Try a preview and see which checks passed in your delivery receipt.">
   <meta property="og:image" content="https://secondnature.dev/assets/banner.jpg">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Secondnature — Make great software second nature.">
-  <meta name="twitter:description" content="Use Codex or Google Antigravity to plan, preview, test and review your software. Free and open source.">
+  <meta name="twitter:description" content="Use Secondnature v1.0.0 in Codex or Google Antigravity to plan, preview, test and review your software. Free and open source.">
   <meta name="twitter:image" content="https://secondnature.dev/assets/banner.jpg">
   <link rel="canonical" href="https://secondnature.dev/">
   <link rel="preload" as="font" href="/assets/dm-sans-v17.woff2" type="font/woff2" crossorigin>
@@ -95,7 +95,7 @@
     <section id="how" class="journey container" aria-labelledby="action">
       <p class="label">How it works</p>
       <h2 id="action">One idea. One conversation.</h2>
-      <p class="subtitle">Follow a sample project from the first request to the final checks.</p>
+      <p class="subtitle">Follow a sample task board through the Full workflow, from the first request to the final checks.</p>
       <div id="demo" data-tabs>
         <div class="path" id="workflow" role="tablist" aria-label="Explore a sample Secondnature build">
             <button type="button" role="tab" aria-selected="true" id="step-research" aria-controls="show-research">
@@ -125,7 +125,7 @@
             <div class="window">
               <div class="bar">Sample conversation</div>
               <div class="dialogue">
-                <p class="you">Build a personal task board. I want to add tasks, mark them done and keep them after I refresh.</p>
+                <p class="you">Use Secondnature to build a personal task board. I want to add tasks, mark them done and keep them after I refresh.</p>
                 <strong><img src="/assets/icon.svg" width="23" height="23" alt=""> Secondnature</strong>
                 <p>Do you need to see your tasks on other devices? Saving in this browser keeps things simple, but your list stays on this device.</p>
                 <p class="you">Just this browser is fine.</p>
@@ -204,39 +204,28 @@
           </div>
         </div>
       </div>
-      <noscript><p>The example steps require JavaScript. You can also <a href="#guardrails">watch the walkthrough or read the transcript</a>.</p></noscript>
+      <noscript><p>The example steps require JavaScript. You can still <a href="#guardrails">read the task storage results</a>.</p></noscript>
     </section>
 
     <section id="guardrails" class="proof" aria-labelledby="session">
       <div class="container evidence">
         <div>
-          <p class="label">v0.2.0 walkthrough · 48 seconds</p>
-          <h2 id="session">Can you still trust<br>a passing test?</h2>
-          <p>Change a plus to a minus and the calculator gives the wrong answer. Watch Secondnature reject the old test report and verify the fix after fresh tests and reviews.</p>
-          <a href="/engineering#demo">Explore the v0.2.0 receipt →</a>
+          <p class="label">Inside v1.0.0</p>
+          <h2 id="session">Can you still trust a passing test?</h2>
+          <p>We changed one line so a saved task came back unchecked. Before we reran the tests, Secondnature spotted the file change and marked the earlier results as stale.</p>
+          <a href="/engineering#demo">Inspect the delivery receipt →</a>
         </div>
-        <figure>
-          <video controls playsinline width="1600" height="900" poster="/assets/engine-v020-poster.webp" preload="none" aria-label="How Secondnature v0.2.0 verifies a calculator fix" aria-describedby="session-caption" aria-details="session-transcript">
-            <source src="/assets/engine-v020.webm" type="video/webm">
-            <source src="/assets/engine-v020.mp4" type="video/mp4">
-            <track src="/assets/engine-v020.en.vtt" kind="captions" srclang="en" label="English">
-            <a href="/assets/engine-v020.mp4">Download the walkthrough (MP4)</a>
-          </video>
-          <figcaption>
-            <details class="video-transcript" id="session-transcript">
-              <summary><span id="session-caption">Local engine results · Simulated workers</span> Read transcript</summary>
-              <p class="hero-caption-note">This silent animation uses real calculator results and responses from the local Secondnature v0.2.0 engine in Full mode. The interface is illustrated. A script simulated approval, worker identities, code reviews and visual QA.</p>
-              <ol class="transcript-list">
-                <li><strong>0:00–0:04 · When 1 + 2 stops being 3.</strong> What happens when a verified calculator changes?</li>
-                <li><strong>0:04–0:12 · Approval.</strong> The request is “Add two numbers with a styled Add button.” The preview shows 1 + 2 = 3. The project still has zero files when the user approves proposal <code>4cd94716…</code>.</li>
-                <li><strong>0:12–0:21 · Test evidence.</strong> The first example passes. The addition requirement stays unverified until the report also covers −2 + 2 = 0. With both examples, the button check and the reviews complete, the receipt for <code>rev-1</code> reads <code>VERIFIED</code>.</li>
-                <li><strong>0:21–0:29 · Review scope.</strong> A request to darken the button only covers <code>button.css</code>. An extra change to <code>calc.mjs</code> invalidates both previous code reviews. Fresh tests and reviews verify <code>rev-2</code>.</li>
-                <li><strong>0:29–0:38 · File change.</strong> Replacing <code>+</code> with <code>−</code> makes the calculator return −1 for 1 + 2. The next status check returns <code>UNVERIFIED</code>. The receipt reads <code>OPEN</code> and marks the test evidence stale.</li>
-                <li><strong>0:38–0:48 · Verification.</strong> Restoring addition gives 3 again. The engine rejects the old test report because its token belongs to <code>rev-2</code>. After three fresh test suites, two code reviews and visual QA, the receipt for <code>rev-3</code> reads <code>VERIFIED</code>.</li>
-              </ol>
-            </details>
-          </figcaption>
-        </figure>
+        <div class="window">
+          <div class="bar">Task storage · Local test</div>
+          <dl class="report">
+            <dt>Original code <span>2/2 passed</span></dt>
+            <dd>“Pick a name” kept its title and checkmark.</dd>
+            <dt>After the edit <span class="bad">1/2 failed</span></dt>
+            <dd>The title came back, but the completed task appeared unfinished.</dd>
+            <dt>After the fix <span>2/2 passed</span></dt>
+            <dd>The local engine in each plugin rejected the old report and accepted the fresh results.</dd>
+          </dl>
+        </div>
       </div>
     </section>
 
@@ -247,6 +236,10 @@
         <a href="/support">Get help with setup →</a>
       </div>
       <div>
+        <details>
+          <summary>What’s included in v1.0.0?</summary>
+          <p>One installer supports Codex and Google Antigravity. You can review a proposal and delivery receipt as cards in supported apps or as text in the terminal. The receipt separates checks the engine ran, results it read from test output and findings reported by reviewers. <a href="/engineering#release-heading">See the release checks</a>.</p>
+        </details>
         <details>
           <summary>Can I use my ChatGPT or Gemini subscription?</summary>
           <p>Sign in to Codex with ChatGPT, or use Google Antigravity with your Google account. Check that your plan and region give you access to the coding app. Secondnature runs inside those apps, outside the regular ChatGPT and Gemini chat windows.</p>
@@ -261,7 +254,7 @@
         </details>
         <details id="customize">
           <summary>Can I use it on an existing project or a small fix?</summary>
-          <p>Yes. Open the project and describe the change. Full is the default. For a small, low-risk fix or single-module utility, you can opt in to Focused. You’ll see one plan and a short example before you approve. An independent tester checks the result, and one reviewer checks both maintainability and edge cases. You still get a receipt. You can also <a href="/engineering#customize">set your own project conventions</a>.</p>
+          <p>Yes. Open the project and ask Secondnature for the change. In Antigravity, name Secondnature explicitly to start the workflow. Full is the default. For a small, low-risk fix or single-module utility, you can opt in to Focused. You’ll see one plan and a short example before you approve. An independent tester checks the result, and one reviewer checks both maintainability and edge cases. You still get a receipt. You can also <a href="/engineering#customize">set your own project conventions</a>.</p>
         </details>
         <details>
           <summary>What if the preview is wrong?</summary>

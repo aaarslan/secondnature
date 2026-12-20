@@ -478,34 +478,6 @@
   border-block: 1px solid var(--border);
 }
 
-.evidence figure {
-  margin: 0;
-}
-
-.evidence video {
-  display: block;
-  width: 100%;
-  height: auto;
-  border-radius: 14px;
-  box-shadow: var(--shadow);
-}
-
-.evidence figcaption {
-  font-size: .87rem;
-  color: var(--muted);
-  margin-top: 14px;
-}
-
-.evidence summary {
-  display: list-item;
-}
-
-.evidence summary span {
-  color: var(--muted);
-  font-weight: 400;
-  margin-inline-end: 8px;
-}
-
 .evidence a, .faq a, .start a:not(.platforms a) {
   color: var(--accent-ink);
   font-weight: 600;

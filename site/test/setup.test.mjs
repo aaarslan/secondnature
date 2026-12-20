@@ -60,6 +60,14 @@ test('homepage links the displayed version to the matching GitHub release', () =
   assert.equal(release?.[2].trim(), `v${version}`);
 });
 
+test('release labels, walkthroughs and installer references use the same workspace version', () => {
+  for (const page of ['index', 'engineering', 'install', 'support']) {
+    const html = readFileSync(new URL(`../public/${page}.html`, import.meta.url), 'utf8');
+    const versions = Array.from(html.matchAll(/(?:\bv|@secondnature\/cli@)(\d+\.\d+\.\d+(?:-[\w-]+(?:\.\d+)?)?)/g), match => match[1]);
+    assert.deepEqual(new Set(versions), new Set([version]), page);
+  }
+});
+
 test('manual downloads, extraction and maintenance use the workspace release for each host', () => {
   const readme = readFileSync(new URL('../../README.md', import.meta.url), 'utf8');
   const download = `${releases}/download/v${version}`;
