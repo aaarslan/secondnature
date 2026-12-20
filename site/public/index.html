@@ -24,7 +24,7 @@
   <link rel="stylesheet" href="/home.css">
   <script type="module" src="/app.js"></script>
   <script type="module" src="/walkthrough.js"></script>
-  <script type="module" src="/island.js"></script>
+  <script type="module" src="/scenes.js"></script>
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -86,7 +86,7 @@
         </div>
         <div class="art">
           <img src="/assets/island.webp" width="1254" height="1254" alt="" fetchpriority="high">
-          <button class="island-motion" type="button" hidden aria-label="Pause island animation"></button>
+          <button class="scene-motion" type="button" hidden aria-label="Pause island animation"></button>
           <span class="spark"></span><span class="spark"></span><span class="spark"></span>
         </div>
       </div>
@@ -293,7 +293,10 @@
         </div>
         <a href="/install#maintenance">Manage an existing installation</a>
       </div>
-      <img loading="lazy" width="2172" height="724" alt="" src="/assets/valley.webp">
+      <div class="valley">
+        <img loading="lazy" width="2172" height="724" alt="" src="/assets/valley.webp">
+        <button class="scene-motion" type="button" hidden aria-label="Pause valley animation"></button>
+      </div>
     </section>
   </main>
   <footer class="site-footer">

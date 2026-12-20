@@ -2,7 +2,15 @@ const size = 1254;
 const pad = 180;
 const extent = size + 2 * pad;
 
-function createScene(ctx, source, clouds) {
+export function dimensions(host) {
+  const width = Math.round(Math.min(extent, ((host.clientWidth * extent) / size) * devicePixelRatio));
+  return [width, width];
+}
+
+export async function createScene(ctx, source) {
+  const clouds = new Image();
+  clouds.src = '/assets/cloud.svg';
+  await clouds.decode();
   const canvas = ctx.canvas;
   const tau = Math.PI * 2;
   const { sin, round, floor, abs, min, max } = Math;
@@ -572,131 +580,4 @@ function createScene(ctx, source, clouds) {
     ctx.restore();
     air(t, dark, true);
   };
-}
-
-export function controlPlayback(render, button, motion) {
-  let frame;
-  let previous;
-  let elapsed = 0;
-  let visible = false;
-  let paused = motion.matches;
-
-  function draw(now) {
-    const dt = previous === undefined ? 0 : Math.min(0.07, (now - previous) / 1000);
-    previous = now;
-    elapsed = (elapsed + dt) % 12;
-    render(elapsed, dt);
-    frame = requestAnimationFrame(draw);
-  }
-
-  function refresh() {
-    cancelAnimationFrame(frame);
-    previous = undefined;
-    if (!visible || document.hidden) return;
-    render(elapsed, 0);
-    if (!paused) frame = requestAnimationFrame(draw);
-  }
-
-  function setPaused(value) {
-    paused = value;
-    const label = paused ? 'Play island animation' : 'Pause island animation';
-    button.setAttribute('aria-label', label);
-    button.title = label;
-    button.classList.toggle('paused', paused);
-    refresh();
-  }
-
-  setPaused(paused);
-  button.addEventListener('click', () => setPaused(!paused));
-  motion.addEventListener('change', () => setPaused(motion.matches));
-  document.addEventListener('visibilitychange', refresh);
-
-  return {
-    refresh,
-    setVisible(value) {
-      visible = value;
-      refresh();
-    }
-  };
-}
-
-async function startIsland(host) {
-  const source = host.querySelector('img');
-  const clouds = new Image();
-  clouds.src = '/assets/cloud.svg';
-  await Promise.all([source.decode(), clouds.decode()]);
-  if (source.naturalWidth !== size || source.naturalHeight !== size) return;
-  const canvas = document.createElement('canvas');
-  canvas.setAttribute('aria-hidden', 'true');
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return;
-  const paint = createScene(ctx, source, clouds);
-  const scheme = document.querySelector('meta[name=color-scheme]');
-  const colors = matchMedia('(prefers-color-scheme: dark)');
-  const motion = matchMedia('(prefers-reduced-motion: reduce)');
-  const button = host.querySelector('.island-motion');
-  let px = 0,
-    py = 0,
-    targetX = 0,
-    targetY = 0,
-    dark;
-
-  const playback = controlPlayback(
-    (seconds, dt) => {
-      const follow = 1 - Math.exp(-dt * 5);
-      px += (targetX - px) * follow;
-      py += (targetY - py) * follow;
-      paint(seconds, dark, px, py);
-    },
-    button,
-    motion
-  );
-
-  function updateTheme() {
-    dark = scheme.content === 'dark' || (scheme.content !== 'light' && colors.matches);
-    playback.refresh();
-  }
-
-  function resize() {
-    const width = Math.round(Math.min(extent, ((host.clientWidth * extent) / size) * devicePixelRatio));
-    if (!width || canvas.width === width) return;
-    canvas.width = canvas.height = width;
-    playback.refresh();
-  }
-
-  host.addEventListener('pointermove', (event) => {
-    if (event.pointerType !== 'mouse' || motion.matches) return;
-    const rect = host.getBoundingClientRect();
-    targetX = (2 * (event.clientX - rect.left)) / rect.width - 1;
-    targetY = (2 * (event.clientY - rect.top)) / rect.height - 1;
-  });
-  host.addEventListener('pointerleave', () => {
-    targetX = targetY = 0;
-  });
-  colors.addEventListener('change', updateTheme);
-  new MutationObserver(updateTheme).observe(scheme, { attributes: true, attributeFilter: ['content'] });
-  new IntersectionObserver(([entry]) => playback.setVisible(entry.isIntersecting)).observe(host);
-  new ResizeObserver(resize).observe(host);
-  updateTheme();
-  resize();
-  playback.setVisible(true);
-  host.prepend(canvas);
-  button.hidden = false;
-}
-
-if (typeof document !== 'undefined') {
-  const host = document.querySelector('.art');
-  if (
-    host &&
-    'IntersectionObserver' in window &&
-    'ResizeObserver' in window &&
-    CSS.supports('selector(:has(canvas))')
-  ) {
-    const observer = new IntersectionObserver(([entry]) => {
-      if (!entry.isIntersecting) return;
-      observer.disconnect();
-      startIsland(host).catch(() => host.querySelector('canvas')?.remove());
-    });
-    observer.observe(host);
-  }
 }

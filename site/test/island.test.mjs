@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { controlPlayback } from '../public/island.js';
+import { controlPlayback } from '../public/scenes.js';
 
-test('island playback respects reduced motion, explicit pause and time spent offscreen', (t) => {
+test('scene playback respects reduced motion, explicit pause and time spent offscreen', (t) => {
   const frames = new Map();
   const motion = Object.assign(new EventTarget(), { matches: true });
   const button = Object.assign(new EventTarget(), { classList: { toggle() {} }, setAttribute() {} });
@@ -28,7 +28,7 @@ test('island playback respects reduced motion, explicit pause and time spent off
   }
 
   let time;
-  const playback = controlPlayback(seconds => { time = seconds; }, button, motion);
+  const playback = controlPlayback(seconds => { time = seconds; }, button, motion, 'island');
   playback.setVisible(true);
   assert.equal(frames.size, 0);
   assert.equal(button.title, 'Play island animation');
@@ -61,4 +61,16 @@ test('island playback respects reduced motion, explicit pause and time spent off
   motion.matches = true;
   motion.dispatchEvent(new Event('change'));
   assert.equal(frames.size, 0);
+
+  const valleyButton = Object.assign(new EventTarget(), { classList: { toggle() {} }, setAttribute() {} });
+  let valleyTime;
+  const valley = controlPlayback(seconds => { valleyTime = seconds; }, valleyButton, motion, 'valley');
+  valley.setVisible(true);
+  assert.equal(valleyButton.title, 'Play valley animation');
+  valleyButton.dispatchEvent(new Event('click'));
+  assert.equal(valleyButton.title, 'Pause valley animation');
+  assert.equal(button.title, 'Play island animation');
+  for (let i = 0; i <= 250; i++) tick(21000 + i * 50);
+  assert.ok(Math.abs(valleyTime - 12.5) < 1e-6);
+  assert.equal(time, 0.025);
 });
