@@ -107,14 +107,7 @@ export interface UpdateBriefInput {
     status?: 'active' | 'amended' | 'removed';
     acceptanceCriteria?: string[];
   }>;
-  decisions?: Array<{
-    question: string;
-    recommendation: string;
-    chosen: string;
-    alternatives?: string[];
-    consequences: string;
-    decidedBy: 'user' | 'engineering';
-  }>;
+  decisions?: InitialDecisionInput[];
   openQuestions?: string[];
   amendment?: {
     summary: string;
@@ -198,13 +191,22 @@ export interface ProposalApproveInput {
   dataRoot?: string;
 }
 
-export interface TicketClaimInput {
-  workspacePath: string;
+export interface TicketClaimItem {
   ticketId: string;
   workerId: string;
   role: 'specialist' | 'qa' | 'integrator';
   parentLeaseId?: string;
   worktreePath?: string;
+}
+
+export interface TicketClaimInput extends TicketClaimItem {
+  workspacePath: string;
+  dataRoot?: string;
+}
+
+export interface TicketClaimBatchInput {
+  workspacePath: string;
+  claims: TicketClaimItem[];
   dataRoot?: string;
 }
 

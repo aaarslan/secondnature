@@ -1,4 +1,5 @@
 import { App } from '@modelcontextprotocol/ext-apps';
+import { formatReceiptTests } from './receipt-tests.js';
 import {
   asString,
   asStringArray,
@@ -61,6 +62,14 @@ function renderReceipt(app: App, root: HTMLElement, payload: Record<string, unkn
   const receipt = isRecord(payload.receipt) ? payload.receipt : payload;
   const verdict = asString(receipt.verdict, asString(payload.verdict, 'OPEN'));
   const scope = asString(receipt.scope, asString(payload.scope, 'build'));
+  if (payload.compact === true) {
+    const details = [
+      ...asStringArray(receipt.unmetConditions),
+      'Ask for the full receipt to inspect all requirements, evidence and residual risks.'
+    ];
+    renderStateCard(root, `Secondnature · Compact receipt (${scope})`, verdict, details.join(' '));
+    return;
+  }
   const summary = isRecord(receipt.summary) ? receipt.summary : {};
   const integrity = isRecord(receipt.integrity) ? receipt.integrity : {};
   const tests = isRecord(receipt.tests) ? receipt.tests : undefined;
@@ -121,7 +130,8 @@ function renderReceipt(app: App, root: HTMLElement, payload: Record<string, unkn
   root.appendChild(hero);
 
   const kpiGrid = el('section', 'sn-kpi-grid');
-  const reqPassed = typeof summary.requirementsPassed === 'number' ? summary.requirementsPassed : 0;
+  const passedCount = summary.requirementsVerifiedByPassingTests ?? summary.requirementsPassed;
+  const reqPassed = typeof passedCount === 'number' ? passedCount : 0;
   const reqTotal = typeof summary.requirementsTotal === 'number' ? summary.requirementsTotal : requirements.length;
   const kpiReq = el('div', 'sn-kpi');
   kpiReq.append(
@@ -148,18 +158,15 @@ function renderReceipt(app: App, root: HTMLElement, payload: Record<string, unkn
   const testsCheck = checks.find((c) => asString(c.id) === 'end_of_phase_tests' || asString(c.id) === 'tests');
   const testsLevel = testsCheck ? asString(testsCheck.evidenceLevel, parsedReceipt ? 'receipt_parsed' : 'agent_reported') : tests ? (parsedReceipt ? 'receipt_parsed' : 'agent_reported') : 'unverified';
   const kpiTests = el('div', 'sn-kpi');
-  const testValue = parsedReceipt
-    ? `${String(parsedReceipt.passed ?? 0)} pass / ${String(parsedReceipt.failed ?? 0)} fail`
-    : tests
-      ? asString(tests.passed === true ? 'Passed' : 'Failed', 'Recorded')
-      : 'None';
+  const counts = parsedReceipt && formatReceiptTests(parsedReceipt);
+  const testValue = counts?.value ?? (tests ? (tests.passed === true ? 'Passed' : 'Failed') : 'None');
   kpiTests.append(
     el('div', 'sn-kpi-label', 'Tests'),
     el('div', 'sn-kpi-value', testValue),
     badge(testsLevel, evidenceTone(testsLevel))
   );
-  if (parsedReceipt && typeof parsedReceipt.skipped === 'number' && parsedReceipt.skipped > 0) {
-    kpiTests.appendChild(el('div', 'sn-kpi-meta', `${parsedReceipt.skipped} skipped`));
+  if (counts?.detail) {
+    kpiTests.appendChild(el('div', 'sn-kpi-meta', counts.detail));
   }
 
   const hostSurface = visualQa ? asString(visualQa.hostSurface) : '';

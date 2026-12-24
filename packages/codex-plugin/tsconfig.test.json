@@ -4,7 +4,10 @@
     "rootDir": ".",
     "outDir": "dist-test",
     "declaration": false,
-    "sourceMap": false
+    "sourceMap": false,
+    "paths": {
+      "#plugin-shared/*.js": ["./dist/shared/*.d.ts", "../plugin-shared/*.ts"]
+    }
   },
   "include": ["src/**/*.ts", "test/**/*.ts"]
 }

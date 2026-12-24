@@ -5,6 +5,8 @@ import {
   effectiveReviewTopology,
   effectiveTicketQaMode,
   IndependenceAssessment,
+  matchesParsedOutput,
+  receiptReportsPass,
   RequirementCoverage,
   reviewApproved,
   testReferenceError
@@ -288,8 +290,14 @@ export function buildDeliveryReceipt(input: BuildDeliveryReceiptInput): Delivery
     },
     visualAccepted ? visualQa : undefined
   );
+  const receipt = tests?.parsedReceipt;
+  const receiptPassed = Boolean(
+    receipt && receiptReportsPass(receipt) &&
+    matchesParsedOutput(state.workspacePath, receipt, tests?.evidenceFileHashes)
+  );
+  const invalidReceipt = receipt?.parsedPassed && !receiptPassed;
   const testsValid = Boolean(
-    tests && testsCurrent && testsEvidenceFilesValid && workspaceMatchesManifest &&
+    tests && testsCurrent && testsEvidenceFilesValid && !invalidReceipt && workspaceMatchesManifest &&
     !testReferenceError(activeReqs, tests.suites)
   );
   const coverage = assessRequirementCoverage(
@@ -315,7 +323,7 @@ export function buildDeliveryReceipt(input: BuildDeliveryReceiptInput): Delivery
   const testsPassing = Boolean(
     testsValid &&
       tests?.passed &&
-      (!tests.parsedReceipt || tests.parsedReceipt.parsedPassed) &&
+      (!receipt || receiptPassed) &&
       requirementRows.every(row => row.coveredByPassingTest)
   );
   const maintainerValid = Boolean(
@@ -429,7 +437,7 @@ export function buildDeliveryReceipt(input: BuildDeliveryReceiptInput): Delivery
       : !tests
         ? 'unverified'
         : testsValid
-          ? tests.parsedReceipt?.parsedPassed
+          ? receiptPassed
             ? 'receipt_parsed'
             : 'agent_reported'
           : 'stale';
@@ -626,6 +634,9 @@ export function buildDeliveryReceipt(input: BuildDeliveryReceiptInput): Delivery
       testStatus = 'pass';
       const count = tests.suites.length;
       testSummary = `${count} test ${count === 1 ? 'suite' : 'suites'} passed (tester: ${tests.testerWorkerId})`;
+    } else if (invalidReceipt) {
+      testStatus = 'fail';
+      testSummary = 'The recorded test receipt does not establish a passing run. Run the tests again.';
     } else if (tests && !testsValid) {
       testStatus = 'fail';
       testSummary = testsCurrent && !testsEvidenceFilesValid
@@ -798,7 +809,7 @@ export function buildDeliveryReceipt(input: BuildDeliveryReceiptInput): Delivery
           passed: testsPassing,
           summary: tests.summary,
           recordedAt: tests.recordedAt,
-          parsedReceipt: tests.parsedReceipt ?? null,
+          parsedReceipt: receipt ? { ...receipt, parsedPassed: receiptPassed } : null,
           evidenceFileHashes: { ...(tests.evidenceFileHashes ?? {}) },
           suites: tests.suites
         }

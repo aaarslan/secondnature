@@ -1,5 +1,7 @@
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
+import { consistentTestCounts, passingTestCounts, TestCounts } from './evidence.js';
 import {
   collectChangedDiffDetails,
   isPathInsideDir,
@@ -34,138 +36,219 @@ export interface ParseTestReceiptResult {
   evidenceFilePaths: string[];
 }
 
-function parseXmlAttrInt(attrs: string, name: string): number | undefined {
-  const match = attrs.match(new RegExp(`\\b${name}\\s*=\\s*["'](\\d+)["']`, 'i'));
-  if (!match || !match[1]) {
-    return undefined;
-  }
-  const value = Number.parseInt(match[1], 10);
-  return Number.isFinite(value) && value >= 0 ? value : undefined;
+interface ReportCounts extends TestCounts {
+  complete: boolean;
 }
 
-function parseTapCounts(text: string): {
-  totalTests: number;
-  passedTests: number;
-  failedTests: number;
-  skippedTests: number;
-  isNodeTestTap: boolean;
-} {
+function emptyCounts(): TestCounts {
+  return { totalTests: 0, passedTests: 0, failedTests: 0, skippedTests: 0 };
+}
+
+function parseTapCounts(text: string): ReportCounts & { isNodeTestTap: boolean } {
+  const summary: Record<string, number> = {};
+  const points = emptyCounts();
+  const root = { indent: 0, seen: 0, plan: undefined as number | undefined };
+  const levels = [root];
+  let complete = true;
+  let suites = 0;
   const lines = text.split(/\r?\n/);
-  const summaryMatch = {
-    tests: undefined as number | undefined,
-    pass: undefined as number | undefined,
-    fail: undefined as number | undefined,
-    skipped: undefined as number | undefined,
-    todo: undefined as number | undefined
-  };
-  for (const line of lines) {
-    const m = line.match(/^#\s+(tests|pass|fail|skipped|todo)\s+(\d+)\s*$/);
-    if (!m || !m[1] || !m[2]) {
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    const counter = root.plan === root.seen && /^#\s+(tests|suites|pass|fail|cancelled|skip|skipped|todo)\s+(\S+)\s*$/.exec(line);
+    if (counter) {
+      const key = counter[1]!;
+      const value = counter[2]!;
+      if (summary[key] !== undefined || !/^\d+$/.test(value) || !Number.isSafeInteger(Number(value))) complete = false;
+      summary[key] = Number(value);
       continue;
     }
-    const key = m[1] as keyof typeof summaryMatch;
-    summaryMatch[key] = Number.parseInt(m[2], 10);
+    if (/^\s*Bail out!/i.test(line)) complete = false;
+    const event = /^(\s*)(?:1\.\.(\d+)\s*(?:#.*)?$|(not )?ok(?:\s+(\d+)\b)?(?:\s|$))/.exec(line);
+    if (!event) continue;
+    const [, padding, plan, failure, index] = event;
+    const indent = padding!.length;
+    const parent = levels.at(-1)!.indent > indent;
+    if (parent) {
+      const child = levels.pop()!;
+      if (child.seen !== child.plan || plan !== undefined || levels.at(-1)!.indent > indent) complete = false;
+    }
+    if (levels.at(-1)!.indent < indent) levels.push({ indent, seen: 0, plan: undefined });
+    const level = levels.at(-1)!;
+    if (plan !== undefined) {
+      if (level.plan !== undefined || (level.seen > 0 && level.seen !== Number(plan))) complete = false;
+      level.plan = Number(plan);
+      continue;
+    }
+    level.seen++;
+    if (index !== undefined && Number(index) !== level.seen) complete = false;
+    let isSuite = parent;
+    const detailIndent = padding + '  ';
+    if (lines[i + 1] === detailIndent + '---') {
+      i += 2;
+      while (i < lines.length && lines[i] !== detailIndent + '...') {
+        const detail = lines[i]!;
+        if (detail === detailIndent + "type: 'suite'") isSuite = true;
+        if (detail === detailIndent + "type: 'test'") isSuite = false;
+        if (detail && !detail.startsWith(detailIndent)) complete = false;
+        i++;
+      }
+      if (i === lines.length) complete = false;
+    }
+    const skipped = /(?<!\\)#\s*(?:SKIP|TODO)\b/i.test(line);
+    if (isSuite) {
+      suites++;
+      if (failure && !skipped) complete = false;
+      continue;
+    }
+    points.totalTests++;
+    if (skipped) points.skippedTests++;
+    else if (failure) points.failedTests++;
+    else points.passedTests++;
   }
-  if (summaryMatch.tests !== undefined && summaryMatch.pass !== undefined && summaryMatch.fail !== undefined) {
-    const skippedTests = (summaryMatch.skipped ?? 0) + (summaryMatch.todo ?? 0);
-    return {
-      totalTests: summaryMatch.tests,
-      passedTests: summaryMatch.pass,
-      failedTests: summaryMatch.fail,
-      skippedTests,
-      isNodeTestTap: true
+  if (levels.length !== 1 || root.plan !== root.seen) complete = false;
+  const tape = summary.tests !== undefined && summary.fail === undefined && lines.at(-1) === '# ok';
+  const isNodeTestTap = !tape && Object.keys(summary).length > 0;
+  if (tape) {
+    complete = complete && summary.suites === undefined && summary.cancelled === undefined && summary.skipped === undefined &&
+      summary.tests === points.totalTests && summary.pass === points.totalTests && points.failedTests === 0 &&
+      (summary.skip ?? 0) + (summary.todo ?? 0) === points.skippedTests;
+  } else if (isNodeTestTap) {
+    complete = complete && summary.skip === undefined && !summary.cancelled && (summary.suites ?? 0) === suites &&
+      summary.tests === points.totalTests && summary.pass === points.passedTests &&
+      summary.fail === points.failedTests && (summary.skipped ?? 0) + (summary.todo ?? 0) === points.skippedTests;
+  }
+  return { ...points, complete, isNodeTestTap };
+}
+
+function parseJunitCounts(text: string): ReportCounts {
+  const { SaxesParser } = createRequire(import.meta.url)('saxes') as typeof import('saxes');
+  const parser = new SaxesParser();
+  const newSuite = () => ({ totals: emptyCounts(), children: 0, failedChildren: 0, skippedChildren: 0 });
+  const root = newSuite();
+  const suites = [root];
+  let current = root;
+  let suiteElements = 0;
+  let emptySuites = 0;
+  let summary: Record<string, number> | undefined;
+  let test: 'passedTests' | 'failedTests' | 'skippedTests' | undefined;
+  let complete = true;
+  parser.on('doctype', () => { throw new Error('Document type declarations are not supported.'); });
+  parser.on('comment', comment => {
+    if (suites.length !== 2 || test) return;
+    const counter = /^(tests|suites|pass|fail|cancelled|skipped|todo)\s+(\d+)$/.exec(comment.trim());
+    if (!counter) return;
+    const key = counter[1]!;
+    if (key === 'tests') summary = {};
+    if (!summary) return;
+    const value = Number(counter[2]);
+    if (summary[key] !== undefined || !Number.isSafeInteger(value)) complete = false;
+    summary[key] = value;
+  });
+  parser.on('opentag', ({ name, attributes }) => {
+    summary = undefined;
+    name = name.toLowerCase();
+    if (name === 'testsuite' || name === 'testsuites') {
+      if (test) complete = false;
+      current = newSuite();
+      suites.push(current);
+    } else if (name === 'testcase') {
+      if (test) complete = false;
+      let status: string | undefined;
+      for (const [attr, value] of Object.entries(attributes)) {
+        if (attr.toLowerCase() === 'status') {
+          if (status !== undefined) complete = false;
+          status = value.toLowerCase();
+        }
+      }
+      if (status === 'notrun' || status === 'disabled' || status === 'skipped') test = 'skippedTests';
+      else if (status === 'failed' || status === 'error' || status === 'failure') test = 'failedTests';
+      else test = 'passedTests';
+    } else if (name === 'failure' || name === 'error' || name === 'skipped') {
+      const outcome = name === 'skipped' ? 'skippedTests' : 'failedTests';
+      if (test !== 'passedTests' && test !== outcome) complete = false;
+      test = outcome;
+    }
+  });
+  parser.on('closetag', ({ name, attributes }) => {
+    name = name.toLowerCase();
+    if (name === 'testcase' && test) {
+      current.children++;
+      if (test === 'failedTests') current.failedChildren++;
+      if (test === 'skippedTests') current.skippedChildren++;
+      current.totals.totalTests++;
+      current.totals[test]++;
+      test = undefined;
+    }
+    if (name !== 'testsuite' && name !== 'testsuites') return;
+    const fields = new Map<string, string>();
+    for (const [attr, value] of Object.entries(attributes)) {
+      const key = attr.toLowerCase();
+      if (fields.has(key)) complete = false;
+      fields.set(key, value);
+    }
+    const count = (key: string): number | undefined => {
+      const value = fields.get(key);
+      if (value === undefined) return undefined;
+      if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value))) {
+        throw new Error(`Invalid JUnit ${key} count.`);
+      }
+      return Number(value);
     };
-  }
-  let passedTests = 0;
-  let failedTests = 0;
-  let skippedTests = 0;
-  let totalTests = 0;
-  for (const line of lines) {
-    const match = line.match(/^(not )?ok\s+\d+(?:\s+-)?(.*)$/);
-    if (!match) {
-      continue;
+    const total = count('tests');
+    const failures = count('failures');
+    const errors = count('errors');
+    const failed = failures === undefined && errors === undefined
+      ? undefined : (failures ?? 0) + (errors ?? 0);
+    const disabled = count('disabled') ?? 0;
+    const skipped = count('skipped');
+    const { totals, children, failedChildren, skippedChildren } = current;
+    if (name === 'testsuite') {
+      if (children > 0) suiteElements++;
+      else emptySuites++;
     }
-    const isNotOk = Boolean(match[1]);
-    const rest = match[2] ?? '';
-    totalTests += 1;
-    if (/#\s*(?:SKIP|TODO)\b/i.test(rest)) {
-      skippedTests += 1;
-    } else if (isNotOk) {
-      failedTests += 1;
+    if (children === 0) {
+      totals.totalTests = total ?? 0;
+      totals.failedTests = failed ?? 0;
+      totals.skippedTests = skipped ?? disabled;
+      totals.passedTests = totals.totalTests - totals.failedTests - totals.skippedTests;
+      if (totals.passedTests < 0 || disabled > totals.skippedTests) complete = false;
     } else {
-      passedTests += 1;
+      const matches = (tests: number, failures: number, skips: number) =>
+        (total === undefined || total === tests) && (failed === undefined || failed === failures) &&
+        (skipped === undefined || skipped === skips) && disabled <= skips;
+      if (!matches(totals.totalTests, totals.failedTests, totals.skippedTests) &&
+          !(name === 'testsuite' && matches(children, failedChildren, skippedChildren))) complete = false;
     }
+    if (test) complete = false;
+    suites.pop();
+    current = suites.at(-1)!;
+    current.children++;
+    if (totals.failedTests) current.failedChildren++;
+    if (totals.skippedTests) current.skippedChildren++;
+    current.totals.totalTests += totals.totalTests;
+    current.totals.failedTests += totals.failedTests;
+    current.totals.skippedTests += totals.skippedTests;
+    current.totals.passedTests += totals.passedTests;
+  });
+  try {
+    parser.write(text).close();
+  } catch (error) {
+    throw new SecondnatureError('UNPARSEABLE_TEST_RECEIPT', 'Failed to parse JUnit XML test receipt: ' + String(error));
   }
-  return {
-    totalTests,
-    passedTests,
-    failedTests,
-    skippedTests,
-    isNodeTestTap: false
-  };
+  const { totals } = root;
+  if (summary?.tests !== undefined && summary.suites !== undefined) {
+    const { tests, suites, pass, fail, cancelled, skipped, todo } = summary;
+    const matchesXml = emptySuites === 0 && tests + suites === totals.totalTests + suiteElements && cancelled === 0 &&
+      fail === totals.failedTests && pass !== undefined && (pass === 0 || totals.passedTests > 0) &&
+      pass <= totals.passedTests + suiteElements && skipped !== undefined && todo !== undefined &&
+      skipped + todo <= totals.skippedTests;
+    if (!matchesXml) return { ...totals, complete: false };
+    return { totalTests: tests, passedTests: pass, failedTests: fail, skippedTests: skipped + todo, complete: complete && !test };
+  }
+  return { ...totals, complete: complete && !test };
 }
 
-function parseJunitCounts(text: string): {
-  totalTests: number;
-  passedTests: number;
-  failedTests: number;
-  skippedTests: number;
-} {
-  let attrTotal = 0;
-  let attrFailures = 0;
-  let attrErrors = 0;
-  let attrSkipped = 0;
-  let sawSuiteTestsAttr = false;
-
-  const suiteOpenTags = [...text.matchAll(/<testsuite\b([^>]*)>/gi)];
-  const hasRootSuites = /<testsuites\b/i.test(text);
-  const rootSuitesMatch = text.match(/<testsuites\b([^>]*)>/i);
-  if (hasRootSuites && rootSuitesMatch?.[1]) {
-    const rootTests = parseXmlAttrInt(rootSuitesMatch[1], 'tests');
-    if (rootTests !== undefined) {
-      const rootFailures = parseXmlAttrInt(rootSuitesMatch[1], 'failures') ?? 0;
-      const rootErrors = parseXmlAttrInt(rootSuitesMatch[1], 'errors') ?? 0;
-      const rootSkipped = parseXmlAttrInt(rootSuitesMatch[1], 'skipped') ?? 0;
-      const failedTests = rootFailures + rootErrors;
-      const passedTests = Math.max(0, rootTests - failedTests - rootSkipped);
-      return { totalTests: rootTests, passedTests, failedTests, skippedTests: rootSkipped };
-    }
-  }
-
-  for (const tag of suiteOpenTags) {
-    const attrs = tag[1] ?? '';
-    const tests = parseXmlAttrInt(attrs, 'tests');
-    if (tests !== undefined) {
-      sawSuiteTestsAttr = true;
-      attrTotal += tests;
-      attrFailures += parseXmlAttrInt(attrs, 'failures') ?? 0;
-      attrErrors += parseXmlAttrInt(attrs, 'errors') ?? 0;
-      attrSkipped += parseXmlAttrInt(attrs, 'skipped') ?? 0;
-    }
-  }
-
-  if (sawSuiteTestsAttr) {
-    const failedTests = attrFailures + attrErrors;
-    const passedTests = Math.max(0, attrTotal - failedTests - attrSkipped);
-    return { totalTests: attrTotal, passedTests, failedTests, skippedTests: attrSkipped };
-  }
-
-  const totalTests = (text.match(/<testcase\b/gi) ?? []).length;
-  const failures = (text.match(/<failure\b/gi) ?? []).length;
-  const errors = (text.match(/<error\b/gi) ?? []).length;
-  const skippedTests = (text.match(/<skipped\b/gi) ?? []).length;
-  const failedTests = failures + errors;
-  const passedTests = Math.max(0, totalTests - failedTests - skippedTests);
-  return { totalTests, passedTests, failedTests, skippedTests };
-}
-
-function parseJsonTestCounts(text: string): {
-  totalTests: number;
-  passedTests: number;
-  failedTests: number;
-  skippedTests: number;
-  isVitest: boolean;
-} {
+function parseJsonTestCounts(text: string, format: TestReceiptFormat): ReportCounts & { isVitest: boolean } {
   let parsed: Record<string, unknown>;
   try {
     const raw = JSON.parse(text) as unknown;
@@ -180,63 +263,107 @@ function parseJsonTestCounts(text: string): {
     );
   }
 
-  const num = (key: string): number | undefined =>
-    typeof parsed[key] === 'number' && Number.isFinite(parsed[key]) && (parsed[key] as number) >= 0
-      ? (parsed[key] as number)
-      : undefined;
-
-  const isVitest = parsed.numTotalTestSuites !== undefined || Array.isArray(parsed.coverageMap) || typeof parsed.startTime === 'number';
+  let complete = (parsed.success === undefined || parsed.success === true) && !parsed.wasInterrupted;
+  const num = (key: string): number | undefined => {
+    const value = parsed[key];
+    if (value === undefined) return undefined;
+    if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) return value;
+    complete = false;
+    return undefined;
+  };
+  const hasJestSignal =
+    parsed.wasInterrupted !== undefined ||
+    Array.isArray(parsed.openHandles) ||
+    parsed.numRuntimeErrorTestSuites !== undefined;
+  let isVitest =
+    !hasJestSignal &&
+    (parsed.numTotalTestSuites !== undefined || Array.isArray(parsed.coverageMap) || typeof parsed.startTime === 'number');
+  const suites = num('numTotalTestSuites');
+  const passedSuites = num('numPassedTestSuites');
+  const pendingSuites = num('numPendingTestSuites') ?? 0;
+  if (num('numFailedTestSuites') || num('numRuntimeErrorTestSuites') || suites === 0 || passedSuites === 0 ||
+      (suites !== undefined && passedSuites !== undefined && passedSuites + pendingSuites !== suites)) complete = false;
   const total = num('numTotalTests');
   const passed = num('numPassedTests');
   const failed = num('numFailedTests');
-  const pending = num('numPendingTests') ?? 0;
-  const todo = num('numTodoTests') ?? 0;
-
-  if (total !== undefined && passed !== undefined && failed !== undefined) {
-    return {
-      totalTests: total,
-      passedTests: passed,
-      failedTests: failed,
-      skippedTests: pending + todo,
-      isVitest
-    };
-  }
-
+  const pending = num('numPendingTests');
+  const todo = num('numTodoTests');
+  const assertions = emptyCounts();
   if (Array.isArray(parsed.testResults)) {
-    let totalTests = 0;
-    let passedTests = 0;
-    let failedTests = 0;
-    let skippedTests = 0;
     for (const suite of parsed.testResults) {
-      if (!suite || typeof suite !== 'object') {
+      if (!Array.isArray(suite?.assertionResults)) {
+        complete = false;
         continue;
       }
-      const assertions = (suite as { assertionResults?: unknown[] }).assertionResults;
-      if (!Array.isArray(assertions)) {
-        continue;
+      const focused = suite.status === 'focused' && format !== 'vitest_json';
+      if (focused) isVitest = false;
+      const skippedBefore = assertions.skippedTests;
+      const canPass = suite.status === undefined || suite.status === 'passed' || focused;
+      if (!canPass && !['skipped', 'pending', 'disabled', 'todo'].includes(suite.status)) {
+        complete = false;
       }
-      for (const item of assertions) {
-        if (!item || typeof item !== 'object') {
-          continue;
-        }
-        const status = String((item as { status?: unknown }).status ?? '').toLowerCase();
-        totalTests += 1;
+      for (const item of suite.assertionResults) {
+        assertions.totalTests++;
+        const status = String(item?.status).toLowerCase();
         if (status === 'passed') {
-          passedTests += 1;
+          if (!canPass) complete = false;
+          assertions.passedTests++;
         } else if (status === 'failed') {
-          failedTests += 1;
-        } else if (status === 'pending' || status === 'skipped' || status === 'todo') {
-          skippedTests += 1;
+          assertions.failedTests++;
+        } else if (['pending', 'skipped', 'todo', 'disabled'].includes(status)) {
+          assertions.skippedTests++;
+        } else {
+          complete = false;
         }
       }
+      if (focused && assertions.skippedTests === skippedBefore) complete = false;
     }
-    return { totalTests, passedTests, failedTests, skippedTests, isVitest };
+  } else if (parsed.testResults !== undefined || total === undefined || passed === undefined || failed === undefined) {
+    throw new SecondnatureError(
+      'UNPARSEABLE_TEST_RECEIPT',
+      'Expected JSON test counts or testResults[].assertionResults.'
+    );
+  }
+  const totalTests = total ?? assertions.totalTests;
+  const passedTests = passed ?? assertions.passedTests;
+  const failedTests = failed ?? assertions.failedTests;
+  const skippedTests = pending === undefined && todo === undefined ? assertions.skippedTests : (pending ?? 0) + (todo ?? 0);
+  if (Array.isArray(parsed.testResults) && (totalTests !== assertions.totalTests || passedTests !== assertions.passedTests ||
+      failedTests !== assertions.failedTests || skippedTests !== assertions.skippedTests)) complete = false;
+  return { totalTests, passedTests, failedTests, skippedTests, complete, isVitest };
+}
+
+function parseReport(text: string, format: TestReceiptFormat): {
+  format: ParsedTestReceipt['format'];
+  counts: ReportCounts;
+} {
+  const auto = format === 'auto';
+  if (format === 'vitest_json' || format === 'jest_json' || (auto && text.startsWith('{'))) {
+    const counts = parseJsonTestCounts(text, format);
+    const inferred = counts.isVitest ? 'vitest_json' : 'jest_json';
+    return { format: auto ? inferred : format, counts };
   }
 
-  throw new SecondnatureError(
-    'UNPARSEABLE_TEST_RECEIPT',
-    'JSON test receipt is missing numTotalTests/numPassedTests/numFailedTests and testResults[].assertionResults.'
-  );
+  if (format === 'junit' || auto) {
+    if (/<testsuites?\b|<testcase\b/i.test(text)) {
+      return { format: 'junit', counts: parseJunitCounts(text) };
+    }
+    if (!auto) {
+      throw new SecondnatureError('UNPARSEABLE_TEST_RECEIPT', 'JUnit XML test receipt is missing <testsuite>/<testcase> elements.');
+    }
+  }
+
+  if (!/TAP version/i.test(text) && !/^1\.\.\d+/m.test(text) && !/^(?:not )?ok \d+/m.test(text)) {
+    throw new SecondnatureError(
+      'UNPARSEABLE_TEST_RECEIPT',
+      auto
+        ? 'Unable to detect test receipt format. Supply TAP, JUnit XML, Vitest JSON, or Jest JSON output.'
+        : 'TAP test receipt is missing TAP header, plan, or result lines.'
+    );
+  }
+  const counts = parseTapCounts(text);
+  const inferred = counts.isNodeTestTap ? 'node_test_tap' : 'tap';
+  return { format: auto ? inferred : format, counts };
 }
 
 export function parseTestReceipt(
@@ -251,7 +378,7 @@ export function parseTestReceipt(
     throw new SecondnatureError('INVALID_TEST_RECEIPT', 'testReceipt.exitCode must be an integer.');
   }
 
-  let outputText: string;
+  let output: Buffer | string;
   let normalizedOutputFile: string | undefined;
   const evidenceFilePaths: string[] = [];
 
@@ -275,11 +402,11 @@ export function parseTestReceipt(
         { outputFile: trimmedFile }
       );
     }
-    outputText = fs.readFileSync(resolved, 'utf8');
+    output = fs.readFileSync(resolved);
     normalizedOutputFile = trimmedFile;
     evidenceFilePaths.push(trimmedFile);
   } else if (typeof input.rawOutput === 'string' && input.rawOutput.trim().length > 0) {
-    outputText = input.rawOutput;
+    output = input.rawOutput;
   } else {
     throw new SecondnatureError(
       'INVALID_TEST_RECEIPT',
@@ -287,66 +414,31 @@ export function parseTestReceipt(
     );
   }
 
-  const trimmed = outputText.trim();
+  const trimmed = output.toString().trim();
   if (!trimmed) {
     throw new SecondnatureError('INVALID_TEST_RECEIPT', 'testReceipt output content is empty.');
   }
 
-  const requestedFormat: TestReceiptFormat = input.format ?? 'auto';
-  let resolvedFormat: Exclude<TestReceiptFormat, 'auto'>;
-  let counts: { totalTests: number; passedTests: number; failedTests: number; skippedTests: number };
-
-  if (requestedFormat === 'vitest_json' || requestedFormat === 'jest_json') {
-    const jsonCounts = parseJsonTestCounts(trimmed);
-    resolvedFormat = requestedFormat;
-    counts = jsonCounts;
-  } else if (requestedFormat === 'junit') {
-    if (!/<testsuites?\b|<testcase\b/i.test(trimmed)) {
-      throw new SecondnatureError('UNPARSEABLE_TEST_RECEIPT', 'JUnit XML test receipt is missing <testsuite>/<testcase> elements.');
-    }
-    resolvedFormat = 'junit';
-    counts = parseJunitCounts(trimmed);
-  } else if (requestedFormat === 'tap' || requestedFormat === 'node_test_tap') {
-    if (!/TAP version/i.test(trimmed) && !/^1\.\.\d+/m.test(trimmed) && !/^(?:not )?ok \d+/m.test(trimmed)) {
-      throw new SecondnatureError('UNPARSEABLE_TEST_RECEIPT', 'TAP test receipt is missing TAP header, plan, or result lines.');
-    }
-    const tapCounts = parseTapCounts(trimmed);
-    resolvedFormat = requestedFormat;
-    counts = tapCounts;
-  } else if (trimmed.startsWith('{')) {
-    const jsonCounts = parseJsonTestCounts(trimmed);
-    resolvedFormat = jsonCounts.isVitest ? 'vitest_json' : 'jest_json';
-    counts = jsonCounts;
-  } else if (/<testsuites?\b|<testcase\b/i.test(trimmed)) {
-    resolvedFormat = 'junit';
-    counts = parseJunitCounts(trimmed);
-  } else if (/TAP version/i.test(trimmed) || /^1\.\.\d+/m.test(trimmed) || /^(?:not )?ok \d+/m.test(trimmed)) {
-    const tapCounts = parseTapCounts(trimmed);
-    resolvedFormat = tapCounts.isNodeTestTap ? 'node_test_tap' : 'tap';
-    counts = tapCounts;
-  } else {
-    throw new SecondnatureError(
-      'UNPARSEABLE_TEST_RECEIPT',
-      'Unable to detect test receipt format. Supply TAP, JUnit XML, Vitest JSON, or Jest JSON output.'
-    );
-  }
-
+  const { format, counts } = parseReport(trimmed, input.format ?? 'auto');
   const warnings: string[] = [];
   if (counts.skippedTests > 0) {
     warnings.push(`${counts.skippedTests} skipped test(s) reported in test receipt.`);
   }
-  if (counts.totalTests === 0) {
+  if (counts.passedTests === 0 && counts.failedTests === 0) {
     warnings.push('Test receipt reported 0 executed tests.');
   }
 
-  const parsedPassed = input.exitCode === 0 && counts.totalTests > 0 && counts.failedTests === 0;
+  if (!counts.complete || !consistentTestCounts(counts)) {
+    warnings.push('The test report is incomplete, inconsistent, or reports a suite failure.');
+  }
+  const parsedPassed = counts.complete && passingTestCounts(counts, input.exitCode);
   return {
     parsedReceipt: {
-      format: resolvedFormat,
+      format,
       command,
       exitCode: input.exitCode,
       ...(normalizedOutputFile ? { outputFile: normalizedOutputFile } : {}),
-      outputSha256: sha256Hex(outputText),
+      outputSha256: sha256Hex(output),
       totalTests: counts.totalTests,
       passedTests: counts.passedTests,
       failedTests: counts.failedTests,
@@ -523,13 +615,14 @@ export function loadAndValidateBrowserFacts(
   hostSurface?: BrowserHostSurface;
   browserFacts?: BrowserFacts;
   browserFactsFile?: string;
+  parsedFile?: { outputFile: string; outputSha256: string };
   extraEvidenceFiles: string[];
   isUnverifiedHostSurface: boolean;
   factFailures: string[];
 } {
   const extraEvidenceFiles: string[] = [];
   let loadedFacts: BrowserFacts | undefined;
-  let browserFactsFile: string | undefined;
+  let parsedFile: { outputFile: string; outputSha256: string } | undefined;
 
   if (input.browserFactsFile && input.browserFactsFile.trim().length > 0) {
     const trimmed = input.browserFactsFile.trim();
@@ -554,7 +647,9 @@ export function loadAndValidateBrowserFacts(
     }
     let parsed: unknown;
     try {
-      parsed = JSON.parse(fs.readFileSync(resolved, 'utf8'));
+      const bytes = fs.readFileSync(resolved);
+      parsed = JSON.parse(bytes.toString('utf8'));
+      parsedFile = { outputFile: trimmed, outputSha256: sha256Hex(bytes) };
     } catch (error) {
       throw new SecondnatureError(
         'INVALID_BROWSER_FACTS',
@@ -562,7 +657,6 @@ export function loadAndValidateBrowserFacts(
       );
     }
     loadedFacts = validateBrowserFactsObject(parsed, 'browserFactsFile');
-    browserFactsFile = trimmed;
     extraEvidenceFiles.push(trimmed);
   }
 
@@ -620,7 +714,7 @@ export function loadAndValidateBrowserFacts(
   return {
     ...(hostSurface ? { hostSurface } : {}),
     ...(loadedFacts ? { browserFacts: loadedFacts } : {}),
-    ...(browserFactsFile ? { browserFactsFile } : {}),
+    ...(parsedFile ? { browserFactsFile: parsedFile.outputFile, parsedFile } : {}),
     extraEvidenceFiles,
     isUnverifiedHostSurface,
     factFailures

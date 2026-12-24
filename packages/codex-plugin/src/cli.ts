@@ -1,204 +1,39 @@
 #!/usr/bin/env node
+import { formatBytes, getStringFlag, parsePluginCliArgs } from '#plugin-shared/cli.js';
 import { buildCodexBundle, findPackagedBundleRoot } from './bundle.js';
+import { runDoctor } from './doctor.js';
 import {
   installCodexPlugin,
-  runDoctor,
   uninstallCodexPlugin,
   upgradeCodexPlugin
 } from './installer.js';
 import { InstallMode } from './types.js';
 
-interface ParsedArgs {
-  command?: string;
-  flags: Record<string, string | boolean>;
-}
-
-const KNOWN_COMMANDS = new Set(['build', 'install', 'upgrade', 'uninstall', 'doctor', 'help']);
-
 const BOOLEAN_FLAGS = new Set(['with-agents', 'remove-agents', 'force', 'json', 'help']);
-
-const VALUE_FLAGS = new Set([
-  'mode',
-  'target-dir',
-  'bundle-dir',
-  'marketplace-name',
-  'output',
-  'output-dir',
-  'core-dir',
-  'methodology-dir',
-  'assets-dir',
-  'version',
-  'plugin-dir'
-]);
-
-const COMMAND_ALLOWED_FLAGS: Record<string, Set<string>> = {
-  build: new Set([
-    'output',
-    'output-dir',
-    'core-dir',
-    'methodology-dir',
-    'assets-dir',
-    'version',
-    'marketplace-name',
-    'json',
-    'help'
-  ]),
-  install: new Set([
-    'mode',
-    'target-dir',
-    'bundle-dir',
-    'marketplace-name',
-    'with-agents',
-    'force',
-    'json',
-    'help'
-  ]),
-  upgrade: new Set([
-    'mode',
-    'target-dir',
-    'bundle-dir',
-    'marketplace-name',
-    'with-agents',
-    'force',
-    'json',
-    'help'
-  ]),
-  uninstall: new Set([
-    'mode',
-    'target-dir',
-    'marketplace-name',
-    'with-agents',
-    'remove-agents',
-    'force',
-    'json',
-    'help'
-  ]),
-  doctor: new Set(['mode', 'target-dir', 'plugin-dir', 'marketplace-name', 'json', 'help']),
-  help: new Set(['help'])
+const TARGET_FLAGS = ['mode', 'target-dir', 'marketplace-name', 'json', 'help'];
+const INSTALL_FLAGS = [...TARGET_FLAGS, 'bundle-dir', 'with-agents', 'force'];
+const COMMAND_ALLOWED_FLAGS = {
+  build: ['output', 'output-dir', 'core-dir', 'methodology-dir', 'assets-dir', 'version', 'marketplace-name', 'json', 'help'],
+  install: INSTALL_FLAGS,
+  upgrade: INSTALL_FLAGS,
+  uninstall: [...TARGET_FLAGS, 'with-agents', 'remove-agents', 'force'],
+  doctor: [...TARGET_FLAGS, 'plugin-dir'],
+  help: ['help']
 };
 
-function parseCliArgs(argv: string[]): ParsedArgs {
-  const flags: Record<string, string | boolean> = {};
-  let command: string | undefined;
-
-  for (let i = 0; i < argv.length; i += 1) {
-    const token = argv[i] ?? '';
-    if (token === '-h') {
-      if ('help' in flags) {
-        throw new Error('Duplicate option --help');
-      }
-      flags.help = true;
-      continue;
-    }
-    if (token === '--') {
-      throw new Error('Unexpected "--" delimiter; positional arguments are not supported.');
-    }
-    if (token.startsWith('-') && !token.startsWith('--')) {
-      throw new Error(`Unknown option "${token}". Use full "--" flags or run "secondnature-codex help".`);
-    }
-    if (!token.startsWith('--')) {
-      if (command === undefined) {
-        command = token;
-        continue;
-      }
-      throw new Error(`Unexpected positional argument "${token}" for command "${command}".`);
-    }
-
-    const eqIdx = token.indexOf('=');
-    const key = eqIdx > 2 ? token.slice(2, eqIdx) : token.slice(2);
-    if (!key) {
-      throw new Error(`Invalid empty option "${token}".`);
-    }
-
-    if (!BOOLEAN_FLAGS.has(key) && !VALUE_FLAGS.has(key)) {
-      throw new Error(`Unknown option --${key}. Run "secondnature-codex help" for valid options.`);
-    }
-
-    if (key in flags) {
-      throw new Error(`Duplicate option --${key}. Specify each option at most once.`);
-    }
-
-    if (BOOLEAN_FLAGS.has(key)) {
-      if (eqIdx > 2) {
-        const rawVal = token.slice(eqIdx + 1).trim().toLowerCase();
-        if (rawVal === 'true') {
-          flags[key] = true;
-        } else if (rawVal === 'false') {
-          flags[key] = false;
-        } else {
-          throw new Error(`Invalid boolean value "${token.slice(eqIdx + 1)}" for option --${key}. Expected true or false.`);
-        }
-      } else {
-        flags[key] = true;
-      }
-      continue;
-    }
-
-    if (eqIdx > 2) {
-      const value = token.slice(eqIdx + 1);
-      if (!value.trim()) {
-        throw new Error(`Missing value for option --${key}`);
-      }
-      flags[key] = value;
-      continue;
-    }
-
-    const next = argv[i + 1];
-    if (next === undefined || next.startsWith('-') || !next.trim()) {
-      throw new Error(`Missing value for option --${key}`);
-    }
-    flags[key] = next;
-    i += 1;
-  }
-
-  if (command !== undefined && !KNOWN_COMMANDS.has(command)) {
-    throw new Error(`Unknown command "${command}". Run "secondnature-codex help" for usage.`);
-  }
-
-  if (command === undefined) {
-    const unknownTopLevel = Object.keys(flags).filter((k) => k !== 'help');
-    if (unknownTopLevel.length > 0) {
-      throw new Error(`Missing command before option --${unknownTopLevel[0]}. Run "secondnature-codex help" for usage.`);
-    }
-    if ('help' in flags && flags.help === false) {
-      throw new Error('Missing command with --help=false. Run "secondnature-codex help" for usage.');
-    }
-    return { command, flags };
-  }
-
-  const allowed = COMMAND_ALLOWED_FLAGS[command] ?? new Set<string>();
-  for (const key of Object.keys(flags)) {
-    if (!allowed.has(key)) {
-      throw new Error(`Option --${key} is not valid for command "${command}". Run "secondnature-codex help" for usage.`);
-    }
-  }
-
-  if (command === 'build' && 'output' in flags && 'output-dir' in flags) {
-    throw new Error('Conflicting options --output and --output-dir cannot be combined.');
-  }
-  if (command === 'uninstall' && 'with-agents' in flags && 'remove-agents' in flags) {
+function parseCliArgs(argv: string[]) {
+  const parsed = parsePluginCliArgs(argv, {
+    cliName: 'secondnature-codex',
+    booleanFlags: BOOLEAN_FLAGS,
+    commandAllowedFlags: COMMAND_ALLOWED_FLAGS
+  });
+  if (parsed.command === 'uninstall' && 'with-agents' in parsed.flags && 'remove-agents' in parsed.flags) {
     throw new Error('Conflicting options --with-agents and --remove-agents cannot be combined.');
   }
-  if (command === 'doctor' && 'plugin-dir' in flags && ('mode' in flags || 'target-dir' in flags)) {
+  if (parsed.command === 'doctor' && 'plugin-dir' in parsed.flags && ('mode' in parsed.flags || 'target-dir' in parsed.flags)) {
     throw new Error('Conflicting options: --plugin-dir cannot be combined with --mode or --target-dir.');
   }
-
-  return { command, flags };
-}
-
-function getStringFlag(flags: Record<string, string | boolean>, key: string): string | undefined {
-  const value = flags[key];
-  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
-}
-
-function getBooleanFlag(flags: Record<string, string | boolean>, ...keys: string[]): boolean {
-  for (const key of keys) {
-    const value = flags[key];
-    if (value === true || value === 'true') {
-      return true;
-    }
-  }
-  return false;
+  return parsed;
 }
 
 function parseMode(flags: Record<string, string | boolean>): InstallMode {
@@ -234,21 +69,11 @@ function printUsage(): void {
   process.stdout.write(`${text}\n`);
 }
 
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) {
-    return `${bytes} B`;
-  }
-  if (bytes < 1024 * 1024) {
-    return `${(bytes / 1024).toFixed(1)} KiB`;
-  }
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
-}
-
 function main(): void {
   const { command, flags } = parseCliArgs(process.argv.slice(2));
-  const asJson = getBooleanFlag(flags, 'json');
+  const asJson = flags.json === true;
 
-  if (command === undefined || command === 'help' || getBooleanFlag(flags, 'help')) {
+  if (command === undefined || command === 'help' || flags.help === true) {
     printUsage();
     return;
   }
@@ -297,8 +122,8 @@ function main(): void {
       targetDir: getStringFlag(flags, 'target-dir'),
       bundleDir: getStringFlag(flags, 'bundle-dir'),
       marketplaceName: getStringFlag(flags, 'marketplace-name'),
-      withAgents: getBooleanFlag(flags, 'with-agents'),
-      force: getBooleanFlag(flags, 'force')
+      withAgents: flags['with-agents'] === true,
+      force: flags.force === true
     });
     if (asJson) {
       process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
@@ -336,14 +161,14 @@ function main(): void {
 
   if (command === 'upgrade') {
     const withAgentsFlag =
-      'with-agents' in flags ? getBooleanFlag(flags, 'with-agents') : undefined;
+      'with-agents' in flags ? flags['with-agents'] === true : undefined;
     const result = upgradeCodexPlugin({
       mode: parseMode(flags),
       targetDir: getStringFlag(flags, 'target-dir'),
       bundleDir: getStringFlag(flags, 'bundle-dir'),
       marketplaceName: getStringFlag(flags, 'marketplace-name'),
       withAgents: withAgentsFlag,
-      force: getBooleanFlag(flags, 'force')
+      force: flags.force === true
     });
     if (asJson) {
       process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
@@ -373,8 +198,8 @@ function main(): void {
       mode: parseMode(flags),
       targetDir: getStringFlag(flags, 'target-dir'),
       marketplaceName: getStringFlag(flags, 'marketplace-name'),
-      withAgents: getBooleanFlag(flags, 'with-agents', 'remove-agents'),
-      force: getBooleanFlag(flags, 'force')
+      withAgents: flags['with-agents'] === true || flags['remove-agents'] === true,
+      force: flags.force === true
     });
     if (asJson) {
       process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
@@ -451,10 +276,7 @@ function main(): void {
     if (report.status !== 'available') {
       process.exitCode = 1;
     }
-    return;
   }
-
-  throw new Error(`Unknown command "${command}". Run "secondnature-codex help" for usage.`);
 }
 
 try {

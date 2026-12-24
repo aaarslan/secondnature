@@ -1,84 +1,31 @@
 #!/usr/bin/env node
+import fs from 'node:fs';
 import { executeUnifiedAction, setupGuidance, UnifiedActionReport, UnifiedCommandOptions } from './commands.js';
 import { detectEnvironment, HostSelector, UnifiedScope } from './detect.js';
 
 interface ParsedCliArgs {
-  command?: string;
+  command?: keyof typeof COMMAND_ALLOWED_FLAGS;
   flags: Record<string, string | boolean>;
 }
 
-const KNOWN_COMMANDS = new Set(['install', 'doctor', 'upgrade', 'uninstall', 'detect', 'help']);
 const BOOLEAN_FLAGS = new Set(['with-agents', 'no-agents', 'force', 'no-agy-validate', 'json', 'help']);
-const VALUE_FLAGS = new Set([
-  'host',
-  'scope',
-  'mode',
-  'target-dir',
-  'marketplace-name',
-  'agy-bin',
-  'codex-bundle-dir',
-  'antigravity-bundle-dir'
-]);
-
-const COMMAND_ALLOWED_FLAGS: Record<string, Set<string>> = {
-  install: new Set([
-    'host',
-    'scope',
-    'mode',
-    'target-dir',
-    'marketplace-name',
-    'with-agents',
-    'no-agents',
-    'force',
-    'no-agy-validate',
-    'agy-bin',
-    'codex-bundle-dir',
-    'antigravity-bundle-dir',
-    'json',
-    'help'
-  ]),
-  upgrade: new Set([
-    'host',
-    'scope',
-    'mode',
-    'target-dir',
-    'marketplace-name',
-    'with-agents',
-    'no-agents',
-    'force',
-    'no-agy-validate',
-    'agy-bin',
-    'codex-bundle-dir',
-    'antigravity-bundle-dir',
-    'json',
-    'help'
-  ]),
-  uninstall: new Set([
-    'host',
-    'scope',
-    'mode',
-    'target-dir',
-    'marketplace-name',
-    'with-agents',
-    'no-agents',
-    'force',
-    'json',
-    'help'
-  ]),
-  doctor: new Set([
-    'host',
-    'scope',
-    'mode',
-    'target-dir',
-    'marketplace-name',
-    'no-agy-validate',
-    'agy-bin',
-    'json',
-    'help'
-  ]),
-  detect: new Set(['target-dir', 'json', 'help']),
-  help: new Set(['help'])
+const TARGET_FLAGS = ['host', 'scope', 'mode', 'target-dir', 'marketplace-name', 'json', 'help'];
+const AGENT_FLAGS = ['with-agents', 'no-agents', 'force'];
+const VALIDATION_FLAGS = ['no-agy-validate', 'agy-bin'];
+const INSTALL_FLAGS = [...TARGET_FLAGS, ...AGENT_FLAGS, ...VALIDATION_FLAGS, 'codex-bundle-dir', 'antigravity-bundle-dir'];
+const COMMAND_ALLOWED_FLAGS = {
+  install: INSTALL_FLAGS,
+  upgrade: INSTALL_FLAGS,
+  uninstall: [...TARGET_FLAGS, ...AGENT_FLAGS],
+  doctor: [...TARGET_FLAGS, ...VALIDATION_FLAGS],
+  detect: ['target-dir', 'json', 'help'],
+  help: ['help']
 };
+const KNOWN_FLAGS = new Set(Object.values(COMMAND_ALLOWED_FLAGS).flat());
+
+function isCommand(value: string): value is keyof typeof COMMAND_ALLOWED_FLAGS {
+  return Object.hasOwn(COMMAND_ALLOWED_FLAGS, value);
+}
 
 export function parseUnifiedCliArgs(argv: string[]): ParsedCliArgs {
   const flags: Record<string, string | boolean> = {};
@@ -112,7 +59,7 @@ export function parseUnifiedCliArgs(argv: string[]): ParsedCliArgs {
     if (!key) {
       throw new Error(`Invalid empty option "${token}".`);
     }
-    if (!BOOLEAN_FLAGS.has(key) && !VALUE_FLAGS.has(key)) {
+    if (!KNOWN_FLAGS.has(key)) {
       throw new Error(`Unknown option --${key}. Run "secondnature help" for valid options.`);
     }
     if (key in flags) {
@@ -152,7 +99,7 @@ export function parseUnifiedCliArgs(argv: string[]): ParsedCliArgs {
     i += 1;
   }
 
-  if (command !== undefined && !KNOWN_COMMANDS.has(command)) {
+  if (command !== undefined && !isCommand(command)) {
     throw new Error(`Unknown command "${command}". Run "secondnature help" for usage.`);
   }
   if (command === undefined) {
@@ -163,9 +110,9 @@ export function parseUnifiedCliArgs(argv: string[]): ParsedCliArgs {
     return { command, flags };
   }
 
-  const allowed = COMMAND_ALLOWED_FLAGS[command] ?? new Set<string>();
+  const allowed = COMMAND_ALLOWED_FLAGS[command];
   for (const key of Object.keys(flags)) {
-    if (!allowed.has(key)) {
+    if (!allowed.includes(key)) {
       throw new Error(`Option --${key} is not valid for command "${command}". Run "secondnature help" for usage.`);
     }
   }
@@ -335,7 +282,7 @@ export function runCli(argv: string[]): { exitCode: number; stdout: string; stde
       }
     }
 
-    const withAgents = parsed.flags['no-agents'] === true ? false : parsed.flags['with-agents'] === false ? false : true;
+    const withAgents = parsed.flags['no-agents'] !== true && parsed.flags['with-agents'] !== false;
     const options: UnifiedCommandOptions = {
       host: resolveHostFlag(parsed.flags),
       scope: scopeInfo.scope,
@@ -350,10 +297,7 @@ export function runCli(argv: string[]): { exitCode: number; stdout: string; stde
         typeof parsed.flags['antigravity-bundle-dir'] === 'string' ? parsed.flags['antigravity-bundle-dir'] : undefined
     };
 
-    const report = executeUnifiedAction(
-      parsed.command as 'install' | 'upgrade' | 'uninstall' | 'doctor',
-      options
-    );
+    const report = executeUnifiedAction(parsed.command, options);
     const stdout = asJson ? `${JSON.stringify(report, null, 2)}\n` : `${formatActionReport(report)}\n`;
     return { exitCode: report.ok ? 0 : 1, stdout, stderr: '' };
   } catch (error) {
@@ -365,11 +309,18 @@ export function runCli(argv: string[]): { exitCode: number; stdout: string; stde
   }
 }
 
-const isDirectEntry =
-  process.argv[1] !== undefined &&
-  (process.argv[1].endsWith('/cli.js') || process.argv[1].endsWith('\\cli.js') || process.argv[1].endsWith('/secondnature'));
+function isDirectEntry(): boolean {
+  if (typeof import.meta.main === 'boolean') return import.meta.main;
+  const entry = process.argv[1];
+  if (!entry) return false;
+  try {
+    return fs.realpathSync(entry) === fs.realpathSync(import.meta.filename);
+  } catch {
+    return false;
+  }
+}
 
-if (isDirectEntry) {
+if (isDirectEntry()) {
   const outcome = runCli(process.argv.slice(2));
   if (outcome.stdout) {
     process.stdout.write(outcome.stdout);

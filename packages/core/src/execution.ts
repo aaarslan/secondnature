@@ -1,42 +1,54 @@
-import { execFileSync } from 'node:child_process';
+import {
+  execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import path from 'node:path';
 import {
+  createPathOverlapCheck,
   isPathInsideDir,
   measureWorkspaceFootprint,
-  pathsOverlap,
   resolveRealOrNormalized,
   runHygieneScan,
-  runWithGitContextCache,
-  sha256Hex
+  sha256Hex,
+  WorkspaceFootprint
 } from './hygiene.js';
 import { assertNoSensitiveDataInToolInput } from './privacy.js';
-import { getProjectPaths, ProjectPaths, saveProjectState, withProjectLock } from './storage.js';
-import { TicketClaimInput, TicketTransitionInput } from './engine-inputs.js';
+import { ProjectPaths,
+  saveProjectState,
+  withProjectLock } from './storage.js';
+import { TicketClaimBatchInput,
+  TicketClaimInput,
+  TicketClaimItem,
+  TicketTransitionInput } from './engine-inputs.js';
 import {
   activeLeases,
   assertNotHeld,
   assertProposalInputsFresh,
-  assertWorkspaceDir,
   canonicalWorkerId,
   clearDeliveryEvidence,
   computeLiveEffectiveConfig,
   demoteVerifiedTickets,
   effectiveTicketQaMode,
-  formatTargetedReopen,
   getActiveHold,
   getLatestProposal,
   isDependencySatisfied,
-  isFinalReviewPassing,
-  isVisualQaPassing,
   normalizeWorkerId,
   refreshReadyTickets,
   requireState,
-  roleMayWrite,
-  setHoldState
+  setHoldState,
+  withLockedProject,
+  withProjectContext
 } from './engine-state.js';
 import {
+  formatTargetedReopen,
+  isFinalReviewPassing,
+  isVisualQaPassing,
+  roleMayWrite
+} from './delivery-evaluation.js';
+import {
   DEFAULT_STRUCTURAL_LIMITS,
+  HARD_SAFETY_CEILINGS,
+  ProjectConfig,
   ProjectState,
   ReopenScope,
   SecondnatureError,
@@ -94,24 +106,184 @@ function resolveAndValidateWorktreePath(
   return { worktreePath: realWorktree, ...(branchName ? { branchName } : {}) };
 }
 
-export function ticketClaim(input: TicketClaimInput): Record<string, unknown> {
-  return runWithGitContextCache(() => {
-  const workspacePath = assertWorkspaceDir(input.workspacePath);
-  const paths = getProjectPaths(workspacePath, input.dataRoot);
-  assertNoSensitiveDataInToolInput(input, 'ticket claim');
-  const footprint = measureWorkspaceFootprint(workspacePath);
-
-  return withProjectLock(paths, () => {
-    const state = requireState(paths);
-    const workerId = normalizeWorkerId(input.workerId, 'workerId');
-    const workerKey = canonicalWorkerId(workerId);
-    const activeHold = getActiveHold(state);
-    const requestedTicket = state.tickets.find((t) => t.id === input.ticketId);
+function claimItems(input: TicketClaimInput | TicketClaimBatchInput): { batch: boolean; items: TicketClaimItem[] } {
+  const record = input as unknown as Record<string, unknown>;
+  const batch = record.claims !== undefined;
+  const claims = batch ? record.claims : [input];
+  const singleFields = ['ticketId', 'workerId', 'role', 'parentLeaseId', 'worktreePath'];
+  if (!Array.isArray(claims) || claims.length === 0 || (batch && singleFields.some((key) => record[key] !== undefined))) {
+    throw new SecondnatureError('INVALID_TICKET_CLAIM', 'Supply a non-empty claims array without single-claim fields.');
+  }
+  if (claims.length > HARD_SAFETY_CEILINGS.maxConcurrentWorkers) {
+    throw new SecondnatureError('CONCURRENCY_LIMIT_EXCEEDED', 'Batch exceeds the maximum number of concurrent workers.');
+  }
+  const seen = new Set<string>();
+  const items: TicketClaimItem[] = [];
+  for (const item of claims) {
+    const entry = item as Record<string, unknown> | null | undefined;
     if (
-      activeHold?.reason === 'STOPPED_LIMIT' &&
-      input.role === 'specialist' &&
-      requestedTicket?.status === 'ESCALATED'
+      !entry || typeof entry.ticketId !== 'string' || !entry.ticketId.trim() ||
+      typeof entry.workerId !== 'string' || !['specialist', 'qa', 'integrator'].includes(entry.role as string) ||
+      (entry.parentLeaseId !== undefined && (typeof entry.parentLeaseId !== 'string' || !entry.parentLeaseId.trim())) ||
+      (entry.worktreePath !== undefined && (typeof entry.worktreePath !== 'string' || !entry.worktreePath.trim())) ||
+      (batch && (entry.workspacePath !== undefined || entry.dataRoot !== undefined || entry.claims !== undefined))
     ) {
+      throw new SecondnatureError('INVALID_TICKET_CLAIM', 'Each claim must specify one ticket, worker and valid role.');
+    }
+    if (seen.has(entry.ticketId)) {
+      throw new SecondnatureError('DUPLICATE_TICKET_ID', 'A batch can claim each ticket only once.', { ticketId: entry.ticketId });
+    }
+    seen.add(entry.ticketId);
+    items.push({
+      ticketId: entry.ticketId,
+      workerId: normalizeWorkerId(entry.workerId),
+      role: entry.role as TicketClaimItem['role'],
+      ...(entry.parentLeaseId !== undefined ? { parentLeaseId: entry.parentLeaseId as string } : {}),
+      ...(entry.worktreePath !== undefined ? { worktreePath: entry.worktreePath as string } : {})
+    });
+  }
+  return { batch, items };
+}
+
+function resolveClaim(
+  input: TicketClaimItem,
+  byId: Map<string, TicketRecord>,
+  leases: ReturnType<typeof activeLeases>,
+  maxDepth: number
+) {
+  const ticket = byId.get(input.ticketId);
+  if (!ticket || ticket.status === 'WITHDRAWN') {
+    throw new SecondnatureError('TICKET_NOT_FOUND', 'Ticket does not exist or has been withdrawn.', {
+      ticketId: input.ticketId
+    });
+  }
+
+  if (ticket.activeLease) {
+    const leaseInfo = leases.find((l) => l.ticketId === ticket.id);
+    if (leaseInfo?.expired) {
+      throw new SecondnatureError(
+        'EXPIRED_LEASE_NEEDS_RECONCILIATION',
+        'Ticket has an expired lease from an interrupted run. Reconcile via sn_project_control(reconcileExpiredLeases=true) before claiming.',
+        { leaseId: ticket.activeLease.leaseId, ticketId: ticket.id }
+      );
+    }
+    throw new SecondnatureError('TICKET_ALREADY_LEASED', 'Ticket is already actively leased by another worker.', {
+      leaseId: ticket.activeLease.leaseId,
+      workerId: ticket.activeLease.workerId
+    });
+  }
+
+  let depth = 1;
+  if (input.parentLeaseId) {
+    const parent = leases.find((l) => l.lease.leaseId === input.parentLeaseId);
+    if (!parent) {
+      throw new SecondnatureError('PARENT_LEASE_NOT_FOUND', 'parentLeaseId is not currently active.', {
+        parentLeaseId: input.parentLeaseId
+      });
+    }
+    if (parent.expired) {
+      throw new SecondnatureError(
+        'EXPIRED_LEASE_NEEDS_RECONCILIATION',
+        'Parent lease has expired. Reconcile via sn_project_control(reconcileExpiredLeases=true) before delegating child work.',
+        { parentLeaseId: input.parentLeaseId, ticketId: parent.ticketId }
+      );
+    }
+    depth = parent.lease.depth + 1;
+  }
+
+  if (depth > maxDepth) {
+    throw new SecondnatureError('DEPTH_LIMIT_EXCEEDED', 'Delegation depth exceeds configured structural limit.', {
+      depth,
+      maxDelegationDepth: maxDepth
+    });
+  }
+  return { input, ticket, depth };
+}
+
+function assertClaimRole(
+  state: ProjectState,
+  ticket: TicketRecord,
+  { role, workerId }: TicketClaimItem,
+  byId: Map<string, TicketRecord>,
+  effectiveConfig: ProjectConfig
+): void {
+  if (role === 'specialist') {
+    if (ticket.status === 'ESCALATED') {
+      throw new SecondnatureError(
+        'TICKET_ESCALATED',
+        'Ticket hit its bounded correction limit and is escalated for human/lead intervention.',
+        {
+          attemptCount: ticket.attemptCount,
+          issueAttempts: ticket.issueAttempts ?? {},
+          totalProjectReopens: state.totalProjectReopens ?? 0,
+          maxProjectReopens:
+            effectiveConfig.structuralLimits.maxProjectReopens ?? DEFAULT_STRUCTURAL_LIMITS.maxProjectReopens
+        }
+      );
+    }
+    if (ticket.status !== 'READY' && ticket.status !== 'REJECTED' && ticket.status !== 'REOPENED') {
+      throw new SecondnatureError(
+        'TICKET_NOT_CLAIMABLE',
+        `Specialist cannot claim ticket in status ${ticket.status}.`,
+        { status: ticket.status }
+      );
+    }
+
+    const unmetDeps = ticket.dependencies.filter((depId) => {
+      const dep = byId.get(depId);
+      return !dep || !isDependencySatisfied(dep.status);
+    });
+    if (unmetDeps.length > 0) {
+      throw new SecondnatureError('UNMET_DEPENDENCIES', 'Prerequisite tickets are not yet accepted.', {
+        unmetDeps
+      });
+    }
+  } else if (role === 'qa') {
+    if (ticket.status !== 'IN_QA') {
+      throw new SecondnatureError('TICKET_NOT_IN_QA', `QA can only claim tickets in IN_QA (current: ${ticket.status}).`);
+    }
+    const workerKey = canonicalWorkerId(workerId);
+    const ticketAuthorKeys = new Set(ticket.authorWorkerIds.map((id) => canonicalWorkerId(id)));
+    const ticketIntegratorKeys = new Set((ticket.integratorWorkerIds ?? []).map((id) => canonicalWorkerId(id)));
+    if (ticketAuthorKeys.has(workerKey) || ticketIntegratorKeys.has(workerKey)) {
+      throw new SecondnatureError(
+        'SELF_REVIEW_FORBIDDEN',
+        'An implementing author or code-writing integrator cannot claim independent QA on their own ticket.',
+        { ticketId: ticket.id, workerId }
+      );
+    }
+  } else if (role === 'integrator') {
+    const qaMode = effectiveTicketQaMode(state);
+    const canClaim =
+      qaMode === 'optional_single_ticket'
+        ? ticket.status === 'ACCEPTED' || ticket.status === 'IN_QA'
+        : ticket.status === 'ACCEPTED';
+    if (!canClaim) {
+      throw new SecondnatureError(
+        'TICKET_NOT_ACCEPTED',
+        qaMode === 'optional_single_ticket'
+          ? `Integrator can only claim a single-ticket build in IN_QA or ACCEPTED status (current: ${ticket.status}).`
+          : `Integrator can only claim tickets in ACCEPTED status (current: ${ticket.status}).`
+      );
+    }
+  }
+}
+
+function claimTicketsLocked(
+  workspacePath: string,
+  paths: ProjectPaths,
+  requests: TicketClaimItem[],
+  footprint: WorkspaceFootprint
+) {
+  const state = requireState(paths);
+  const activeHold = getActiveHold(state);
+  const byId = new Map(state.tickets.map((t) => [t.id, t]));
+  if (activeHold?.reason === 'STOPPED_LIMIT') {
+    const requestedTicket = requests
+      .filter((item) => item.role === 'specialist')
+      .map((item) => byId.get(item.ticketId))
+      .find((ticket) => ticket?.status === 'ESCALATED');
+    if (requestedTicket) {
       const effectiveConfigForEsc = computeLiveEffectiveConfig(workspacePath, state);
       throw new SecondnatureError(
         'TICKET_ESCALATED',
@@ -126,178 +298,90 @@ export function ticketClaim(input: TicketClaimInput): Record<string, unknown> {
         }
       );
     }
-    assertNotHeld(state, 'claim tickets');
+  }
+  assertNotHeld(state, 'claim tickets');
 
-    if (state.phase === 'AWAITING_APPROVAL') {
-      throw new SecondnatureError(
-        'APPROVAL_REQUIRED',
-        'Implementation and verification tickets cannot be claimed while awaiting proposal approval.'
-      );
-    }
+  if (state.phase === 'AWAITING_APPROVAL') {
+    throw new SecondnatureError(
+      'APPROVAL_REQUIRED',
+      'Implementation and verification tickets cannot be claimed while awaiting proposal approval.'
+    );
+  }
 
-    const latestProposal = getLatestProposal(state);
-    if (!latestProposal || !latestProposal.approvedAt) {
-      throw new SecondnatureError(
-        'APPROVAL_REQUIRED',
-        'Implementation and verification tickets cannot be claimed without an active approved proposal.'
-      );
-    }
-    if (latestProposal.invalidatedReason) {
-      throw new SecondnatureError(
-        'PROPOSAL_INVALIDATED',
-        'Active proposal is invalidated; create and approve a fresh proposal before claiming tickets.',
-        { invalidatedReason: latestProposal.invalidatedReason }
-      );
-    }
-    const effectiveConfig = computeLiveEffectiveConfig(workspacePath, state);
-    assertProposalInputsFresh(workspacePath, state, latestProposal, true, effectiveConfig);
+  const latestProposal = getLatestProposal(state);
+  if (!latestProposal || !latestProposal.approvedAt) {
+    throw new SecondnatureError(
+      'APPROVAL_REQUIRED',
+      'Implementation and verification tickets cannot be claimed without an active approved proposal.'
+    );
+  }
+  if (latestProposal.invalidatedReason) {
+    throw new SecondnatureError(
+      'PROPOSAL_INVALIDATED',
+      'Active proposal is invalidated; create and approve a fresh proposal before claiming tickets.',
+      { invalidatedReason: latestProposal.invalidatedReason }
+    );
+  }
+  const effectiveConfig = computeLiveEffectiveConfig(workspacePath, state);
+  assertProposalInputsFresh(workspacePath, state, latestProposal, effectiveConfig);
 
-    const ticket = state.tickets.find((t) => t.id === input.ticketId);
-    if (!ticket || ticket.status === 'WITHDRAWN') {
-      throw new SecondnatureError('TICKET_NOT_FOUND', 'Ticket does not exist or has been withdrawn.', {
-        ticketId: input.ticketId
-      });
-    }
-
-    const leases = activeLeases(state);
-    if (ticket.activeLease) {
-      const leaseInfo = leases.find((l) => l.ticketId === ticket.id);
-      if (leaseInfo?.expired) {
-        throw new SecondnatureError(
-          'EXPIRED_LEASE_NEEDS_RECONCILIATION',
-          'Ticket has an expired lease from an interrupted run. Reconcile via sn_project_control(reconcileExpiredLeases=true) before claiming.',
-          { leaseId: ticket.activeLease.leaseId, ticketId: ticket.id }
-        );
+  const leases = activeLeases(state);
+  const pending = requests.map((item) =>
+    resolveClaim(item, byId, leases, effectiveConfig.structuralLimits.maxDelegationDepth)
+  );
+  if (leases.length + requests.length > effectiveConfig.structuralLimits.maxConcurrentWorkers) {
+    throw new SecondnatureError(
+      'CONCURRENCY_LIMIT_EXCEEDED',
+      'Active concurrent worker limit reached.',
+      {
+        activeWorkers: leases.length,
+        maxConcurrentWorkers: effectiveConfig.structuralLimits.maxConcurrentWorkers
       }
-      throw new SecondnatureError('TICKET_ALREADY_LEASED', 'Ticket is already actively leased by another worker.', {
-        leaseId: ticket.activeLease.leaseId,
-        workerId: ticket.activeLease.workerId
-      });
-    }
+    );
+  }
 
-    let depth = 1;
-    if (input.parentLeaseId) {
-      const parent = leases.find((l) => l.lease.leaseId === input.parentLeaseId);
-      if (!parent) {
-        throw new SecondnatureError('PARENT_LEASE_NOT_FOUND', 'parentLeaseId is not currently active.', {
-          parentLeaseId: input.parentLeaseId
-        });
-      }
-      if (parent.expired) {
-        throw new SecondnatureError(
-          'EXPIRED_LEASE_NEEDS_RECONCILIATION',
-          'Parent lease has expired. Reconcile via sn_project_control(reconcileExpiredLeases=true) before delegating child work.',
-          { parentLeaseId: input.parentLeaseId, ticketId: parent.ticketId }
-        );
-      }
-      depth = parent.lease.depth + 1;
-    }
+  const diskDeltaMb = Math.max(0, Math.round((footprint.diskUsageMb - state.baseline.diskUsageMb) * 100) / 100);
+  if (footprint.duplicateRepoDirs.length > 0) {
+    throw new SecondnatureError(
+      'DUPLICATE_REPO_DETECTED',
+      'Nested .git directory detected inside workspace. Remove duplicate clones before dispatching new work.',
+      { duplicateRepoDirs: footprint.duplicateRepoDirs }
+    );
+  }
+  if (diskDeltaMb > effectiveConfig.structuralLimits.maxDiskGrowthMb) {
+    setHoldState(
+      state,
+      'STOPPED_LIMIT',
+      new Date().toISOString(),
+      `Workspace storage growth (${diskDeltaMb} MB) exceeded maxDiskGrowthMb (${effectiveConfig.structuralLimits.maxDiskGrowthMb} MB).`
+    );
+    saveProjectState(paths, state);
+    throw new SecondnatureError(
+      'DISK_LIMIT_EXCEEDED',
+      'Workspace storage growth exceeds configured structural limit.',
+      { diskDeltaMb, maxDiskGrowthMb: effectiveConfig.structuralLimits.maxDiskGrowthMb, holdReason: 'STOPPED_LIMIT' }
+    );
+  }
 
-    if (depth > effectiveConfig.structuralLimits.maxDelegationDepth) {
-      throw new SecondnatureError('DEPTH_LIMIT_EXCEEDED', 'Delegation depth exceeds configured structural limit.', {
-        depth,
-        maxDelegationDepth: effectiveConfig.structuralLimits.maxDelegationDepth
-      });
-    }
+  const ready = pending.map(claim => {
+    assertClaimRole(state, claim.ticket, claim.input, byId, effectiveConfig);
+    const resolvedWorktree = claim.input.worktreePath === undefined
+      ? undefined
+      : resolveAndValidateWorktreePath(paths, claim.input.worktreePath);
+    return { ...claim, resolvedWorktree };
+  });
+  const pathsOverlap = createPathOverlapCheck(workspacePath);
+  function ownershipOverlaps(a: string, b: string, rootA?: string, rootB?: string): boolean {
+    if (pathsOverlap(a, b)) return true;
+    if (!rootA && !rootB) return false;
+    return pathsOverlap(path.resolve(rootA ?? workspacePath, a), path.resolve(rootB ?? workspacePath, b));
+  }
 
-    if (leases.length >= effectiveConfig.structuralLimits.maxConcurrentWorkers) {
-      throw new SecondnatureError(
-        'CONCURRENCY_LIMIT_EXCEEDED',
-        'Active concurrent worker limit reached.',
-        {
-          activeWorkers: leases.length,
-          maxConcurrentWorkers: effectiveConfig.structuralLimits.maxConcurrentWorkers
-        }
-      );
-    }
-
-    const diskDeltaMb = Math.max(0, Math.round((footprint.diskUsageMb - state.baseline.diskUsageMb) * 100) / 100);
-    if (footprint.duplicateRepoDirs.length > 0) {
-      throw new SecondnatureError(
-        'DUPLICATE_REPO_DETECTED',
-        'Nested .git directory detected inside workspace. Remove duplicate clones before dispatching new work.',
-        { duplicateRepoDirs: footprint.duplicateRepoDirs }
-      );
-    }
-    if (diskDeltaMb > effectiveConfig.structuralLimits.maxDiskGrowthMb) {
-      setHoldState(
-        state,
-        'STOPPED_LIMIT',
-        new Date().toISOString(),
-        `Workspace storage growth (${diskDeltaMb} MB) exceeded maxDiskGrowthMb (${effectiveConfig.structuralLimits.maxDiskGrowthMb} MB).`
-      );
-      saveProjectState(paths, state);
-      throw new SecondnatureError(
-        'DISK_LIMIT_EXCEEDED',
-        'Workspace storage growth exceeds configured structural limit.',
-        { diskDeltaMb, maxDiskGrowthMb: effectiveConfig.structuralLimits.maxDiskGrowthMb, holdReason: 'STOPPED_LIMIT' }
-      );
-    }
-
-    const byId = new Map(state.tickets.map((t) => [t.id, t]));
-
-    if (input.role === 'specialist') {
-      if (ticket.status === 'ESCALATED') {
-        throw new SecondnatureError(
-          'TICKET_ESCALATED',
-          'Ticket hit its bounded correction limit and is escalated for human/lead intervention.',
-          {
-            attemptCount: ticket.attemptCount,
-            issueAttempts: ticket.issueAttempts ?? {},
-            totalProjectReopens: state.totalProjectReopens ?? 0,
-            maxProjectReopens:
-              effectiveConfig.structuralLimits.maxProjectReopens ?? DEFAULT_STRUCTURAL_LIMITS.maxProjectReopens
-          }
-        );
-      }
-      if (ticket.status !== 'READY' && ticket.status !== 'REJECTED' && ticket.status !== 'REOPENED') {
-        throw new SecondnatureError(
-          'TICKET_NOT_CLAIMABLE',
-          `Specialist cannot claim ticket in status ${ticket.status}.`,
-          { status: ticket.status }
-        );
-      }
-
-      const unmetDeps = ticket.dependencies.filter((depId) => {
-        const dep = byId.get(depId);
-        return !dep || !isDependencySatisfied(dep.status);
-      });
-      if (unmetDeps.length > 0) {
-        throw new SecondnatureError('UNMET_DEPENDENCIES', 'Prerequisite tickets are not yet accepted.', {
-          unmetDeps
-        });
-      }
-    } else if (input.role === 'qa') {
-      if (ticket.status !== 'IN_QA') {
-        throw new SecondnatureError('TICKET_NOT_IN_QA', `QA can only claim tickets in IN_QA (current: ${ticket.status}).`);
-      }
-      const ticketAuthorKeys = new Set(ticket.authorWorkerIds.map((id) => canonicalWorkerId(id)));
-      const ticketIntegratorKeys = new Set((ticket.integratorWorkerIds ?? []).map((id) => canonicalWorkerId(id)));
-      if (ticketAuthorKeys.has(workerKey) || ticketIntegratorKeys.has(workerKey)) {
-        throw new SecondnatureError(
-          'SELF_REVIEW_FORBIDDEN',
-          'An implementing author or code-writing integrator cannot claim independent QA on their own ticket.',
-          { ticketId: ticket.id, workerId }
-        );
-      }
-    } else if (input.role === 'integrator') {
-      const qaMode = effectiveTicketQaMode(state);
-      const canClaim =
-        qaMode === 'optional_single_ticket'
-          ? ticket.status === 'ACCEPTED' || ticket.status === 'IN_QA'
-          : ticket.status === 'ACCEPTED';
-      if (!canClaim) {
-        throw new SecondnatureError(
-          'TICKET_NOT_ACCEPTED',
-          qaMode === 'optional_single_ticket'
-            ? `Integrator can only claim a single-ticket build in IN_QA or ACCEPTED status (current: ${ticket.status}).`
-            : `Integrator can only claim tickets in ACCEPTED status (current: ${ticket.status}).`
-        );
-      }
-    }
-
-    for (const active of leases) {
-      if (!roleMayWrite(input.role) && !roleMayWrite(active.lease.role)) {
+  const owners = leases.map(({ ticketId, lease }) => ({ ticketId, role: lease.role, worktreePath: lease.worktreePath }));
+  for (const { input, ticket, resolvedWorktree } of ready) {
+    const worktreePath = resolvedWorktree?.worktreePath;
+    for (const active of owners) {
+      if (!roleMayWrite(input.role) && !roleMayWrite(active.role)) {
         continue;
       }
       const other = byId.get(active.ticketId);
@@ -306,14 +390,15 @@ export function ticketClaim(input: TicketClaimInput): Record<string, unknown> {
       }
       for (const p1 of ticket.ownedPaths) {
         for (const p2 of other.ownedPaths) {
-          if (pathsOverlap(p1, p2, workspacePath)) {
+          if (ownershipOverlaps(p1, p2, worktreePath, active.worktreePath)) {
             throw new SecondnatureError(
               'OWNERSHIP_CONFLICT',
               'Ticket ownedPaths overlap with another actively leased ticket while a writing role is active.',
               {
+                ticketId: ticket.id,
                 conflictingTicketId: other.id,
                 claimingRole: input.role,
-                activeRole: active.lease.role,
+                activeRole: active.role,
                 pathA: p1,
                 pathB: p2
               }
@@ -323,9 +408,13 @@ export function ticketClaim(input: TicketClaimInput): Record<string, unknown> {
       }
     }
 
-    const resolvedWorktree =
-      input.worktreePath !== undefined ? resolveAndValidateWorktreePath(paths, input.worktreePath) : undefined;
+    owners.push({ ticketId: ticket.id, role: input.role, worktreePath });
+  }
 
+  const nowMs = Date.now();
+  const results = ready.map(({ input, ticket, depth, resolvedWorktree }) => {
+    const { workerId } = input;
+    const workerKey = canonicalWorkerId(workerId);
     if (input.role === 'specialist') {
       if (!ticket.authorWorkerIds.some((id) => canonicalWorkerId(id) === workerKey)) {
         ticket.authorWorkerIds.push(workerId);
@@ -342,7 +431,6 @@ export function ticketClaim(input: TicketClaimInput): Record<string, unknown> {
       }
     }
 
-    const nowMs = Date.now();
     const lease = {
       leaseId: `lease_${crypto.randomBytes(6).toString('hex')}`,
       workerId,
@@ -360,7 +448,6 @@ export function ticketClaim(input: TicketClaimInput): Record<string, unknown> {
     ticket.activeLease = lease;
     ticket.updatedAt = lease.claimedAt;
     state.totalWorkersClaimed += 1;
-    saveProjectState(paths, state);
 
     return {
       lease,
@@ -382,6 +469,21 @@ export function ticketClaim(input: TicketClaimInput): Record<string, unknown> {
       }
     };
   });
+  saveProjectState(paths, state);
+  return results;
+}
+
+type TicketClaimResult = ReturnType<typeof claimTicketsLocked>[number];
+
+export function ticketClaim(input: TicketClaimBatchInput): { claims: TicketClaimResult[] };
+export function ticketClaim(input: TicketClaimInput): TicketClaimResult;
+export function ticketClaim(input: TicketClaimInput | TicketClaimBatchInput): Record<string, unknown> {
+  return withProjectContext(input, (paths, workspacePath) => {
+    assertNoSensitiveDataInToolInput(input, 'ticket claim');
+    const { batch, items } = claimItems(input);
+    const footprint = measureWorkspaceFootprint(workspacePath);
+    const claims = withProjectLock(paths, () => claimTicketsLocked(workspacePath, paths, items, footprint));
+    return batch ? { claims } : claims[0]!;
   });
 }
 
@@ -501,14 +603,7 @@ function buildFailureResponse(
 }
 
 export function ticketTransition(input: TicketTransitionInput): Record<string, unknown> {
-  return runWithGitContextCache(() => {
-  const workspacePath = assertWorkspaceDir(input.workspacePath);
-  const paths = getProjectPaths(workspacePath, input.dataRoot);
-  assertNoSensitiveDataInToolInput(input, 'ticket claim');
-  assertNoSensitiveDataInToolInput(input, 'ticket transition evidence');
-
-  return withProjectLock(paths, () => {
-    const state = requireState(paths);
+  return withLockedProject(input, 'ticket transition evidence', (state, paths, workspacePath) => {
     assertNotHeld(state, 'transition or reopen tickets');
     const workerId = normalizeWorkerId(input.workerId, 'workerId');
     const workerKey = canonicalWorkerId(workerId);
@@ -544,7 +639,7 @@ export function ticketTransition(input: TicketTransitionInput): Record<string, u
       );
     }
     const effectiveConfig = computeLiveEffectiveConfig(workspacePath, state);
-    assertProposalInputsFresh(workspacePath, state, latestProposal, true, effectiveConfig);
+    assertProposalInputsFresh(workspacePath, state, latestProposal, effectiveConfig);
 
     if (input.targetStatus === 'REOPENED') {
       if (ticket.status !== 'INTEGRATED' && ticket.status !== 'VERIFIED' && ticket.status !== 'ACCEPTED') {
@@ -843,9 +938,8 @@ export function ticketTransition(input: TicketTransitionInput): Record<string, u
           'Authors and code-writing integrators cannot accept their own ticket.'
         );
       }
-      const resolvedWorktree =
-        input.worktreePath !== undefined ? resolveAndValidateWorktreePath(paths, input.worktreePath) : undefined;
-      const scanRoot = resolvedWorktree?.worktreePath ?? workspacePath;
+      const checkout = input.worktreePath ?? ticket.activeLease.worktreePath;
+      const scanRoot = checkout === undefined ? workspacePath : resolveAndValidateWorktreePath(paths, checkout).worktreePath;
       const hygiene = runHygieneScan(
         scanRoot,
         state.baseline,
@@ -972,7 +1066,6 @@ export function ticketTransition(input: TicketTransitionInput): Record<string, u
     }
 
     throw new SecondnatureError('UNSUPPORTED_TRANSITION', `Unsupported target status: ${input.targetStatus}`);
-  });
   });
 }
 

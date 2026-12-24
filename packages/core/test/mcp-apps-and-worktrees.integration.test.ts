@@ -25,22 +25,11 @@ import {
   ticketUpsert,
   verifyDelivery
 } from '../src/index.js';
+import { CLI_PATH, commitAll, initGitRepo } from './fixtures.js';
 
-const CLI_PATH = path.resolve(import.meta.dirname, '../../dist/cli.js');
 const MAX_APP_HTML_BYTES = 512 * 1024;
 
-function initGitRepo(dir: string): void {
-  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: dir });
-  execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: dir });
-  execFileSync('git', ['config', 'user.name', 'Test User'], { cwd: dir });
-}
-
-function commitAll(dir: string, message: string): void {
-  execFileSync('git', ['add', '-A'], { cwd: dir });
-  execFileSync('git', ['commit', '-q', '-m', message], { cwd: dir });
-}
-
-describe('stage 3 MCP 2025-11-25, SEP-1865 MCP Apps, and worktreePath isolation', () => {
+describe('core MCP 2025-11-25, SEP-1865 MCP Apps, and worktreePath isolation', () => {
   it('negotiates 2025-11-25, exposes 5 resources and UI metadata, returns structuredContent, and respects HTML override dir', async () => {
     const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-s3-mcp-'));
     const ws = path.join(temp, 'ws');
@@ -252,7 +241,7 @@ describe('stage 3 MCP 2025-11-25, SEP-1865 MCP Apps, and worktreePath isolation'
       const dataRoot = path.join(temp, 'data');
       const wtDir = path.join(temp, 'wt-t1');
       fs.mkdirSync(ws, { recursive: true });
-      initGitRepo(ws);
+      initGitRepo(ws, 'main');
       fs.writeFileSync(path.join(ws, 'README.md'), '# Repo\n');
       commitAll(ws, 'init');
       execFileSync('git', ['-C', ws, 'worktree', 'add', '-q', '-b', 'feat/t1', wtDir, 'HEAD']);
@@ -441,7 +430,7 @@ describe('stage 3 MCP 2025-11-25, SEP-1865 MCP Apps, and worktreePath isolation'
       'utf8'
     );
     try {
-      initGitRepo(ws);
+      initGitRepo(ws, 'main');
       fs.writeFileSync(path.join(ws, 'app.mjs'), 'export const value = 1;\n', 'utf8');
       commitAll(ws, 'init');
 

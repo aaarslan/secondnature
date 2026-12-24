@@ -3,11 +3,9 @@ import {
   findContainingGitRoots,
   isPathInsideDir,
   normalizeRepoPath,
-  resolveRealOrNormalized,
-  runWithGitContextCache
+  resolveRealOrNormalized
 } from './hygiene.js';
-import { assertNoSensitiveDataInToolInput } from './privacy.js';
-import { getProjectPaths, saveProjectState, withProjectLock } from './storage.js';
+import { saveProjectState } from './storage.js';
 import {
   PlanFinalizeInput,
   PlanSubmitInput,
@@ -20,8 +18,6 @@ import {
   assertNotHeld,
   assertPlanReviewFresh,
   assertProposalInputsFresh,
-  assertValidPreviewLocationCandidate,
-  assertWorkspaceDir,
   canonicalHash,
   canonicalPlanReviewPayload,
   canonicalWorkerId,
@@ -29,10 +25,10 @@ import {
   clearHoldState,
   computeBriefHash,
   computeLiveEffectiveConfig,
-  computeLivePreviewHash,
   computePlanReviewHash,
   computeTicketsHash,
   demoteVerifiedTickets,
+  dependenciesSatisfied,
   detectDependencyCycles,
   effectiveReviewTopology,
   effectiveTicketQaMode,
@@ -42,14 +38,17 @@ import {
   hasNewerAmendmentAfterPlan,
   hasNewerAmendmentAfterReview,
   invalidateLatestProposalIfDrifted,
-  isDependencySatisfied,
   normalizeWorkerId,
-  PreviewIsolationCheck,
   refreshReadyTickets,
   releaseAllActiveLeases,
-  requireState,
-  resolvePreviewLocationCandidate
+  withLockedProject
 } from './engine-state.js';
+import {
+  assertValidPreviewLocationCandidate,
+  computeLivePreviewHash,
+  PreviewIsolationCheck,
+  resolvePreviewLocationCandidate
+} from './preview.js';
 import {
   PlanReview,
   PreviewArtifact,
@@ -60,13 +59,7 @@ import {
 } from './types.js';
 
 export function planSubmit(input: PlanSubmitInput): Record<string, unknown> {
-  return runWithGitContextCache(() => {
-  const workspacePath = assertWorkspaceDir(input.workspacePath);
-  const paths = getProjectPaths(workspacePath, input.dataRoot);
-  assertNoSensitiveDataInToolInput(input, 'sealed architecture plan');
-
-  return withProjectLock(paths, () => {
-    const state = requireState(paths);
+  return withLockedProject(input, 'sealed architecture plan', (state, paths) => {
     assertNotHeld(state, 'submit architecture plans', ['CHANGE_REVIEW']);
     const workerId = normalizeWorkerId(input.workerId, 'workerId');
     const otherSlot = input.slot === 'A' ? 'B' : 'A';
@@ -149,19 +142,11 @@ export function planSubmit(input: PlanSubmitInput): Record<string, unknown> {
       sealed: true
     };
   });
-  });
 }
 
 export function planFinalize(input: PlanFinalizeInput): Record<string, unknown> {
-  return runWithGitContextCache(() => {
-  const workspacePath = assertWorkspaceDir(input.workspacePath);
-  const paths = getProjectPaths(workspacePath, input.dataRoot);
-  if (input.action !== 'unlock') {
-    assertNoSensitiveDataInToolInput(input, 'plan critic decision');
-  }
-
-  return withProjectLock(paths, () => {
-    const state = requireState(paths);
+  const sensitiveInputLabel = input.action === 'unlock' ? null : 'plan critic decision';
+  return withLockedProject(input, sensitiveInputLabel, (state, paths, workspacePath) => {
     const reviewerWorkerId = normalizeWorkerId(input.reviewerWorkerId, 'reviewerWorkerId');
     const reviewerKey = canonicalWorkerId(reviewerWorkerId);
     const effectiveConfig = computeLiveEffectiveConfig(workspacePath, state);
@@ -490,7 +475,6 @@ export function planFinalize(input: PlanFinalizeInput): Record<string, unknown> 
       requiresReplan: review.decision === 'reject_both'
     };
   });
-  });
 }
 
 function ticketMaterialFingerprint(ticket: {
@@ -520,13 +504,7 @@ function ticketMaterialFingerprint(ticket: {
 }
 
 export function ticketUpsert(input: TicketUpsertInput): Record<string, unknown> {
-  return runWithGitContextCache(() => {
-  const workspacePath = assertWorkspaceDir(input.workspacePath);
-  const paths = getProjectPaths(workspacePath, input.dataRoot);
-  assertNoSensitiveDataInToolInput(input, 'ticket specification');
-
-  return withProjectLock(paths, () => {
-    const state = requireState(paths);
+  return withLockedProject(input, 'ticket specification', (state, paths, workspacePath) => {
     assertNotHeld(state, 'upsert tickets', ['CHANGE_REVIEW']);
     assertNoAmbiguousRequirementIds(state, 'ticket upsert');
     const now = new Date().toISOString();
@@ -764,19 +742,6 @@ export function ticketUpsert(input: TicketUpsertInput): Record<string, unknown> 
           reopenedTicketIds.push(ticket.id);
         }
       }
-
-      for (const ticket of nextTickets) {
-        if (ticket.status === 'REOPENED' || ticket.status === 'READY') {
-          const depsSatisfied = ticket.dependencies.every((depId) => {
-            const dep = byId.get(depId);
-            return dep !== undefined && isDependencySatisfied(dep.status);
-          });
-          if (!depsSatisfied) {
-            ticket.status = 'PENDING';
-            ticket.updatedAt = now;
-          }
-        }
-      }
     }
 
     if (!anyMutation) {
@@ -792,7 +757,7 @@ export function ticketUpsert(input: TicketUpsertInput): Record<string, unknown> 
     }
 
     state.tickets = nextTickets;
-    refreshReadyTickets(state);
+    refreshReadyTickets(state, { byId, invalidatedAt: materiallyChangedIds.size > 0 ? now : undefined });
     if (reopenedTicketIds.length > 0) {
       clearDeliveryEvidence(state);
       demoteVerifiedTickets(state, now);
@@ -821,17 +786,10 @@ export function ticketUpsert(input: TicketUpsertInput): Record<string, unknown> 
       invalidatedProposalRevision
     };
   });
-  });
 }
 
 export function proposalCreate(input: ProposalCreateInput): Record<string, unknown> {
-  return runWithGitContextCache(() => {
-  const workspacePath = assertWorkspaceDir(input.workspacePath);
-  const paths = getProjectPaths(workspacePath, input.dataRoot);
-  assertNoSensitiveDataInToolInput(input, 'build proposal');
-
-  return withProjectLock(paths, () => {
-    const state = requireState(paths);
+  return withLockedProject(input, 'build proposal', (state, paths, workspacePath) => {
     assertNotHeld(state, 'create a proposal', ['CHANGE_REVIEW']);
     assertNoAmbiguousRequirementIds(state, 'proposal creation');
 
@@ -1026,17 +984,10 @@ export function proposalCreate(input: ProposalCreateInput): Record<string, unkno
       phase: state.phase
     };
   });
-  });
 }
 
 export function proposalApprove(input: ProposalApproveInput): Record<string, unknown> {
-  return runWithGitContextCache(() => {
-  const workspacePath = assertWorkspaceDir(input.workspacePath);
-  const paths = getProjectPaths(workspacePath, input.dataRoot);
-  assertNoSensitiveDataInToolInput(input, 'proposal approval payload');
-
-  return withProjectLock(paths, () => {
-    const state = requireState(paths);
+  return withLockedProject(input, 'proposal approval payload', (state, paths, workspacePath) => {
     const latest = getLatestProposal(state);
     if (!latest) {
       throw new SecondnatureError('NO_PROPOSAL', 'No proposal exists to approve.');
@@ -1085,7 +1036,7 @@ export function proposalApprove(input: ProposalApproveInput): Record<string, unk
     assertNoAmbiguousRequirementIds(state, 'proposal approval');
     const effectiveConfig = computeLiveEffectiveConfig(workspacePath, state);
     state.config = effectiveConfig;
-    assertProposalInputsFresh(workspacePath, state, latest, true, effectiveConfig);
+    assertProposalInputsFresh(workspacePath, state, latest, effectiveConfig);
 
     const byId = new Map(state.tickets.map((t) => [t.id, t]));
     const readyTickets = () =>
@@ -1093,10 +1044,7 @@ export function proposalApprove(input: ProposalApproveInput): Record<string, unk
         .filter(
           (t) =>
             (t.status === 'READY' || t.status === 'REOPENED') &&
-            t.dependencies.every((depId) => {
-              const dep = byId.get(depId);
-              return dep !== undefined && isDependencySatisfied(dep.status);
-            })
+            dependenciesSatisfied(t, byId)
         )
         .map((t) => t.id);
 
@@ -1120,7 +1068,7 @@ export function proposalApprove(input: ProposalApproveInput): Record<string, unk
     for (const ticket of state.tickets) {
       ticket.revisionInvalidated = false;
     }
-    refreshReadyTickets(state);
+    refreshReadyTickets(state, { byId });
     clearHoldState(state);
     if (
       !alreadyApproved ||
@@ -1139,6 +1087,5 @@ export function proposalApprove(input: ProposalApproveInput): Record<string, unk
       phase: state.phase,
       readyTickets: readyTickets()
     };
-  });
   });
 }

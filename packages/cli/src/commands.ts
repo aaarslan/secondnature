@@ -1,7 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { detectEnvironment, EnvironmentDetection, HostSelector, SupportedHost, UnifiedScope } from './detect.js';
 
 export const FIRST_USE_PROMPT =
@@ -9,15 +8,15 @@ export const FIRST_USE_PROMPT =
 
 const DEFAULT_MARKETPLACE_NAME = 'secondnature';
 
-function readCliVersion(): string {
-  let cursor = path.dirname(fileURLToPath(import.meta.url));
+function readCliPackage(): { root: string; version: string } {
+  let cursor = import.meta.dirname;
   for (let depth = 0; depth < 6; depth += 1) {
     const pkgPath = path.join(cursor, 'package.json');
     if (fs.existsSync(pkgPath)) {
       try {
         const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { name?: unknown; version?: unknown };
         if (pkg.name === '@secondnature/cli' && typeof pkg.version === 'string' && pkg.version.trim()) {
-          return pkg.version.trim();
+          return { root: cursor, version: pkg.version.trim() };
         }
       } catch {}
     }
@@ -27,10 +26,14 @@ function readCliVersion(): string {
     }
     cursor = parent;
   }
-  return '0.0.0';
+  return { root: path.dirname(import.meta.dirname), version: '0.0.0' };
 }
 
-export const CLI_VERSION = readCliVersion();
+const cliPackage = readCliPackage();
+export const CLI_VERSION = cliPackage.version;
+const sourceCli = fs.existsSync(path.join(cliPackage.root, 'src', 'cli.ts'))
+  ? path.join(cliPackage.root, 'dist', 'cli.js')
+  : undefined;
 const HOST_SETUP = {
   codex: 'Sign in with ChatGPT in Codex on your computer. Get started at https://developers.openai.com/codex/quickstart/',
   antigravity: 'Open Google Antigravity and sign in with your Google account. Get the app at https://antigravity.google/download/'
@@ -98,21 +101,6 @@ export interface UnifiedActionReport {
   firstUsePrompt?: string;
 }
 
-function findPackageRoot(): string {
-  let cursor = path.dirname(fileURLToPath(import.meta.url));
-  for (let i = 0; i < 5; i += 1) {
-    if (fs.existsSync(path.join(cursor, 'package.json'))) {
-      return cursor;
-    }
-    const parent = path.dirname(cursor);
-    if (parent === cursor) {
-      break;
-    }
-    cursor = parent;
-  }
-  return path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-}
-
 export function resolveHostBundleDir(host: SupportedHost, explicitDir?: string): string {
   if (explicitDir) {
     const resolved = path.resolve(explicitDir);
@@ -122,17 +110,10 @@ export function resolveHostBundleDir(host: SupportedHost, explicitDir?: string):
     return resolved;
   }
 
-  const pkgRoot = findPackageRoot();
-  const candidates =
-    host === 'codex'
-      ? [
-          path.join(pkgRoot, 'bundles', 'codex'),
-          path.resolve(pkgRoot, '..', 'codex-plugin', 'dist', 'bundle', 'secondnature')
-        ]
-      : [
-          path.join(pkgRoot, 'bundles', 'antigravity'),
-          path.resolve(pkgRoot, '..', 'antigravity-plugin', 'dist', 'bundle', 'secondnature')
-        ];
+  const candidates = [
+    path.join(cliPackage.root, 'bundles', host),
+    path.resolve(cliPackage.root, '..', `${host}-plugin`, 'dist', 'bundle', 'secondnature')
+  ];
 
   for (const candidate of candidates) {
     if (fs.existsSync(path.join(candidate, 'cli', 'cli.js')) && fs.existsSync(path.join(candidate, 'plugin.json'))) {
@@ -174,14 +155,11 @@ function runBundledCli(
 export function resolveSelectedHosts(
   selector: HostSelector,
   env: EnvironmentDetection,
-  action: 'install' | 'upgrade' | 'uninstall' | 'doctor',
+  action: UnifiedActionReport['action'],
   scope: UnifiedScope
 ): SupportedHost[] {
-  if (selector === 'codex') {
-    return ['codex'];
-  }
-  if (selector === 'antigravity') {
-    return ['antigravity'];
+  if (selector === 'codex' || selector === 'antigravity') {
+    return [selector];
   }
   if (selector === 'all') {
     return ['codex', 'antigravity'];
@@ -215,13 +193,10 @@ function nextCommand(
   env: Pick<EnvironmentDetection, 'targetDir' | 'platform'>,
   options: UnifiedCommandOptions
 ): string {
-  const args = [
-    env.platform === 'win32' ? 'npx.cmd' : 'npx',
-    `@secondnature/cli@${CLI_VERSION}`,
-    action,
-    '--host',
-    host
-  ];
+  const args = sourceCli
+    ? ['node', sourceCli]
+    : [env.platform === 'win32' ? 'npx.cmd' : 'npx', `@secondnature/cli@${CLI_VERSION}`];
+  args.push(action, '--host', host);
   if (options.scope === 'project') {
     args.push('--scope', 'project', '--target-dir', env.targetDir);
   }
@@ -370,7 +345,7 @@ function uninstallNextSteps(
 }
 
 export function executeUnifiedAction(
-  action: 'install' | 'upgrade' | 'uninstall' | 'doctor',
+  action: UnifiedActionReport['action'],
   options: UnifiedCommandOptions = {}
 ): UnifiedActionReport {
   if (options.targetDir !== undefined && options.scope !== 'project') {

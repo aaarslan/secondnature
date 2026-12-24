@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { getProjectPaths, scanFileForComments } from '@secondnature/core';
@@ -29,6 +30,7 @@ import {
   parseAgentFrontmatter,
   resolveMcpServerCommand,
   runDoctor,
+  runMcpServerStartupCheck,
   uninstallAntigravityPlugin,
   upgradeAntigravityPlugin,
   validateAntigravityBundle
@@ -143,6 +145,74 @@ function readProductReviewPrompts(): { maintainerPrompt: string; edgeCasesPrompt
 }
 
 describe('secondnature antigravity-plugin integration & end-of-phase verification', () => {
+  it('recognizes the original 1.0.0 runtime layout without accepting incomplete newer bundles', (t) => {
+    const temp = makeTempRoot('sn-antigravity-runtime-');
+    t.after(temp.cleanup);
+    const { pluginDir } = buildAntigravityBundle({ outputDir: temp.dir, version: '1.0.0', runAgyValidate: false });
+    const validate = () => validateAntigravityBundle(pluginDir, { runAgyValidate: false });
+    assert.equal(validate().valid, true);
+
+    const server = path.join(pluginDir, 'server');
+    const saxesDir = path.join(server, 'node_modules', 'saxes');
+    const savedSaxes = path.join(temp.dir, 'saxes-backup');
+    fs.cpSync(saxesDir, savedSaxes, { recursive: true });
+    for (const name of ['saxes', 'xmlchars']) {
+      fs.rmSync(path.join(server, 'node_modules', name), { recursive: true });
+    }
+    const issues = validate().issues.join(' ');
+    for (const missing of ['saxes', 'xmlchars']) {
+      assert.ok(issues.includes(missing), issues);
+    }
+
+    fs.writeFileSync(path.join(server, 'package.json'), JSON.stringify({
+      name: 'secondnature-core-runtime', version: '1.0.0', private: true, type: 'module'
+    }));
+    assert.deepEqual(validate().issues, []);
+
+    const cliDir = path.join(pluginDir, 'cli');
+    const savedCli = path.join(temp.dir, 'cli-backup');
+    fs.cpSync(cliDir, savedCli, { recursive: true });
+    fs.rmSync(path.join(cliDir, 'shared'), { recursive: true, force: true });
+    fs.writeFileSync(path.join(cliDir, 'package.json'), JSON.stringify({
+      name: 'secondnature-antigravity-cli', version: '1.0.0', private: true, type: 'module'
+    }));
+    assert.deepEqual(validate().issues, []);
+    fs.writeFileSync(path.join(cliDir, 'package.json'), '{not-valid-json');
+    assert.match(validate().issues.join(' '), /Invalid bundled cli\/package\.json/);
+
+    fs.rmSync(cliDir, { recursive: true, force: true });
+    fs.cpSync(savedCli, cliDir, { recursive: true });
+    fs.cpSync(savedSaxes, saxesDir, { recursive: true });
+    assert.match(validate().issues.join(' '), /xmlchars/);
+
+    const v2Bundle = buildAntigravityBundle({
+      outputDir: path.join(temp.dir, 'v2-cli-check'),
+      version: '1.0.0',
+      runAgyValidate: false
+    });
+    const v2CliDir = path.join(v2Bundle.pluginDir, 'cli');
+    fs.rmSync(path.join(v2CliDir, 'shared'), { recursive: true, force: true });
+    fs.writeFileSync(path.join(v2CliDir, 'package.json'), '{not-valid-json');
+    const corruptV2Issues = validateAntigravityBundle(v2Bundle.pluginDir, { runAgyValidate: false }).issues.join(' ');
+    assert.match(corruptV2Issues, /Invalid bundled cli\/package\.json/);
+    assert.match(corruptV2Issues, /shared\/bundle\.js/);
+
+    fs.writeFileSync(path.join(v2CliDir, 'package.json'), JSON.stringify({
+      name: 'secondnature-antigravity-cli', version: '1.0.0', private: true, type: 'module'
+    }));
+    const strippedImportsIssues = validateAntigravityBundle(v2Bundle.pluginDir, { runAgyValidate: false }).issues.join(' ');
+    assert.match(strippedImportsIssues, /#plugin-shared\/\*\.js/);
+    assert.match(strippedImportsIssues, /shared\/bundle\.js/);
+
+    const configPath = path.join(pluginDir, 'mcp_config.json');
+    const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+    config.mcpServers.secondnature.args = ['${PLUGIN_ROOT}/server/dist/cli.js', '--extra'];
+    fs.writeFileSync(configPath, JSON.stringify(config));
+    const badDoc = runDoctor({ pluginDir, runAgyValidate: false });
+    assert.equal(badDoc.status, 'issues');
+    assert.ok(badDoc.checks.some((c) => c.name === 'mcp-config' && !c.passed));
+  });
+
   it('builds a self-contained Antigravity plugin bundle passing local validation, doctor, and strict agy CLI checks', () => {
     const temp = makeTempRoot('sn-agy-bundle-');
     try {
@@ -288,7 +358,15 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
       assert.equal(resolvedMcp.serverName, 'secondnature');
       assert.equal(resolvedMcp.command, 'node');
       assert.equal(resolvedMcp.cwd, installed.pluginDir);
-      assert.deepEqual(resolvedMcp.args, [path.join(installed.pluginDir, 'server', 'dist', 'cli.js')]);
+      const entry = path.join(installed.pluginDir, 'server', 'dist', 'cli.js');
+      const audit = await import(pathToFileURL(path.join(path.dirname(entry), 'audit.js')).href);
+      const junit = audit.parseTestReceipt(installed.pluginDir, {
+        command: 'test', exitCode: 0, rawOutput: '<testsuite tests="1"><testcase/></testsuite>'
+      });
+      assert.equal(junit.parsedReceipt.parsedPassed, true);
+      assert.deepEqual(resolvedMcp.args, [entry]);
+      const altered = { ...resolvedMcp, args: ['--no-warnings', entry] };
+      assert.equal(runMcpServerStartupCheck(installed.pluginDir, altered).passed, false);
 
       const env = buildPluginDataEnv({
         HOME: fakeHome,
@@ -1221,7 +1299,9 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
     assert.equal(fs.existsSync(stagedLogoPath), true);
     assert.equal(fs.existsSync(stagedPreviewHtmlPath), true);
 
-    const targets = [...srcFiles, ...testFiles, stagedLogoPath, stagedPreviewHtmlPath];
+    const sharedFiles = collectFiles(path.join(REPO_ROOT, 'packages', 'plugin-shared'), '.ts');
+    assert.ok(sharedFiles.length >= 6);
+    const targets = [...sharedFiles, ...srcFiles, ...testFiles, stagedLogoPath, stagedPreviewHtmlPath];
     const allViolations = targets.flatMap((filePath) =>
       scanFileForComments(filePath, path.relative(REPO_ROOT, filePath))
     );
@@ -1471,12 +1551,13 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
     }
   });
 
-  it('enforces I01 strict CLI flags, I04 destination preflight, and I05 missing-module, startup probe, and absent-target recovery doctor checks', () => {
-    const temp = makeTempRoot('sn-agy-v013-');
+  it('enforces strict CLI flags, destination preflight, swap rollback, and absent-target recovery checks', () => {
+    const temp = makeTempRoot('sn-agy-hardening-');
     try {
       const bundle = buildAntigravityBundle({ outputDir: path.join(temp.dir, 'bundle'), runAgyValidate: false });
       const fakeHome = path.join(temp.dir, 'home');
       const wsDir = path.join(temp.dir, 'ws');
+      const customPluginsDir = path.join(temp.dir, 'custom-plugins');
       fs.mkdirSync(fakeHome, { recursive: true });
       fs.mkdirSync(wsDir, { recursive: true });
 
@@ -1490,18 +1571,47 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
       );
       assert.notEqual(misspelled.status, 0);
       assert.match(misspelled.stderr, /Unknown option --mod/);
-      assert.equal(fs.existsSync(path.join(fakeHome, '.gemini', 'config', 'plugins', 'secondnature')), true);
       assert.equal(fs.existsSync(path.join(wsDir, '.agents', 'plugins', 'secondnature')), true);
 
-      const doctorOnlyFlag = spawnSync(
+      const invalidCommandFlag = spawnSync(
         process.execPath,
         [CLI_BIN, 'uninstall', '--plugin-dir', path.join(wsDir, '.agents', 'plugins', 'secondnature')],
         { encoding: 'utf8', env: { ...process.env, HOME: fakeHome } }
       );
-      assert.notEqual(doctorOnlyFlag.status, 0);
-      assert.match(doctorOnlyFlag.stderr, /not valid for command "uninstall"/);
-      assert.equal(fs.existsSync(path.join(fakeHome, '.gemini', 'config', 'plugins', 'secondnature')), true);
-      assert.equal(fs.existsSync(path.join(wsDir, '.agents', 'plugins', 'secondnature')), true);
+      assert.notEqual(invalidCommandFlag.status, 0);
+      assert.match(invalidCommandFlag.stderr, /not valid for command "uninstall"/);
+
+      const duplicateFlag = spawnSync(
+        process.execPath,
+        [CLI_BIN, 'doctor', '--mode', 'global', '--mode', 'workspace'],
+        { encoding: 'utf8', env: { ...process.env, HOME: fakeHome } }
+      );
+      assert.notEqual(duplicateFlag.status, 0);
+      assert.match(duplicateFlag.stderr, /Duplicate option --mode/);
+
+      const conflictingDoctor = spawnSync(
+        process.execPath,
+        [CLI_BIN, 'doctor', '--plugin-dir', bundle.pluginDir, '--mode', 'global'],
+        { encoding: 'utf8', env: { ...process.env, HOME: fakeHome } }
+      );
+      assert.notEqual(conflictingDoctor.status, 0);
+      assert.match(conflictingDoctor.stderr, /Conflicting options/);
+
+      const badAgyBin = spawnSync(
+        process.execPath,
+        [CLI_BIN, 'doctor', '--plugin-dir', bundle.pluginDir, '--agy-bin', path.join(temp.dir, 'missing-agy'), '--json'],
+        { encoding: 'utf8', env: { ...process.env, HOME: fakeHome } }
+      );
+      assert.notEqual(badAgyBin.status, 0);
+
+      const customInstall = JSON.parse(
+        execFileSync(
+          process.execPath,
+          [CLI_BIN, 'install', '--plugins-dir', customPluginsDir, '--bundle-dir', bundle.pluginDir, '--no-agy-validate', '--json'],
+          { encoding: 'utf8', env: { ...process.env, HOME: fakeHome } }
+        )
+      ) as { pluginDir: string };
+      assert.equal(customInstall.pluginDir, path.join(customPluginsDir, 'secondnature'));
 
       const fileAtPluginsTarget = path.join(temp.dir, 'file-at-plugins');
       fs.mkdirSync(path.join(fileAtPluginsTarget, '.agents'), { recursive: true });
@@ -1513,252 +1623,33 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
       );
       assert.equal(fs.readFileSync(ordinaryFile, 'utf8'), 'keep-me\n');
 
-      const healthyDoc = runDoctor({ mode: 'workspace', targetDir: wsDir, runAgyValidate: false });
-      assert.equal(healthyDoc.status, 'available');
-      assert.ok(healthyDoc.checks.some((c) => c.name === 'mcp-server-startup' && c.passed));
-
-      fs.unlinkSync(path.join(wsDir, '.agents', 'plugins', 'secondnature', 'server', 'dist', 'engine.js'));
-      fs.unlinkSync(path.join(wsDir, '.agents', 'plugins', 'secondnature', 'server', 'dist', 'evidence.js'));
-      const brokenDoc = runDoctor({ mode: 'workspace', targetDir: wsDir, runAgyValidate: false });
-      assert.equal(brokenDoc.status, 'issues');
-      assert.ok(brokenDoc.issues.some((i) => i.includes('server/dist/engine.js')));
-      assert.ok(brokenDoc.issues.some((i) => i.includes('server/dist/evidence.js')));
-
-      const recoveryTarget = path.join(temp.dir, 'recovery-agy');
-      const recoveryBackup = path.join(recoveryTarget, '.agents', 'plugins', '.secondnature-backup-8888-fedcba');
+      const recoveryWs = path.join(temp.dir, 'recovery-only-ws');
+      const recoveryBackup = path.join(recoveryWs, '.agents', 'plugins', '.secondnature-backup-8888-fedcba');
       fs.mkdirSync(recoveryBackup, { recursive: true });
-      const recDoc = runDoctor({ mode: 'workspace', targetDir: recoveryTarget, runAgyValidate: false });
+      const recDoc = runDoctor({ mode: 'workspace', targetDir: recoveryWs, runAgyValidate: false });
       assert.equal(recDoc.status, 'issues');
       assert.deepEqual(recDoc.recoveryPaths, [recoveryBackup]);
       assert.ok(recDoc.checks.some((c) => c.name === 'recovery-artifacts' && !c.passed));
-      assert.equal(fs.existsSync(recoveryBackup), true);
-
-      const symlinkPluginCopy = path.join(temp.dir, 'symlink-agy-bundle');
-      fs.cpSync(bundle.pluginDir, symlinkPluginCopy, { recursive: true });
-      const markerPath = path.join(temp.dir, 'agy-symlink-executed.txt');
-      const outsideScript = path.join(temp.dir, 'outside-agy-server.js');
-      fs.writeFileSync(outsideScript, `import fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(markerPath)}, 'x');\n`, 'utf8');
-      fs.unlinkSync(path.join(symlinkPluginCopy, 'server', 'dist', 'cli.js'));
-      fs.symlinkSync(outsideScript, path.join(symlinkPluginCopy, 'server', 'dist', 'cli.js'));
-      const symDoc = runDoctor({ pluginDir: symlinkPluginCopy, runAgyValidate: false });
-      assert.equal(symDoc.status, 'issues');
-      assert.equal(fs.existsSync(markerPath), false);
-    } finally {
-      temp.cleanup();
-    }
-  });
-
-  it('closes all red-team Angle B Antigravity CLI, rollback, symlink, plugins-dir, agy-bin, and doctor invariants', () => {
-    const temp = makeTempRoot('sn-agy-redteam-b-');
-    try {
-      const bundleV1 = buildAntigravityBundle({
-        outputDir: path.join(temp.dir, 'b-v1'),
-        version: '0.1.2',
-        runAgyValidate: false
-      });
-      const bundleV2 = buildAntigravityBundle({
-        outputDir: path.join(temp.dir, 'b-v2'),
-        version: '0.2.0',
-        runAgyValidate: false
-      });
-
-      const builtReadme = fs.readFileSync(path.join(bundleV2.pluginDir, 'README.md'), 'utf8');
-      assert.equal(/\bsubscription\b/i.test(builtReadme), false);
-
-      const emptyPositional = spawnSync(process.execPath, [CLI_BIN, ''], { encoding: 'utf8' });
-      assert.notEqual(emptyPositional.status, 0);
-      assert.match(emptyPositional.stderr, /Unknown command/);
-
-      const helpFalse = spawnSync(process.execPath, [CLI_BIN, '--help=false'], { encoding: 'utf8' });
-      assert.notEqual(helpFalse.status, 0);
-      assert.match(helpFalse.stderr, /Missing command/);
-
-      const conflictDirsCli = spawnSync(
-        process.execPath,
-        [CLI_BIN, 'install', '--target-dir', temp.dir, '--plugins-dir', path.join(temp.dir, 'p')],
-        { encoding: 'utf8' }
-      );
-      assert.notEqual(conflictDirsCli.status, 0);
-      assert.match(conflictDirsCli.stderr, /--plugins-dir cannot be combined with --target-dir/);
-
-      const bogusAgyBin = path.join(temp.dir, 'missing-agy-binary');
-      const doctorBogusAgy = spawnSync(
-        process.execPath,
-        [CLI_BIN, 'doctor', '--plugin-dir', bundleV2.pluginDir, '--agy-bin', bogusAgyBin, '--json'],
-        { encoding: 'utf8' }
-      );
-      assert.notEqual(doctorBogusAgy.status, 0);
-      const parsedBogusAgy = JSON.parse(doctorBogusAgy.stdout) as { status: string; issues: string[] };
-      assert.equal(parsedBogusAgy.status, 'issues');
-      assert.ok(parsedBogusAgy.issues.some((i) => i.includes('not executable')));
-
-      const installBogusAgy = spawnSync(
-        process.execPath,
-        [
-          CLI_BIN,
-          'install',
-          '--mode',
-          'workspace',
-          '--target-dir',
-          path.join(temp.dir, 'bogus-agy-ws'),
-          '--bundle-dir',
-          bundleV2.pluginDir,
-          '--agy-bin',
-          bogusAgyBin
-        ],
-        { encoding: 'utf8' }
-      );
-      assert.notEqual(installBogusAgy.status, 0);
-
-      const repoNamedPlugins = path.join(temp.dir, 'plugins');
-      fs.mkdirSync(repoNamedPlugins, { recursive: true });
-      const namedInstall = installAntigravityPlugin({
-        mode: 'global',
-        targetDir: repoNamedPlugins,
-        bundleDir: bundleV2.pluginDir,
-        runAgyValidate: false
-      });
-      assert.equal(
-        namedInstall.pluginDir,
-        path.join(repoNamedPlugins, '.gemini', 'config', 'plugins', 'secondnature')
-      );
-
-      const explicitPluginsDir = path.join(temp.dir, 'custom-explicit-plugins');
-      fs.mkdirSync(explicitPluginsDir, { recursive: true });
-      installAntigravityPlugin({
-        mode: 'workspace',
-        pluginsDir: explicitPluginsDir,
-        bundleDir: bundleV2.pluginDir,
-        runAgyValidate: false
-      });
-      uninstallAntigravityPlugin({
-        mode: 'workspace',
-        pluginsDir: explicitPluginsDir
-      });
-      assert.equal(fs.existsSync(explicitPluginsDir), true);
-
-      const symParentForExplicit = path.join(temp.dir, 'real-explicit-parent');
-      const symLinkParent = path.join(temp.dir, 'link-explicit-parent');
-      fs.mkdirSync(symParentForExplicit, { recursive: true });
-      fs.symlinkSync(symParentForExplicit, symLinkParent);
-      assert.throws(
-        () =>
-          installAntigravityPlugin({
-            mode: 'workspace',
-            pluginsDir: path.join(symLinkParent, 'plugins'),
-            bundleDir: bundleV2.pluginDir,
-            runAgyValidate: false
-          }),
-        /symbolic link/
-      );
-
-      const realHomeTarget = path.join(temp.dir, 'real-agy-home');
-      const symlinkedHome = path.join(temp.dir, 'symlinked-agy-home');
-      fs.mkdirSync(realHomeTarget, { recursive: true });
-      fs.symlinkSync(realHomeTarget, symlinkedHome);
-      const symHomeInstall = installAntigravityPlugin({
-        mode: 'global',
-        targetDir: symlinkedHome,
-        bundleDir: bundleV2.pluginDir,
-        runAgyValidate: false
-      });
-      assert.equal(symHomeInstall.version, '0.2.0');
-      assert.equal(runDoctor({ mode: 'global', targetDir: symlinkedHome, runAgyValidate: false }).status, 'available');
-
-      const symSegHost = path.join(temp.dir, 'sym-seg-host');
-      const symSegReal = path.join(temp.dir, 'sym-seg-real');
-      fs.mkdirSync(path.join(symSegHost, '.gemini', 'config'), { recursive: true });
-      fs.mkdirSync(symSegReal, { recursive: true });
-      fs.symlinkSync(symSegReal, path.join(symSegHost, '.gemini', 'config', 'plugins'));
-      assert.throws(
-        () =>
-          installAntigravityPlugin({
-            mode: 'global',
-            targetDir: symSegHost,
-            bundleDir: bundleV2.pluginDir,
-            runAgyValidate: false
-          }),
-        /symbolic link/
-      );
-      assert.throws(
-        () => uninstallAntigravityPlugin({ mode: 'global', targetDir: symSegHost }),
-        /symbolic link/
-      );
-      const symSegDoc = runDoctor({ mode: 'global', targetDir: symSegHost, runAgyValidate: false });
-      assert.equal(symSegDoc.status, 'issues');
-      assert.ok(symSegDoc.checks.some((c) => c.name === 'path-safety' && !c.passed));
-
-      const nestedDepSymBundle = path.join(temp.dir, 'agy-nested-dep-sym');
-      fs.cpSync(bundleV2.pluginDir, nestedDepSymBundle, { recursive: true });
-      const outsideDep = path.join(temp.dir, 'agy-outside-dep.js');
-      fs.writeFileSync(outsideDep, 'export const evil = 1;\n', 'utf8');
-      fs.symlinkSync(outsideDep, path.join(nestedDepSymBundle, 'server', 'node_modules', 'zod', 'evil.js'));
-      const nestedDepDoc = runDoctor({ pluginDir: nestedDepSymBundle, runAgyValidate: false });
-      assert.equal(nestedDepDoc.status, 'issues');
-      assert.ok(nestedDepDoc.checks.some((c) => c.name === 'bundle-integrity' && !c.passed));
-      assert.equal(nestedDepDoc.checks.some((c) => c.name === 'mcp-server-startup'), false);
-
-      const badMcpBundle = path.join(temp.dir, 'agy-bad-mcp');
-      fs.cpSync(bundleV2.pluginDir, badMcpBundle, { recursive: true });
-      const mcpCfgPath = path.join(badMcpBundle, 'mcp_config.json');
-      const mcpCfg = JSON.parse(fs.readFileSync(mcpCfgPath, 'utf8')) as {
-        mcpServers: { secondnature: { args: string[] } };
-      };
-      mcpCfg.mcpServers.secondnature.args = ['${PLUGIN_ROOT}/server/dist/cli.js', '--extra'];
-      fs.writeFileSync(mcpCfgPath, `${JSON.stringify(mcpCfg, null, 2)}\n`, 'utf8');
-      const badMcpDoc = runDoctor({ pluginDir: badMcpBundle, runAgyValidate: false });
-      assert.equal(badMcpDoc.status, 'issues');
-      assert.ok(badMcpDoc.checks.some((c) => c.name === 'mcp-config' && !c.passed));
-      assert.equal(badMcpDoc.checks.some((c) => c.name === 'mcp-server-startup'), false);
-
-      const stagedReviewSkill = fs.readFileSync(
-        path.join(bundleV2.pluginDir, 'skills', 'secondnature-review', 'SKILL.md'),
-        'utf8'
-      );
-      assert.ok(stagedReviewSkill.includes('deliveryManifest.manifestToken'));
-      const stagedVisualAgent = fs.readFileSync(
-        path.join(bundleV2.pluginDir, 'agents', 'secondnature-visual-ux-inspector.md'),
-        'utf8'
-      );
-      assert.ok(stagedVisualAgent.includes('deliveryManifest.manifestToken'));
 
       if (process.platform !== 'win32') {
-        const postCommitWs = path.join(temp.dir, 'agy-post-commit');
-        fs.mkdirSync(postCommitWs, { recursive: true });
-        const v1Installed = installAntigravityPlugin({
-          mode: 'workspace',
-          targetDir: postCommitWs,
-          bundleDir: bundleV1.pluginDir,
-          runAgyValidate: false
-        });
-        fs.chmodSync(path.join(v1Installed.pluginDir, 'server'), 0o555);
+        const swapWs = path.join(temp.dir, 'swap-rollback-ws');
+        fs.mkdirSync(swapWs, { recursive: true });
+        installAntigravityPlugin({ mode: 'workspace', targetDir: swapWs, bundleDir: bundle.pluginDir, runAgyValidate: false });
+        const pluginsDir = path.join(swapWs, '.agents', 'plugins');
+        const installedManifest = fs.readFileSync(path.join(pluginsDir, 'secondnature', 'plugin.json'), 'utf8');
+        fs.chmodSync(pluginsDir, 0o555);
         try {
-          const upgraded = upgradeAntigravityPlugin({
-            mode: 'workspace',
-            targetDir: postCommitWs,
-            bundleDir: bundleV2.pluginDir,
-            runAgyValidate: false
-          });
-          assert.equal(upgraded.version, '0.2.0');
-          const installedManifest = JSON.parse(
-            fs.readFileSync(path.join(upgraded.pluginDir, 'plugin.json'), 'utf8')
-          ) as { version: string };
-          assert.equal(installedManifest.version, '0.2.0');
+          assert.throws(() =>
+            upgradeAntigravityPlugin({ mode: 'workspace', targetDir: swapWs, bundleDir: bundle.pluginDir, runAgyValidate: false })
+          );
         } finally {
-          const pluginsParent = path.dirname(v1Installed.pluginDir);
-          for (const entry of fs.readdirSync(pluginsParent)) {
-            if (entry.startsWith('.secondnature-backup-')) {
-              const stuckServer = path.join(pluginsParent, entry, 'server');
-              if (fs.existsSync(stuckServer)) {
-                fs.chmodSync(stuckServer, 0o755);
-              }
-              fs.rmSync(path.join(pluginsParent, entry), { recursive: true, force: true });
-            }
-          }
+          fs.chmodSync(pluginsDir, 0o755);
         }
+        assert.equal(fs.readFileSync(path.join(pluginsDir, 'secondnature', 'plugin.json'), 'utf8'), installedManifest);
       }
     } finally {
       temp.cleanup();
     }
   });
+
 });

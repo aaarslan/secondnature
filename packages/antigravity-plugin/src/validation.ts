@@ -1,8 +1,24 @@
-import { execFileSync, spawnSync } from 'node:child_process';
-import crypto from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { validateBundledCliDir, validateBundledServerRuntime } from '#plugin-shared/bundle.js';
+import {
+  atomicWriteFile,
+  collectFilesRecursive,
+  findHardcodedMachinePaths,
+  isPathInside,
+  readJsonFile,
+  scanBundleTreeForUntrustedEntries,
+  sha256Hex
+} from '#plugin-shared/fs.js';
+import {
+  extractLocalMarkdownLinks,
+  parseSkillFrontmatter,
+  splitFrontmatter,
+  unquoteYamlScalar
+} from '#plugin-shared/markdown.js';
+import { probeBundledMcpServer } from '#plugin-shared/mcp-probe.js';
 import {
   ALLOWED_MCP_SERVER_KEYS,
   ALLOWED_PLUGIN_MANIFEST_KEYS,
@@ -17,6 +33,7 @@ import {
   MAX_RULES_BYTES,
   MCP_DYNAMIC_TOOLS_FORBIDDEN_IN_FRONTMATTER,
   MCP_DYNAMIC_TOOLS_FORBIDDEN_SET,
+  MCP_SERVER_ENTRY,
   MCP_SERVER_NAME,
   MIN_NODE_MAJOR,
   NO_NESTED_SUBAGENT_ROLES,
@@ -35,12 +52,6 @@ import {
   VERIFIED_ANTIGRAVITY_TOOL_SET,
   ValidateBundleOptions
 } from './types.js';
-
-const HARDCODED_PATH_PATTERNS: RegExp[] = [
-  /\/Users\/[A-Za-z0-9._-]+\//g,
-  /\/home\/[A-Za-z0-9._-]+\//g,
-  /[A-Za-z]:\\Users\\[A-Za-z0-9._-]+\\/g
-];
 
 const EXTERNAL_SCHEME_PATTERN = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i;
 const KEBAB_CASE_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
@@ -70,37 +81,7 @@ const CODEX_ISM_PATTERNS: Array<{ label: string; pattern: RegExp }> = [
   { label: '.codex/agents', pattern: /\.codex\/agents/i },
   { label: 'collaboration.list_agents', pattern: /collaboration\.list_agents/i }
 ];
-const REQUIRED_SERVER_DIST_MODULES = [
-  'audit.js',
-  'mcp-apps.js',
-  'mcp-apps-assets.js',
-  'cli.js',
-  'server.js',
-  'engine.js',
-  'engine-inputs.js',
-  'engine-state.js',
-  'lifecycle.js',
-  'planning.js',
-  'execution.js',
-  'verification.js',
-  'evidence.js',
-  'carryover.js',
-  'privacy.js',
-  'receipt.js',
-  'hygiene.js',
-  'storage.js',
-  'config.js',
-  'types.js',
-  'index.js'
-] as const;
-const REQUIRED_SERVER_DEP_PACKAGES = [
-  '@modelcontextprotocol/sdk',
-  'zod',
-  'zod-to-json-schema',
-  'ajv',
-  'ajv-formats'
-] as const;
-const REQUIRED_CLI_MODULES = [
+const BASE_CLI_MODULES = [
   'cli.js',
   'installer.js',
   'validation.js',
@@ -110,136 +91,15 @@ const REQUIRED_CLI_MODULES = [
   'package.json'
 ] as const;
 
-export function sha256Hex(content: string | Buffer): string {
-  return crypto.createHash('sha256').update(content).digest('hex');
-}
-
-export function atomicWriteFile(filePath: string, content: string | Buffer, mode?: number): void {
-  const dir = path.dirname(filePath);
-  fs.mkdirSync(dir, { recursive: true });
-  const tempName = `.${path.basename(filePath)}.tmp.${process.pid}.${crypto.randomBytes(6).toString('hex')}`;
-  const tempPath = path.join(dir, tempName);
-  try {
-    fs.writeFileSync(tempPath, content);
-    if (mode !== undefined) {
-      fs.chmodSync(tempPath, mode);
-    }
-    fs.renameSync(tempPath, filePath);
-  } catch (error) {
-    try {
-      if (fs.existsSync(tempPath)) {
-        fs.unlinkSync(tempPath);
-      }
-    } catch {}
-    throw error;
-  }
-}
-
-export function readJsonFile<T>(filePath: string): T {
-  const raw = fs.readFileSync(filePath, 'utf8');
-  try {
-    return JSON.parse(raw) as T;
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    throw new Error(`Invalid JSON in ${filePath}: ${detail}`);
-  }
-}
-
-export function isPathInside(parentDir: string, candidatePath: string): boolean {
-  const rel = path.relative(path.resolve(parentDir), path.resolve(candidatePath));
-  return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
-}
-
-export function findHardcodedMachinePaths(content: string): string[] {
-  const found = new Set<string>();
-  for (const pattern of HARDCODED_PATH_PATTERNS) {
-    for (const match of content.matchAll(pattern)) {
-      found.add(match[0]);
-    }
-  }
-  return [...found];
-}
-
-function unquoteYamlScalar(raw: string): string {
-  const trimmed = raw.trim();
-  if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
-    try {
-      return JSON.parse(trimmed) as string;
-    } catch {
-      return trimmed.slice(1, -1);
-    }
-  }
-  if (trimmed.length >= 2 && trimmed.startsWith("'") && trimmed.endsWith("'")) {
-    return trimmed.slice(1, -1).replaceAll("''", "'");
-  }
-  return trimmed;
-}
-
-function splitFrontmatter(content: string): { block?: string; body: string } {
-  const normalized = content.replace(/\r\n/g, '\n');
-  if (!normalized.startsWith('---\n')) {
-    return { body: normalized };
-  }
-  const endIndex = normalized.indexOf('\n---\n', 4);
-  if (endIndex >= 0) {
-    return {
-      block: normalized.slice(4, endIndex),
-      body: normalized.slice(endIndex + 5)
-    };
-  }
-  if (normalized.endsWith('\n---')) {
-    return {
-      block: normalized.slice(4, normalized.length - 4),
-      body: ''
-    };
-  }
-  return { body: normalized };
-}
-
-export function parseSkillFrontmatter(content: string): { name?: string; description?: string } {
-  const { block } = splitFrontmatter(content);
-  if (!block) {
-    return {};
-  }
-  const lines = block.split('\n');
-  const result: { name?: string; description?: string } = {};
-
-  for (let i = 0; i < lines.length; i += 1) {
-    const rawLine = lines[i] ?? '';
-    if (!rawLine || rawLine.startsWith(' ') || rawLine.startsWith('\t')) {
-      continue;
-    }
-    const colonIdx = rawLine.indexOf(':');
-    if (colonIdx <= 0) {
-      continue;
-    }
-    const key = rawLine.slice(0, colonIdx).trim();
-    const rawVal = rawLine.slice(colonIdx + 1).trim();
-    let value: string;
-    if (rawVal === '>' || rawVal === '>-' || rawVal === '|' || rawVal === '|-') {
-      const collected: string[] = [];
-      while (i + 1 < lines.length) {
-        const nextLine = lines[i + 1] ?? '';
-        if (nextLine.startsWith(' ') || nextLine.startsWith('\t') || nextLine.trim() === '') {
-          collected.push(nextLine.trim());
-          i += 1;
-        } else {
-          break;
-        }
-      }
-      value = collected.join(rawVal.startsWith('>') ? ' ' : '\n').trim();
-    } else {
-      value = unquoteYamlScalar(rawVal);
-    }
-
-    if (key === 'name' && value) {
-      result.name = value;
-    } else if (key === 'description' && value) {
-      result.description = value;
-    }
-  }
-  return result;
-}
+export {
+  atomicWriteFile,
+  extractLocalMarkdownLinks,
+  findHardcodedMachinePaths,
+  isPathInside,
+  parseSkillFrontmatter,
+  readJsonFile,
+  sha256Hex
+};
 
 export function parseAgentFrontmatter(content: string): ParsedAgentFrontmatter {
   const { block, body } = splitFrontmatter(content);
@@ -350,55 +210,8 @@ export function parseAgentFrontmatter(content: string): ParsedAgentFrontmatter {
   return parsed;
 }
 
-function stripMarkdownCodeBlocks(content: string): string {
-  const lines = content.replace(/\r\n/g, '\n').split('\n');
-  const output: string[] = [];
-  let inFence = false;
-  let fenceMarker = '';
-  for (const line of lines) {
-    const trimmed = line.trimStart();
-    if (!inFence) {
-      const openMatch = trimmed.match(/^(`{3,}|~{3,})/);
-      if (openMatch && openMatch[1]) {
-        inFence = true;
-        fenceMarker = openMatch[1][0] ?? '`';
-        continue;
-      }
-      output.push(line.replace(/`[^`\n]+`/g, ''));
-    } else {
-      const closePattern = fenceMarker === '~' ? /^~{3,}\s*$/ : /^`{3,}\s*$/;
-      if (closePattern.test(trimmed)) {
-        inFence = false;
-        fenceMarker = '';
-      }
-    }
-  }
-  return output.join('\n');
-}
-
-export function extractLocalMarkdownLinks(content: string): string[] {
-  const stripped = stripMarkdownCodeBlocks(content);
-  const links: string[] = [];
-  for (const match of stripped.matchAll(/!?\[[^\]]*\]\(([^)]+)\)/g)) {
-    const rawInside = (match[1] ?? '').trim();
-    if (!rawInside) {
-      continue;
-    }
-    let target = rawInside;
-    if (target.startsWith('<') && target.includes('>')) {
-      target = target.slice(1, target.indexOf('>')).trim();
-    } else {
-      const spaceIdx = target.search(/\s/);
-      if (spaceIdx > 0) {
-        target = target.slice(0, spaceIdx).trim();
-      }
-    }
-    const cleanTarget = target.split('#')[0]?.split('?')[0]?.trim() ?? '';
-    if (cleanTarget && !EXTERNAL_SCHEME_PATTERN.test(cleanTarget)) {
-      links.push(cleanTarget);
-    }
-  }
-  return links;
+function hasBundledMcpArgs({ rawArgs, args }: ResolvedMcpServerCommand): boolean {
+  return rawArgs.length === 1 && args.length === 1 && rawArgs[0] === MCP_SERVER_ENTRY;
 }
 
 export function resolveMcpServerCommand(pluginDir: string): ResolvedMcpServerCommand {
@@ -560,71 +373,6 @@ export function runAgyPluginValidate(
   }
 }
 
-function scanBundleTreeForUntrustedEntries(rootDir: string): string[] {
-  const errors: string[] = [];
-  const resolvedRoot = path.resolve(rootDir);
-  let rootStat: fs.Stats;
-  try {
-    rootStat = fs.lstatSync(resolvedRoot);
-  } catch (error) {
-    return [`Plugin bundle root is unreadable: ${error instanceof Error ? error.message : String(error)}`];
-  }
-  if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
-    return [`Plugin bundle root "${resolvedRoot}" is a symbolic link or not a directory`];
-  }
-  const realRoot = fs.realpathSync(resolvedRoot);
-  const walk = (dir: string): void => {
-    const entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
-    for (const entry of entries) {
-      const fullPath = path.join(dir, entry.name);
-      const relPath = path.relative(resolvedRoot, fullPath).split(path.sep).join('/');
-      if (entry.isSymbolicLink()) {
-        errors.push(`Untrusted symbolic link inside plugin bundle: ${relPath}`);
-        continue;
-      }
-      if (entry.isDirectory()) {
-        const realChild = fs.realpathSync(fullPath);
-        if (!isPathInside(realRoot, realChild)) {
-          errors.push(`Directory escapes plugin bundle root: ${relPath}`);
-          continue;
-        }
-        walk(fullPath);
-      } else if (entry.isFile()) {
-        const realChild = fs.realpathSync(fullPath);
-        if (!isPathInside(realRoot, realChild)) {
-          errors.push(`File escapes plugin bundle root: ${relPath}`);
-        }
-      } else {
-        errors.push(`Untrusted non-regular entry inside plugin bundle: ${relPath}`);
-      }
-    }
-  };
-  walk(resolvedRoot);
-  return errors;
-}
-
-function collectFilesRecursive(rootDir: string, predicate?: (fullPath: string) => boolean): string[] {
-  const files: string[] = [];
-  if (!fs.existsSync(rootDir)) {
-    return files;
-  }
-  const walk = (dir: string): void => {
-    const entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
-    for (const entry of entries) {
-      const fullPath = path.join(dir, entry.name);
-      if (entry.isDirectory()) {
-        walk(fullPath);
-      } else if (entry.isFile()) {
-        if (!predicate || predicate(fullPath)) {
-          files.push(fullPath);
-        }
-      }
-    }
-  };
-  walk(rootDir);
-  return files;
-}
-
 function isHttpsUrl(value: unknown): boolean {
   return typeof value === 'string' && value.startsWith('https://') && value.length > 'https://'.length;
 }
@@ -782,11 +530,8 @@ export function validateAntigravityBundle(
       if (resolved.command.trim() !== 'node') {
         mcpErrors.push(`command must be "node", found "${resolved.command}"`);
       }
-      if (
-        resolved.rawArgs.length !== 1 ||
-        resolved.rawArgs[0] !== '${PLUGIN_ROOT}/server/dist/cli.js'
-      ) {
-        mcpErrors.push('args must be strictly ["${PLUGIN_ROOT}/server/dist/cli.js"]');
+      if (!hasBundledMcpArgs(resolved)) {
+        mcpErrors.push(`args must be strictly ["${MCP_SERVER_ENTRY}"]`);
       }
       if (resolved.rawCwd !== '${PLUGIN_ROOT}') {
         mcpErrors.push('cwd must be "${PLUGIN_ROOT}"');
@@ -805,63 +550,16 @@ export function validateAntigravityBundle(
     }
   }
 
-  if (mcpServerCommand) {
-    const scriptArg = mcpServerCommand.args[0];
-    const runtimeErrors: string[] = [];
-    const realPluginDir = fs.realpathSync(resolvedPluginDir);
-    const checkTrustedRegularFile = (filePath: string, label: string, requireNonEmpty = true): void => {
-      let lstat: fs.Stats;
-      try {
-        lstat = fs.lstatSync(filePath);
-      } catch {
-        runtimeErrors.push(`Missing ${label}`);
-        return;
-      }
-      if (lstat.isSymbolicLink() || !lstat.isFile()) {
-        runtimeErrors.push(`Untrusted or non-regular ${label} (symbolic links are not permitted)`);
-        return;
-      }
-      if (requireNonEmpty && lstat.size === 0) {
-        runtimeErrors.push(`Empty ${label}`);
-        return;
-      }
-      const realFile = fs.realpathSync(filePath);
-      if (!isPathInside(realPluginDir, realFile)) {
-        runtimeErrors.push(`${label} escapes plugin root`);
-      }
-    };
-    if (!scriptArg) {
-      runtimeErrors.push('MCP server entrypoint missing: (none)');
-    } else if (!isPathInside(resolvedPluginDir, scriptArg)) {
-      runtimeErrors.push(`MCP server entrypoint escapes plugin root: ${scriptArg}`);
-    } else {
-      checkTrustedRegularFile(scriptArg, `MCP server entrypoint ${path.relative(resolvedPluginDir, scriptArg)}`);
-    }
-    const serverDistDir = path.join(resolvedPluginDir, 'server', 'dist');
-    const legacyBundle = /^0\.1\.[4-6]$/.test(version ?? '');
-    const serverModules = legacyBundle && !fs.lstatSync(path.join(serverDistDir, 'evidence.js'), { throwIfNoEntry: false })
-      ? REQUIRED_SERVER_DIST_MODULES.filter((name) => name !== 'evidence.js' && name !== 'mcp-apps.js' && name !== 'mcp-apps-assets.js')
-      : REQUIRED_SERVER_DIST_MODULES;
-    for (const modName of serverModules) {
-      checkTrustedRegularFile(path.join(serverDistDir, modName), `compiled MCP server module server/dist/${modName}`);
-    }
-    checkTrustedRegularFile(path.join(resolvedPluginDir, 'server', 'package.json'), 'bundled server/package.json');
-    for (const depName of REQUIRED_SERVER_DEP_PACKAGES) {
-      const depPkgPath = path.join(resolvedPluginDir, 'server', 'node_modules', ...depName.split('/'), 'package.json');
-      checkTrustedRegularFile(depPkgPath, `bundled runtime dependency ${depName}`);
-    }
-    if (runtimeErrors.length === 0) {
-      recordCheck(
-        'mcp-server',
-        true,
-        `Bundled stdio MCP runtime verified (${serverModules.length} compiled modules and ${REQUIRED_SERVER_DEP_PACKAGES.length} dependency roots at ${path.relative(resolvedPluginDir, scriptArg!)})`
-      );
-    } else {
-      recordCheck('mcp-server', false, runtimeErrors.join('; '));
-    }
-  } else {
-    recordCheck('mcp-server', false, 'Cannot verify MCP server runtime without valid mcp_config.json');
-  }
+  const serverRuntime = validateBundledServerRuntime({
+    resolvedPluginDir,
+    scriptArg: mcpServerCommand?.args.at(-1),
+    version,
+    treeIntegrityErrors,
+    configFileName: 'mcp_config.json',
+    checkName: 'mcp-server',
+    hasValidMcpConfig: Boolean(mcpServerCommand),
+    recordCheck
+  });
 
   const skillsDir = path.join(resolvedPluginDir, 'skills');
   if (!fs.existsSync(skillsDir) || !fs.statSync(skillsDir).isDirectory()) {
@@ -1254,47 +952,13 @@ export function validateAntigravityBundle(
   }
 
   const cliDir = path.join(resolvedPluginDir, 'cli');
-  const requiresBundledCli = version !== undefined && version !== '0.1.0' && version !== '0.1.1';
-  let cliDirStat: fs.Stats | undefined;
-  try {
-    cliDirStat = fs.lstatSync(cliDir);
-  } catch {}
-  if (cliDirStat) {
-    const cliErrors: string[] = [];
-    const realPluginDirForCli = fs.realpathSync(resolvedPluginDir);
-    if (cliDirStat.isSymbolicLink() || !cliDirStat.isDirectory()) {
-      cliErrors.push('cli/ must be a regular directory (symbolic links are not permitted)');
-    } else {
-      for (const cliMod of REQUIRED_CLI_MODULES) {
-        const modPath = path.join(cliDir, cliMod);
-        let modStat: fs.Stats;
-        try {
-          modStat = fs.lstatSync(modPath);
-        } catch {
-          cliErrors.push(`Missing bundled CLI file at cli/${cliMod}`);
-          continue;
-        }
-        if (modStat.isSymbolicLink() || !modStat.isFile()) {
-          cliErrors.push(`Untrusted or non-regular bundled CLI file at cli/${cliMod}`);
-          continue;
-        }
-        if (modStat.size === 0) {
-          cliErrors.push(`Empty bundled CLI file at cli/${cliMod}`);
-          continue;
-        }
-        if (!isPathInside(realPluginDirForCli, fs.realpathSync(modPath))) {
-          cliErrors.push(`Bundled CLI file cli/${cliMod} escapes plugin root`);
-        }
-      }
-    }
-    if (cliErrors.length === 0) {
-      recordCheck('bundle-cli', true, 'Standalone installer/doctor CLI verified at cli/cli.js');
-    } else {
-      recordCheck('bundle-cli', false, cliErrors.join('; '));
-    }
-  } else if (requiresBundledCli) {
-    recordCheck('bundle-cli', false, 'Missing standalone installer/doctor CLI directory at cli/');
-  }
+  validateBundledCliDir({
+    resolvedPluginDir,
+    version,
+    baseModules: BASE_CLI_MODULES,
+    expectsV2Cli: serverRuntime.expectsV2Cli,
+    recordCheck
+  });
 
   const portableScanFiles = [
     pluginJsonPath,
@@ -1350,169 +1014,14 @@ export function runMcpServerStartupCheck(
   pluginDir: string,
   mcpServerCommand: ResolvedMcpServerCommand
 ): DoctorCheck {
-  const resolvedPluginDir = path.resolve(pluginDir);
-  const expectedScriptArg = path.join(resolvedPluginDir, 'server', 'dist', 'cli.js');
-  if (
-    mcpServerCommand.command.trim() !== 'node' ||
-    mcpServerCommand.rawArgs.length !== 1 ||
-    mcpServerCommand.rawArgs[0] !== '${PLUGIN_ROOT}/server/dist/cli.js' ||
-    mcpServerCommand.rawCwd !== '${PLUGIN_ROOT}'
-  ) {
-    return {
-      name: 'mcp-server-startup',
-      passed: false,
-      detail: 'Refused to execute MCP startup probe: mcp_config.json command/args/cwd do not match strict bundled server contract'
-    };
-  }
-  const scriptArg = mcpServerCommand.args[0];
-  if (!scriptArg || path.resolve(scriptArg) !== expectedScriptArg || !isPathInside(resolvedPluginDir, scriptArg)) {
-    return {
-      name: 'mcp-server-startup',
-      passed: false,
-      detail: 'Refused to execute MCP startup probe outside verified plugin directory'
-    };
-  }
-  const treeErrors = scanBundleTreeForUntrustedEntries(resolvedPluginDir);
-  if (treeErrors.length > 0) {
-    return {
-      name: 'mcp-server-startup',
-      passed: false,
-      detail: `Refused to execute MCP startup probe: ${treeErrors[0]}`
-    };
-  }
-  try {
-    const scriptLstat = fs.lstatSync(scriptArg);
-    if (scriptLstat.isSymbolicLink() || !scriptLstat.isFile()) {
-      return {
-        name: 'mcp-server-startup',
-        passed: false,
-        detail: 'Refused to execute MCP startup probe: server entrypoint is a symbolic link or not a regular file'
-      };
-    }
-    const realPluginDir = fs.realpathSync(resolvedPluginDir);
-    const realScript = fs.realpathSync(scriptArg);
-    if (!isPathInside(realPluginDir, realScript)) {
-      return {
-        name: 'mcp-server-startup',
-        passed: false,
-        detail: 'Refused to execute MCP startup probe: resolved server entrypoint escapes verified plugin directory'
-      };
-    }
-  } catch (error) {
-    return {
-      name: 'mcp-server-startup',
-      passed: false,
-      detail: `Refused to execute MCP startup probe: ${error instanceof Error ? error.message : String(error)}`
-    };
-  }
-  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-agy-doctor-probe-'));
-  const tempData = path.join(tempRoot, 'data');
-  fs.mkdirSync(tempData, { recursive: true });
-  const rpcInput = [
-    JSON.stringify({
-      jsonrpc: '2.0',
-      id: 1,
-      method: 'initialize',
-      params: {
-        protocolVersion: '2025-11-25',
-        capabilities: {},
-        clientInfo: { name: 'secondnature-antigravity-doctor', version: '1.0.0' }
-      }
-    }),
-    JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
-    JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }),
-    JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'resources/list', params: {} })
-  ].join('\n') + '\n';
-
-  try {
-    const res = spawnSync(process.execPath, [scriptArg, '--data-dir', tempData], {
-      cwd: resolvedPluginDir,
-      input: rpcInput,
-      encoding: 'utf8',
-      timeout: 8000,
-      env: {
-        PATH: process.env.PATH ?? '',
-        HOME: tempRoot,
-        USERPROFILE: tempRoot,
-        PLUGIN_ROOT: resolvedPluginDir,
-        PLUGIN_DATA: tempData,
-        SECONDNATURE_DATA_DIR: tempData
-      }
-    });
-    if (res.error) {
-      return {
-        name: 'mcp-server-startup',
-        passed: false,
-        detail: `Isolated stdio MCP startup probe failed to launch: ${res.error.message}`
-      };
-    }
-    const lines = (res.stdout ?? '')
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter((line) => line.length > 0);
-    const byId = new Map<number, Record<string, unknown>>();
-    for (const line of lines) {
-      try {
-        const parsed = JSON.parse(line) as { id?: number; result?: Record<string, unknown> };
-        if (typeof parsed.id === 'number' && parsed.result) {
-          byId.set(parsed.id, parsed.result);
-        }
-      } catch {}
-    }
-    const initRes = byId.get(1) as { protocolVersion?: string; serverInfo?: { name?: string; version?: string } } | undefined;
-    const toolsRes = byId.get(2) as {
-      tools?: Array<{
-        name: string;
-        inputSchema?: Record<string, unknown>;
-        _meta?: { ui?: { resourceUri?: string } };
-      }>;
-    } | undefined;
-    const resourcesRes = byId.get(3) as {
-      resources?: Array<{ uri?: string; mimeType?: string }>;
-    } | undefined;
-    const resources = Array.isArray(resourcesRes?.resources) ? resourcesRes.resources : [];
-    const resourceCount = resources.length;
-    const oversizedTools = Array.isArray(toolsRes?.tools)
-      ? toolsRes.tools.filter((tool) => Buffer.byteLength(JSON.stringify(tool.inputSchema ?? {}), 'utf8') >= 4096)
-      : [];
-    const hasUiUri = (toolName: string, expectedUri: string): boolean =>
-      Boolean(
-        toolsRes?.tools?.some(
-          (tool) => tool.name === toolName && tool._meta?.ui?.resourceUri === expectedUri
-        )
-      );
-    const hasAppResource = (expectedUri: string): boolean =>
-      resources.some(
-        (res) => res.uri === expectedUri && res.mimeType === 'text/html;profile=mcp-app'
-      );
-    const uiContractOk =
-      hasUiUri('sn_proposal_create', 'ui://secondnature/proposal-review') &&
-      hasUiUri('sn_delivery_receipt', 'ui://secondnature/delivery-receipt') &&
-      hasAppResource('ui://secondnature/proposal-review') &&
-      hasAppResource('ui://secondnature/delivery-receipt');
-    if (
-      res.status !== 0 ||
-      initRes?.protocolVersion !== '2025-11-25' ||
-      initRes?.serverInfo?.name !== 'secondnature-core' ||
-      !Array.isArray(toolsRes?.tools) ||
-      toolsRes.tools.length !== 18 ||
-      oversizedTools.length > 0 ||
-      resourceCount !== 5 ||
-      !uiContractOk
-    ) {
-      const stderrSummary = (res.stderr ?? '').trim().split(/\r?\n/).slice(0, 3).join(' | ');
-      return {
-        name: 'mcp-server-startup',
-        passed: false,
-        detail: `Isolated stdio MCP startup probe failed (exit=${String(res.status)}, proto=${initRes?.protocolVersion ?? 'unknown'}, tools=${toolsRes?.tools?.length ?? 0}, oversized=${oversizedTools.length}, resources=${resourceCount}, uiOk=${String(uiContractOk)}${stderrSummary ? `, stderr=${stderrSummary}` : ''})`
-      };
-    }
-    return {
-      name: 'mcp-server-startup',
-      passed: true,
-      detail: `Isolated stdio MCP startup verified (${initRes.serverInfo.name}@${initRes.serverInfo.version ?? 'unknown'}, proto=${initRes.protocolVersion}, ${toolsRes.tools.length} tools, ${resourceCount} resources)`
-    };
-  } finally {
-    fs.rmSync(tempRoot, { recursive: true, force: true });
-  }
+  return probeBundledMcpServer({
+    pluginDir,
+    mcpServerCommand,
+    configFileName: 'mcp_config.json',
+    expectedEntryArg: MCP_SERVER_ENTRY,
+    tempPrefix: 'sn-agy-doctor-probe-',
+    clientName: 'secondnature-antigravity-doctor',
+    formatSuccessDetail: ({ serverName, serverVersion, protocolVersion, toolCount, resourceCount }) =>
+      `Isolated stdio MCP startup verified (${serverName}@${serverVersion}, proto=${protocolVersion}, ${toolCount} tools, ${resourceCount} resources)`
+  }).check;
 }

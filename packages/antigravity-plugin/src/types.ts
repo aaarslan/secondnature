@@ -26,6 +26,7 @@ export const PLUGIN_SUGGESTED_PROMPTS = [
   'Use Secondnature to review this project without editing it. Show me what could go wrong for a real user.'
 ] as const;
 
+export const MCP_SERVER_ENTRY = '${PLUGIN_ROOT}/server/dist/cli.js';
 export const MCP_SERVER_NAME = 'secondnature';
 export const INSTALL_RECORD_FILENAME = '.secondnature-install.json';
 export const MIN_NODE_MAJOR = 22;

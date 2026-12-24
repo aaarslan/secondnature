@@ -270,6 +270,18 @@ function fsyncParentDirPosix(dirPath: string): void {
   }
 }
 
+function writeAll(fd: number, content: string): void {
+  const bytes = Buffer.from(content, 'utf8');
+  let offset = 0;
+  while (offset < bytes.length) {
+    const written = fs.writeSync(fd, bytes, offset, bytes.length - offset);
+    if (written <= 0) {
+      throw new Error('File write made no progress.');
+    }
+    offset += written;
+  }
+}
+
 export function atomicWriteFile(
   filePath: string,
   content: string,
@@ -286,7 +298,7 @@ export function atomicWriteFile(
   let fd: number | undefined;
   try {
     fd = fs.openSync(tempPath, 'w', 0o600);
-    fs.writeSync(fd, content, 0, 'utf8');
+    writeAll(fd, content);
     if (durable) {
       fs.fsyncSync(fd);
     }
@@ -447,33 +459,50 @@ function sleepSync(ms: number): void {
   Atomics.wait(view, 0, 0, ms);
 }
 
+function initializeLock(fd: number, lockPath: string, metadata: LockMetadata): void {
+  let closed = false;
+  const closeOnce = (): void => {
+    if (closed) {
+      return;
+    }
+    closed = true;
+    fs.closeSync(fd);
+  };
+  try {
+    writeAll(fd, JSON.stringify(metadata));
+  } catch (error) {
+    let opened: fs.BigIntStats | undefined;
+    try {
+      opened = fs.fstatSync(fd, { bigint: true });
+    } catch {}
+    try {
+      closeOnce();
+    } catch {}
+    try {
+      if (opened && opened.ino !== 0n) {
+        const current = fs.lstatSync(lockPath, { bigint: true });
+        if (opened.dev === current.dev && opened.ino === current.ino) {
+          fs.unlinkSync(lockPath);
+        }
+      }
+    } catch {}
+    throw error;
+  } finally {
+    closeOnce();
+  }
+}
+
 export function withProjectLock<T>(paths: ProjectPaths, fn: () => T): T {
   assertPathsSafeBeforeWrite(paths);
   fs.mkdirSync(paths.projectDir, { recursive: true });
   const deadline = Date.now() + LOCK_TIMEOUT_MS;
   const ownerToken = crypto.randomUUID();
   const hostname = os.hostname();
-  let acquired = false;
 
   while (Date.now() < deadline) {
+    let fd: number;
     try {
-      const nowIso = new Date().toISOString();
-      const fd = fs.openSync(paths.lockPath, 'wx', 0o600);
-      fs.writeSync(
-        fd,
-        JSON.stringify({
-          ownerToken,
-          pid: process.pid,
-          hostname,
-          acquiredAt: nowIso,
-          heartbeatAt: nowIso
-        }),
-        0,
-        'utf8'
-      );
-      fs.closeSync(fd);
-      acquired = true;
-      break;
+      fd = fs.openSync(paths.lockPath, 'wx', 0o600);
     } catch (error) {
       const err = error as NodeJS.ErrnoException;
       if (err.code !== 'EEXIST') {
@@ -482,22 +511,29 @@ export function withProjectLock<T>(paths: ProjectPaths, fn: () => T): T {
       if (!tryClearStaleLock(paths.lockPath)) {
         sleepSync(LOCK_RETRY_MS);
       }
+      continue;
+    }
+
+    try {
+      const nowIso = new Date().toISOString();
+      initializeLock(fd, paths.lockPath, {
+        ownerToken,
+        pid: process.pid,
+        hostname,
+        acquiredAt: nowIso,
+        heartbeatAt: nowIso
+      });
+      return fn();
+    } finally {
+      releaseOwnedLock(paths.lockPath, ownerToken);
     }
   }
 
-  if (!acquired) {
-    throw new SecondnatureError(
-      'LOCK_TIMEOUT',
-      'Timed out waiting for exclusive Secondnature project state lock.',
-      { lockPath: paths.lockPath }
-    );
-  }
-
-  try {
-    return fn();
-  } finally {
-    releaseOwnedLock(paths.lockPath, ownerToken);
-  }
+  throw new SecondnatureError(
+    'LOCK_TIMEOUT',
+    'Timed out waiting for exclusive Secondnature project state lock.',
+    { lockPath: paths.lockPath }
+  );
 }
 
 export function renderBriefMarkdown(state: ProjectState): string {
@@ -838,13 +874,17 @@ export function saveProjectState(paths: ProjectPaths, state: ProjectState): void
       }
     }
   }
-  state.stateEpoch = expectedEpoch + 1;
-  state.updatedAt = new Date().toISOString();
-  atomicWriteFile(paths.tasksPath, `${JSON.stringify(state, null, 2)}\n`, { durable: true, fsyncDir: false });
-  writeDerivedViewIfChanged(paths.briefPath, renderBriefMarkdown(state));
-  writeDerivedViewIfChanged(paths.decisionsPath, renderDecisionsMarkdown(state));
-  writeDerivedViewIfChanged(paths.planPath, renderPlanMarkdown(state));
-  fsyncParentDirPosix(paths.projectDir);
+  const next = { ...state, stateEpoch: expectedEpoch + 1, updatedAt: new Date().toISOString() };
+  atomicWriteFile(paths.tasksPath, `${JSON.stringify(next, null, 2)}\n`, { durable: true, fsyncDir: false });
+  try {
+    state.stateEpoch = next.stateEpoch;
+    state.updatedAt = next.updatedAt;
+    writeDerivedViewIfChanged(paths.briefPath, renderBriefMarkdown(state));
+    writeDerivedViewIfChanged(paths.decisionsPath, renderDecisionsMarkdown(state));
+    writeDerivedViewIfChanged(paths.planPath, renderPlanMarkdown(state));
+  } finally {
+    fsyncParentDirPosix(paths.projectDir);
+  }
 }
 
 export function loadAcceptedRunRequests(paths: ProjectPaths): AcceptedRunRequestRecord[] {

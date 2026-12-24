@@ -8,6 +8,7 @@ import {
   AntigravityPluginManifest,
   BuildOptions,
   BuildResult,
+  MCP_SERVER_ENTRY,
   MCP_SERVER_NAME,
   MethodologyManifest,
   MethodologyRoleEntry,
@@ -24,17 +25,9 @@ import {
   PLUGIN_SUGGESTED_PROMPTS,
   SubagentRoleId
 } from './types.js';
-import { readJsonFile, validateAntigravityBundle } from './validation.js';
-
-const STDIO_RUNTIME_ROOT_PACKAGES = [
-  '@modelcontextprotocol/sdk',
-  'zod',
-  'zod-to-json-schema',
-  'ajv',
-  'ajv-formats'
-];
-
-const SKIPPED_DEP_DIRS = new Set(['test', 'tests', '__tests__', 'docs', '.github']);
+import { stageBundleCli as stageSharedBundleCli, stageCoreServer } from '#plugin-shared/bundle.js';
+import { copyDirectoryTree, measureDirectoryBytes, readJsonFile } from '#plugin-shared/fs.js';
+import { validateAntigravityBundle } from './validation.js';
 
 interface PackageJsonLite {
   name?: string;
@@ -466,147 +459,6 @@ function renderPluginReadme(version: string): string {
   ].join('\n') + '\n';
 }
 
-function resolveNodePackageDir(startDir: string, packageName: string): string {
-  let current = path.resolve(startDir);
-  for (let depth = 0; depth < 12; depth += 1) {
-    const candidate = path.join(current, 'node_modules', packageName);
-    if (fs.existsSync(path.join(candidate, 'package.json'))) {
-      return fs.realpathSync(candidate);
-    }
-    const parent = path.dirname(current);
-    if (parent === current) {
-      break;
-    }
-    current = parent;
-  }
-  throw new Error(`Unable to resolve runtime dependency "${packageName}" from ${startDir}`);
-}
-
-function copyFilteredPackage(sourceDir: string, targetDir: string, isMcpSdk: boolean): void {
-  const walk = (src: string, dst: string, relBase: string): void => {
-    fs.mkdirSync(dst, { recursive: true });
-    const entries = fs.readdirSync(src, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
-    for (const entry of entries) {
-      const srcPath = path.join(src, entry.name);
-      const dstPath = path.join(dst, entry.name);
-      const rel = relBase ? `${relBase}/${entry.name}` : entry.name;
-      if (entry.isDirectory()) {
-        if (SKIPPED_DEP_DIRS.has(entry.name)) {
-          continue;
-        }
-        if (isMcpSdk && (rel === 'dist/cjs' || rel === 'src')) {
-          continue;
-        }
-        walk(srcPath, dstPath, rel);
-      } else if (entry.isFile()) {
-        if (
-          entry.name.endsWith('.ts') ||
-          entry.name.endsWith('.d.mts') ||
-          entry.name.endsWith('.d.cts') ||
-          entry.name.endsWith('.map')
-        ) {
-          continue;
-        }
-        fs.copyFileSync(srcPath, dstPath);
-      }
-    }
-  };
-  walk(sourceDir, targetDir, '');
-}
-
-function stageCoreServer(coreDir: string, serverDir: string, version: string): string[] {
-  const coreDistDir = path.join(coreDir, 'dist');
-  const coreCliPath = path.join(coreDistDir, 'cli.js');
-  if (!fs.existsSync(coreCliPath)) {
-    throw new Error(
-      `Missing compiled secondnature-core entrypoint at ${coreCliPath}. Run "npm --workspace=@secondnature/core run build" first.`
-    );
-  }
-
-  const targetDistDir = path.join(serverDir, 'dist');
-  fs.mkdirSync(targetDistDir, { recursive: true });
-  for (const entry of fs.readdirSync(coreDistDir, { withFileTypes: true })) {
-    if (!entry.isFile() || !entry.name.endsWith('.js')) {
-      continue;
-    }
-    const src = path.join(coreDistDir, entry.name);
-    const dst = path.join(targetDistDir, entry.name);
-    fs.copyFileSync(src, dst);
-    if (entry.name === 'cli.js') {
-      fs.chmodSync(dst, 0o755);
-    }
-  }
-
-  const serverPackageJson = {
-    name: 'secondnature-core-runtime',
-    version,
-    private: true,
-    type: 'module'
-  };
-  fs.writeFileSync(
-    path.join(serverDir, 'package.json'),
-    `${JSON.stringify(serverPackageJson, null, 2)}\n`,
-    'utf8'
-  );
-
-  const queue: string[] = [...STDIO_RUNTIME_ROOT_PACKAGES];
-  const bundled = new Set<string>();
-  const targetNodeModules = path.join(serverDir, 'node_modules');
-  fs.mkdirSync(targetNodeModules, { recursive: true });
-
-  while (queue.length > 0) {
-    const pkgName = queue.shift();
-    if (!pkgName || bundled.has(pkgName)) {
-      continue;
-    }
-    const resolvedDir = resolveNodePackageDir(coreDir, pkgName);
-    bundled.add(pkgName);
-    const destDir = path.join(targetNodeModules, pkgName);
-    copyFilteredPackage(resolvedDir, destDir, pkgName === '@modelcontextprotocol/sdk');
-
-    if (pkgName !== '@modelcontextprotocol/sdk') {
-      const pkgMeta = readJsonFile<PackageJsonLite>(path.join(resolvedDir, 'package.json'));
-      for (const depName of Object.keys(pkgMeta.dependencies ?? {})) {
-        if (!bundled.has(depName)) {
-          queue.push(depName);
-        }
-      }
-    }
-  }
-
-  return [...bundled].sort();
-}
-
-function copyDirectoryTree(srcDir: string, dstDir: string): void {
-  fs.mkdirSync(dstDir, { recursive: true });
-  const entries = fs.readdirSync(srcDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
-  for (const entry of entries) {
-    const srcPath = path.join(srcDir, entry.name);
-    const dstPath = path.join(dstDir, entry.name);
-    if (entry.isDirectory()) {
-      copyDirectoryTree(srcPath, dstPath);
-    } else if (entry.isFile()) {
-      fs.copyFileSync(srcPath, dstPath);
-    }
-  }
-}
-
-function measureDirectoryBytes(rootDir: string): number {
-  let total = 0;
-  const walk = (dir: string): void => {
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      const fullPath = path.join(dir, entry.name);
-      if (entry.isDirectory()) {
-        walk(fullPath);
-      } else if (entry.isFile()) {
-        total += fs.statSync(fullPath).size;
-      }
-    }
-  };
-  walk(rootDir);
-  return total;
-}
-
 function stagePluginLogo(assetsDir: string, stagedPluginDir: string): void {
   const srcPath = path.join(assetsDir, 'secondnature-icon.svg');
   if (!fs.existsSync(srcPath) || !fs.statSync(srcPath).isFile()) {
@@ -642,7 +494,7 @@ function createAntigravityMcpConfig(): AntigravityMcpConfigFile {
     mcpServers: {
       [MCP_SERVER_NAME]: {
         command: 'node',
-        args: ['${PLUGIN_ROOT}/server/dist/cli.js'],
+        args: [MCP_SERVER_ENTRY],
         cwd: '${PLUGIN_ROOT}'
       }
     }
@@ -650,32 +502,15 @@ function createAntigravityMcpConfig(): AntigravityMcpConfigFile {
 }
 
 function stageBundleCli(packageRoot: string, stagedPluginDir: string, version: string): void {
-  const distDir = path.join(packageRoot, 'dist');
-  const cliTargetDir = path.join(stagedPluginDir, 'cli');
-  fs.mkdirSync(cliTargetDir, { recursive: true });
-  const requiredModules = ['cli.js', 'installer.js', 'validation.js', 'types.js', 'bundle.js', 'index.js'];
-  for (const filename of requiredModules) {
-    const src = path.join(distDir, filename);
-    if (!fs.existsSync(src) || !fs.statSync(src).isFile()) {
-      throw new Error(
-        `Missing compiled Antigravity CLI module at ${src}. Run "npm --workspace=@secondnature/antigravity-plugin run build" first.`
-      );
-    }
-    const dst = path.join(cliTargetDir, filename);
-    fs.copyFileSync(src, dst);
-    fs.chmodSync(dst, filename === 'cli.js' ? 0o755 : 0o644);
-  }
-  const cliPackageJson = {
-    name: 'secondnature-antigravity-cli',
+  stageSharedBundleCli({
+    packageRoot,
+    stagedPluginDir,
     version,
-    private: true,
-    type: 'module'
-  };
-  fs.writeFileSync(
-    path.join(cliTargetDir, 'package.json'),
-    `${JSON.stringify(cliPackageJson, null, 2)}\n`,
-    'utf8'
-  );
+    cliPackageName: 'secondnature-antigravity-cli',
+    workspaceName: '@secondnature/antigravity-plugin',
+    hostLabel: 'Antigravity',
+    requiredModules: ['cli.js', 'installer.js', 'validation.js', 'types.js', 'bundle.js', 'index.js']
+  });
 }
 
 export function buildAntigravityBundle(options: BuildOptions = {}): BuildResult {

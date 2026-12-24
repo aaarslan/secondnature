@@ -2,6 +2,18 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {
+  assertCreatableDirectoryPath,
+  isRegularDirectoryNoFollow,
+  readJsonFile,
+  removeEmptyDirectoryIfUnused
+} from '#plugin-shared/fs.js';
+import {
+  DirectoryInspection as SharedDirectoryInspection,
+  executeTransactionalPluginSwap,
+  findLeftoverRecoveryPaths as findSharedLeftoverRecoveryPaths,
+  inspectExistingPluginDir as inspectSharedPluginDir
+} from '#plugin-shared/install.js';
 import { getDefaultBundlePluginDir } from './bundle.js';
 import {
   DoctorCheck,
@@ -14,16 +26,12 @@ import {
   InstallResult,
   PLUGIN_DISPLAY_NAME,
   PLUGIN_NAME,
-  PLUGIN_SCHEMA_URL,
   UninstallOptions,
   UninstallResult,
   UpgradeOptions,
   UpgradeResult
 } from './types.js';
 import {
-  atomicWriteFile,
-  isPathInside,
-  readJsonFile,
   runMcpServerStartupCheck,
   validateAntigravityBundle
 } from './validation.js';
@@ -37,25 +45,35 @@ export interface AntigravityInstallLayout {
   customizationLink: string;
 }
 
-type DirectoryOwnershipKind =
-  | 'absent'
-  | 'symlink'
-  | 'non_directory'
-  | 'secondnature_antigravity'
-  | 'secondnature_codex'
-  | 'foreign_plugin'
-  | 'foreign_record'
-  | 'malformed_record'
-  | 'conflict'
-  | 'unknown_directory';
+type DirectoryInspection = SharedDirectoryInspection<InstallRecord>;
 
-interface DirectoryInspection {
-  kind: DirectoryOwnershipKind;
-  path: string;
-  detail: string;
-  owner?: string;
-  record?: InstallRecord;
-  version?: string;
+function inspectExistingPluginDir(dirPath: string): DirectoryInspection {
+  return inspectSharedPluginDir<InstallRecord>(dirPath, {
+    expectedHost: 'antigravity',
+    pluginName: PLUGIN_NAME,
+    installRecordFilename: INSTALL_RECORD_FILENAME
+  });
+}
+
+function findLeftoverRecoveryPaths(parentDirs: string[]): string[] {
+  return findSharedLeftoverRecoveryPaths(parentDirs, PLUGIN_NAME);
+}
+
+function replacePluginDirectoryAtomically(
+  sourceBundleDir: string,
+  targetPluginDir: string,
+  record: InstallRecord,
+  onAfterSwap?: () => void
+): void {
+  executeTransactionalPluginSwap({
+    sourceBundleDir,
+    targetPluginDir,
+    pluginName: PLUGIN_NAME,
+    installRecordFilename: INSTALL_RECORD_FILENAME,
+    warningPrefix: 'secondnature-antigravity',
+    initialRecord: record,
+    onAfterSwap: onAfterSwap ? () => onAfterSwap() : undefined
+  });
 }
 
 export function formatCustomizationLink(pluginDir: string): {
@@ -105,313 +123,6 @@ export function resolveInstallLayout(
   };
 }
 
-function isRegularFileNoFollow(filePath: string): boolean {
-  try {
-    const stat = fs.lstatSync(filePath);
-    return stat.isFile() && !stat.isSymbolicLink();
-  } catch {
-    return false;
-  }
-}
-
-function isRegularDirectoryNoFollow(dirPath: string): boolean {
-  try {
-    const stat = fs.lstatSync(dirPath);
-    return stat.isDirectory() && !stat.isSymbolicLink();
-  } catch {
-    return false;
-  }
-}
-
-function tryReadJsonObject(filePath: string): { ok: true; value: Record<string, unknown> } | { ok: false; detail: string } {
-  try {
-    const raw = fs.readFileSync(filePath, 'utf8');
-    const parsed = JSON.parse(raw) as unknown;
-    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-      return { ok: false, detail: `${path.basename(filePath)} must contain a JSON object` };
-    }
-    return { ok: true, value: parsed as Record<string, unknown> };
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    return { ok: false, detail: `Invalid JSON in ${filePath}: ${detail}` };
-  }
-}
-
-function inspectExistingPluginDir(dirPath: string): DirectoryInspection {
-  let lstat: fs.Stats;
-  try {
-    lstat = fs.lstatSync(dirPath);
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === 'ENOENT') {
-      return { kind: 'absent', path: dirPath, detail: `Directory does not exist at ${dirPath}` };
-    }
-    throw error;
-  }
-
-  if (lstat.isSymbolicLink()) {
-    return {
-      kind: 'symlink',
-      path: dirPath,
-      detail: `${dirPath} is a symbolic link; refusing to follow, overwrite, or delete it`
-    };
-  }
-  if (!lstat.isDirectory()) {
-    return {
-      kind: 'non_directory',
-      path: dirPath,
-      detail: `${dirPath} already exists and is not a directory`
-    };
-  }
-
-  const recordPath = path.join(dirPath, INSTALL_RECORD_FILENAME);
-  let parsedRecord: InstallRecord | undefined;
-  let recordHost: 'antigravity' | 'codex' | undefined;
-  let recordExists = false;
-
-  try {
-    const recStat = fs.lstatSync(recordPath);
-    recordExists = true;
-    if (recStat.isSymbolicLink() || !recStat.isFile()) {
-      return {
-        kind: 'malformed_record',
-        path: dirPath,
-        detail: `${INSTALL_RECORD_FILENAME} at ${recordPath} is not a regular file`
-      };
-    }
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-      throw error;
-    }
-  }
-
-  if (recordExists) {
-    const recJson = tryReadJsonObject(recordPath);
-    if (!recJson.ok) {
-      return {
-        kind: 'malformed_record',
-        path: dirPath,
-        detail: `${INSTALL_RECORD_FILENAME} at ${recordPath} is malformed (${recJson.detail})`
-      };
-    }
-    const raw = recJson.value;
-    if (typeof raw.pluginName !== 'string' || !raw.pluginName.trim()) {
-      return {
-        kind: 'malformed_record',
-        path: dirPath,
-        detail: `${INSTALL_RECORD_FILENAME} at ${recordPath} is missing a valid pluginName`
-      };
-    }
-    if (raw.pluginName !== PLUGIN_NAME) {
-      return {
-        kind: 'foreign_record',
-        path: dirPath,
-        owner: raw.pluginName,
-        detail: `${INSTALL_RECORD_FILENAME} at ${recordPath} belongs to plugin "${raw.pluginName}"`
-      };
-    }
-    if (typeof raw.version !== 'string' || !raw.version.trim()) {
-      return {
-        kind: 'malformed_record',
-        path: dirPath,
-        detail: `${INSTALL_RECORD_FILENAME} at ${recordPath} is missing a valid version`
-      };
-    }
-
-    if (raw.host !== undefined) {
-      if (raw.host === 'antigravity' && (raw.mode === 'global' || raw.mode === 'workspace')) {
-        recordHost = 'antigravity';
-      } else if (raw.host === 'codex' && (raw.mode === 'personal' || raw.mode === 'repo')) {
-        recordHost = 'codex';
-      } else {
-        return {
-          kind: 'malformed_record',
-          path: dirPath,
-          detail: `${INSTALL_RECORD_FILENAME} at ${recordPath} has unrecognized host/mode combination`
-        };
-      }
-    } else if (
-      (raw.mode === 'global' || raw.mode === 'workspace') &&
-      typeof raw.pluginsDir === 'string' &&
-      raw.pluginsDir.trim()
-    ) {
-      recordHost = 'antigravity';
-    } else if (
-      (raw.mode === 'personal' || raw.mode === 'repo') &&
-      typeof raw.marketplaceName === 'string' &&
-      raw.marketplaceName.trim()
-    ) {
-      recordHost = 'codex';
-    } else {
-      return {
-        kind: 'malformed_record',
-        path: dirPath,
-        detail: `${INSTALL_RECORD_FILENAME} at ${recordPath} is missing host/mode ownership metadata`
-      };
-    }
-
-    if (recordHost === 'antigravity') {
-      parsedRecord = raw as unknown as InstallRecord;
-    }
-  }
-
-  const rootManifestPath = path.join(dirPath, 'plugin.json');
-  const compatManifestPath = path.join(dirPath, '.codex-plugin', 'plugin.json');
-
-  let manifestName: string | undefined;
-  let manifestVersion: string | undefined;
-  let manifestSchema: string | undefined;
-  let hasOpenAiExtension = false;
-  let manifestMalformed = false;
-
-  if (isRegularFileNoFollow(rootManifestPath)) {
-    const res = tryReadJsonObject(rootManifestPath);
-    if (res.ok) {
-      manifestName = typeof res.value.name === 'string' ? res.value.name.trim() : undefined;
-      manifestVersion = typeof res.value.version === 'string' ? res.value.version.trim() : undefined;
-      manifestSchema = typeof res.value.$schema === 'string' ? res.value.$schema.trim() : undefined;
-      const ext = res.value.extensions;
-      hasOpenAiExtension =
-        typeof ext === 'object' && ext !== null && !Array.isArray(ext) && 'com.openai' in ext;
-    } else {
-      manifestMalformed = true;
-    }
-  }
-
-  let compatName: string | undefined;
-  let compatVersion: string | undefined;
-  if (isRegularFileNoFollow(compatManifestPath)) {
-    const res = tryReadJsonObject(compatManifestPath);
-    if (res.ok) {
-      compatName = typeof res.value.name === 'string' ? res.value.name.trim() : undefined;
-      compatVersion = typeof res.value.version === 'string' ? res.value.version.trim() : undefined;
-    } else {
-      manifestMalformed = true;
-    }
-  }
-
-  if (manifestName && manifestName !== PLUGIN_NAME) {
-    return {
-      kind: 'foreign_plugin',
-      path: dirPath,
-      owner: manifestName,
-      detail: `${dirPath} contains a third-party plugin ("${manifestName}")`
-    };
-  }
-  if (compatName && compatName !== PLUGIN_NAME) {
-    return {
-      kind: 'foreign_plugin',
-      path: dirPath,
-      owner: compatName,
-      detail: `${dirPath} contains a third-party plugin ("${compatName}")`
-    };
-  }
-
-  const hasMcpJson = isRegularFileNoFollow(path.join(dirPath, 'mcp.json'));
-  const hasMcpConfigJson = isRegularFileNoFollow(path.join(dirPath, 'mcp_config.json'));
-  const hasCompatManifest = isRegularFileNoFollow(compatManifestPath);
-  const hasAgentsDir = isRegularDirectoryNoFollow(path.join(dirPath, 'agents'));
-  const hasRulesFile = isRegularFileNoFollow(path.join(dirPath, 'rules', 'AGENTS.md'));
-  const hasCoreServer = isRegularFileNoFollow(path.join(dirPath, 'server', 'dist', 'cli.js'));
-  const hasPrimarySkill = isRegularFileNoFollow(path.join(dirPath, 'skills', PLUGIN_NAME, 'SKILL.md'));
-
-  const hasAntigravityMarkers =
-    manifestName === PLUGIN_NAME &&
-    (hasMcpConfigJson || (hasAgentsDir && hasRulesFile) || manifestSchema === PLUGIN_SCHEMA_URL);
-  const hasCodexMarkers =
-    (manifestName === PLUGIN_NAME || compatName === PLUGIN_NAME) &&
-    (hasMcpJson || hasCompatManifest || hasOpenAiExtension);
-
-  if (hasAntigravityMarkers && hasCodexMarkers) {
-    return {
-      kind: 'conflict',
-      path: dirPath,
-      detail: `${dirPath} mixes Antigravity and Codex Secondnature plugin files`
-    };
-  }
-
-  if (hasCodexMarkers) {
-    if (recordHost === 'antigravity') {
-      return {
-        kind: 'conflict',
-        path: dirPath,
-        owner: 'Secondnature for Codex',
-        detail: `${dirPath} contains Secondnature for Codex files, but ${INSTALL_RECORD_FILENAME} claims Antigravity`
-      };
-    }
-    return {
-      kind: 'secondnature_codex',
-      path: dirPath,
-      owner: 'Secondnature for Codex',
-      version: manifestVersion ?? compatVersion,
-      detail: `${dirPath} belongs to Secondnature for Codex`
-    };
-  }
-
-  if (hasAntigravityMarkers) {
-    if (recordHost === 'codex') {
-      return {
-        kind: 'conflict',
-        path: dirPath,
-        owner: 'Secondnature for Antigravity',
-        detail: `${dirPath} contains Secondnature for Antigravity files, but ${INSTALL_RECORD_FILENAME} claims Codex`
-      };
-    }
-    const structurallyVerified =
-      manifestName === PLUGIN_NAME &&
-      hasMcpConfigJson &&
-      hasCoreServer &&
-      hasPrimarySkill &&
-      !hasMcpJson;
-    if (!parsedRecord && !structurallyVerified) {
-      return {
-        kind: 'conflict',
-        path: dirPath,
-        detail: `${dirPath} lacks a valid ${INSTALL_RECORD_FILENAME} and does not match a complete Secondnature for Antigravity bundle`
-      };
-    }
-    return {
-      kind: 'secondnature_antigravity',
-      path: dirPath,
-      owner: 'Secondnature for Antigravity',
-      record: parsedRecord,
-      version: parsedRecord?.version ?? manifestVersion,
-      detail: `${dirPath} is owned by Secondnature for Antigravity`
-    };
-  }
-
-  if (recordHost === 'codex') {
-    return {
-      kind: 'secondnature_codex',
-      path: dirPath,
-      owner: 'Secondnature for Codex',
-      detail: `${dirPath} has a Codex install record`
-    };
-  }
-
-  if (recordHost === 'antigravity') {
-    return {
-      kind: 'conflict',
-      path: dirPath,
-      detail: `${dirPath} has ${INSTALL_RECORD_FILENAME} for Antigravity, but expected Secondnature plugin files are missing`
-    };
-  }
-
-  if (hasMcpConfigJson || hasMcpJson || manifestMalformed) {
-    return {
-      kind: 'foreign_plugin',
-      path: dirPath,
-      detail: `${dirPath} contains an unrecognized or non-Secondnature plugin directory`
-    };
-  }
-
-  return {
-    kind: 'unknown_directory',
-    path: dirPath,
-    detail: `${dirPath} already exists and is not a verified Secondnature for Antigravity installation`
-  };
-}
-
 function getSystemBoundaryRoots(): Set<string> {
   const roots = new Set<string>([path.parse(path.resolve('/')).root]);
   for (const candidate of [os.tmpdir(), os.homedir()]) {
@@ -433,54 +144,6 @@ function getSystemBoundaryRoots(): Set<string> {
     roots.add('/private/etc');
   }
   return roots;
-}
-
-function assertCreatableDirectoryPath(dirPath: string, stopAtDir: string, label: string): void {
-  const resolvedStop = path.resolve(stopAtDir);
-  const resolvedDir = path.resolve(dirPath);
-  if (resolvedDir !== resolvedStop) {
-    if (!isPathInside(resolvedStop, resolvedDir)) {
-      throw new Error(`Refusing to proceed: ${label} path "${resolvedDir}" is outside expected root "${resolvedStop}".`);
-    }
-    let stopStat: fs.Stats | undefined;
-    try {
-      stopStat = fs.statSync(resolvedStop);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-        throw error;
-      }
-    }
-    if (stopStat && !stopStat.isDirectory()) {
-      throw new Error(`Refusing to proceed: target root "${resolvedStop}" already exists and is not a directory.`);
-    }
-  }
-  const chain: string[] = [];
-  let cursor = resolvedDir;
-  while (cursor !== resolvedStop) {
-    chain.unshift(cursor);
-    const parent = path.dirname(cursor);
-    if (parent === cursor) {
-      break;
-    }
-    cursor = parent;
-  }
-  for (const segment of chain) {
-    let lstat: fs.Stats;
-    try {
-      lstat = fs.lstatSync(segment);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-        continue;
-      }
-      throw error;
-    }
-    if (lstat.isSymbolicLink()) {
-      throw new Error(`Refusing to proceed: ${label} path "${segment}" is a symbolic link.`);
-    }
-    if (!lstat.isDirectory()) {
-      throw new Error(`Refusing to proceed: ${label} path "${segment}" already exists and is not a directory.`);
-    }
-  }
 }
 
 function assertSafePluginsDir(layout: AntigravityInstallLayout, explicitPluginsDir: boolean): void {
@@ -545,22 +208,6 @@ function formatOwnershipRejection(
   return `Refusing to ${action} Secondnature for Antigravity at ${inspection.path}: ${inspection.detail}. Choose a separate --plugins-dir or --target-dir, or inspect the existing path manually.`;
 }
 
-function findLeftoverRecoveryPaths(parentDirs: string[]): string[] {
-  const found = new Set<string>();
-  const uniqueParents = [...new Set(parentDirs.map((d) => path.resolve(d)))];
-  for (const parentDir of uniqueParents) {
-    if (!isRegularDirectoryNoFollow(parentDir)) {
-      continue;
-    }
-    for (const name of fs.readdirSync(parentDir)) {
-      if (name.startsWith(`.${PLUGIN_NAME}-staging-`) || name.startsWith(`.${PLUGIN_NAME}-backup-`)) {
-        found.add(path.join(parentDir, name));
-      }
-    }
-  }
-  return [...found].sort();
-}
-
 function listOtherPlugins(pluginsDir: string): string[] {
   if (!isRegularDirectoryNoFollow(pluginsDir)) {
     return [];
@@ -576,158 +223,6 @@ function listOtherPlugins(pluginsDir: string): string[] {
     names.push(entry.name);
   }
   return names.sort();
-}
-
-function copyDirectoryPreservingPermissions(srcDir: string, dstDir: string): void {
-  fs.mkdirSync(dstDir, { recursive: true });
-  const entries = fs.readdirSync(srcDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
-  for (const entry of entries) {
-    if (entry.name === INSTALL_RECORD_FILENAME) {
-      continue;
-    }
-    const srcPath = path.join(srcDir, entry.name);
-    const dstPath = path.join(dstDir, entry.name);
-    if (entry.isSymbolicLink()) {
-      throw new Error(`Refusing to copy symbolic link inside plugin bundle: ${srcPath}`);
-    }
-    if (entry.isDirectory()) {
-      copyDirectoryPreservingPermissions(srcPath, dstPath);
-    } else if (entry.isFile()) {
-      fs.copyFileSync(srcPath, dstPath);
-      const stat = fs.statSync(srcPath);
-      fs.chmodSync(dstPath, stat.mode & 0o777);
-    }
-  }
-}
-
-function writeInstallRecord(pluginDir: string, record: InstallRecord): void {
-  atomicWriteFile(
-    path.join(pluginDir, INSTALL_RECORD_FILENAME),
-    `${JSON.stringify(record, null, 2)}\n`
-  );
-}
-
-function assertNonOverlappingSourceAndTarget(sourceBundleDir: string, targetPluginDir: string): void {
-  const resolvedSource = path.resolve(sourceBundleDir);
-  const resolvedTarget = path.resolve(targetPluginDir);
-  if (resolvedSource === resolvedTarget) {
-    throw new Error(
-      `Source bundle directory and install target are identical: ${resolvedTarget}. Run from a separate extracted bundle or pass --bundle-dir <path>.`
-    );
-  }
-  const realSource = fs.realpathSync(resolvedSource);
-  if (fs.existsSync(resolvedTarget)) {
-    const realTarget = fs.realpathSync(resolvedTarget);
-    if (
-      realSource === realTarget ||
-      isPathInside(realSource, realTarget) ||
-      isPathInside(realTarget, realSource)
-    ) {
-      throw new Error(
-        `Source bundle directory (${resolvedSource}) overlaps install target (${resolvedTarget}). Pass a separate --bundle-dir.`
-      );
-    }
-  } else {
-    const parentDir = path.dirname(resolvedTarget);
-    if (fs.existsSync(parentDir)) {
-      const realParentTarget = path.join(fs.realpathSync(parentDir), path.basename(resolvedTarget));
-      if (isPathInside(realSource, realParentTarget) || isPathInside(realParentTarget, realSource)) {
-        throw new Error(
-          `Source bundle directory (${resolvedSource}) overlaps install target (${resolvedTarget}). Pass a separate --bundle-dir.`
-        );
-      }
-    }
-  }
-}
-
-function replacePluginDirectoryAtomically(
-  sourceBundleDir: string,
-  targetPluginDir: string,
-  record: InstallRecord,
-  onAfterSwap?: () => void
-): void {
-  const resolvedSource = path.resolve(sourceBundleDir);
-  const resolvedTarget = path.resolve(targetPluginDir);
-  assertNonOverlappingSourceAndTarget(resolvedSource, resolvedTarget);
-
-  const parentDir = path.dirname(resolvedTarget);
-  const createdDirs: string[] = [];
-  let cursor = parentDir;
-  while (!fs.existsSync(cursor)) {
-    createdDirs.unshift(cursor);
-    const nextParent = path.dirname(cursor);
-    if (nextParent === cursor) {
-      break;
-    }
-    cursor = nextParent;
-  }
-  if (createdDirs.length > 0) {
-    fs.mkdirSync(parentDir, { recursive: true });
-  }
-
-  const suffix = `${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
-  const stagingDir = path.join(parentDir, `.${PLUGIN_NAME}-staging-${suffix}`);
-  const backupDir = path.join(parentDir, `.${PLUGIN_NAME}-backup-${suffix}`);
-  let movedExistingToBackup = false;
-  let swappedStagingIntoTarget = false;
-
-  try {
-    copyDirectoryPreservingPermissions(resolvedSource, stagingDir);
-    writeInstallRecord(stagingDir, record);
-    if (fs.existsSync(resolvedTarget)) {
-      fs.renameSync(resolvedTarget, backupDir);
-      movedExistingToBackup = true;
-    }
-    fs.renameSync(stagingDir, resolvedTarget);
-    swappedStagingIntoTarget = true;
-    if (onAfterSwap) {
-      onAfterSwap();
-    }
-  } catch (error) {
-    if (swappedStagingIntoTarget) {
-      try {
-        fs.rmSync(resolvedTarget, { recursive: true, force: true });
-      } catch {}
-    }
-    if (movedExistingToBackup && !fs.existsSync(resolvedTarget) && fs.existsSync(backupDir)) {
-      try {
-        fs.renameSync(backupDir, resolvedTarget);
-      } catch {}
-    }
-    try {
-      fs.rmSync(stagingDir, { recursive: true, force: true });
-    } catch {}
-    for (const dir of [...createdDirs].reverse()) {
-      removeEmptyDirectoryIfUnused(dir);
-    }
-    throw error;
-  } finally {
-    try {
-      fs.rmSync(stagingDir, { recursive: true, force: true });
-    } catch {}
-  }
-
-  if (movedExistingToBackup) {
-    try {
-      fs.rmSync(backupDir, { recursive: true, force: true });
-    } catch {
-      process.stderr.write(
-        `secondnature-antigravity warning: install/upgrade succeeded, but temporary backup could not be removed automatically; remove manually: ${backupDir}\n`
-      );
-    }
-  }
-}
-
-function removeEmptyDirectoryIfUnused(dirPath: string): void {
-  if (!isRegularDirectoryNoFollow(dirPath)) {
-    return;
-  }
-  try {
-    const entries = fs.readdirSync(dirPath);
-    if (entries.length === 0) {
-      fs.rmdirSync(dirPath);
-    }
-  } catch {}
 }
 
 export function installAntigravityPlugin(options: InstallOptions): InstallResult {

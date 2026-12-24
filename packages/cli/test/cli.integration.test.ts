@@ -1,25 +1,39 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, it } from 'node:test';
-import { detectEnvironment, parseUnifiedCliArgs, setupGuidance, UnifiedActionReport } from '../src/index.js';
+import { describe, it, TestContext } from 'node:test';
+import { pathToFileURL } from 'node:url';
+import { detectEnvironment, parseUnifiedCliArgs, resolveHostBundleDir, UnifiedActionReport } from '../src/index.js';
 
 const RUNNER = process.platform === 'win32' ? 'npx.cmd' : 'npx';
 const CLI_BIN = path.resolve(import.meta.dirname, '../../dist/cli.js');
 const REPO_ROOT = path.resolve(import.meta.dirname, '../../../..');
 
+function packagedCli(t: TestContext): string {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sn-cli-package-')));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.copyFileSync(path.join(REPO_ROOT, 'packages', 'cli', 'package.json'), path.join(dir, 'package.json'));
+  fs.cpSync(path.dirname(CLI_BIN), path.join(dir, 'dist'), { recursive: true });
+  fs.mkdirSync(path.join(dir, 'bundles'));
+  for (const host of ['codex', 'antigravity'] as const) {
+    fs.symlinkSync(resolveHostBundleDir(host), path.join(dir, 'bundles', host), 'junction');
+  }
+  return path.join(dir, 'dist', 'cli.js');
+}
+
 function runCliSubprocess(
   args: string[],
-  envOverrides: Record<string, string>
+  envOverrides: Record<string, string>,
+  bin = CLI_BIN
 ): { status: number; stdout: string; stderr: string } {
   const env: NodeJS.ProcessEnv = {
     PATH: process.env.PATH ?? '',
     ...envOverrides
   };
   try {
-    const stdout = execFileSync(process.execPath, [CLI_BIN, ...args], {
+    const stdout = execFileSync(process.execPath, [bin, ...args], {
       encoding: 'utf8',
       env,
       stdio: ['ignore', 'pipe', 'pipe']
@@ -40,6 +54,51 @@ const { version: CLI_PKG_VERSION } = JSON.parse(
 ) as { version: string };
 
 describe('@secondnature/cli unified installer', () => {
+  it('keeps the last staged CLI bundles when either plugin fails its leak scan', (t) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-cli-stage-'));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const scripts = path.join(root, 'scripts');
+    fs.mkdirSync(scripts);
+    for (const name of ['stage-cli.mjs', 'plugin-packaging.mjs']) {
+      fs.copyFileSync(path.join(REPO_ROOT, 'scripts', name), path.join(scripts, name));
+    }
+    const staged = path.join(root, 'packages', 'cli', 'bundles');
+    fs.mkdirSync(staged, { recursive: true });
+    fs.writeFileSync(path.join(staged, 'existing'), 'previous');
+    fs.writeFileSync(path.join(root, 'LICENSE'), 'fixture');
+    for (const host of ['codex', 'antigravity']) {
+      const source = path.join(root, 'packages', host + '-plugin', 'dist', 'bundle', 'secondnature');
+      fs.mkdirSync(source, { recursive: true });
+      fs.writeFileSync(path.join(source, 'plugin.json'), '{}');
+      if (host === 'antigravity') {
+        const dep = path.join(source, 'server', 'node_modules', 'fixture');
+        fs.mkdirSync(dep, { recursive: true });
+        fs.writeFileSync(path.join(dep, 'index.js'), 'ghp_' + 'x'.repeat(24));
+      }
+    }
+    const result = spawnSync(process.execPath, [path.join(scripts, 'stage-cli.mjs'), '--skip-build'], { encoding: 'utf8' });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /server\/node_modules\/fixture\/index.js: matched token/);
+    assert.deepEqual(fs.readdirSync(staged), ['existing']);
+    assert.equal(fs.readFileSync(path.join(staged, 'existing'), 'utf8'), 'previous');
+    assert.deepEqual(fs.readdirSync(path.dirname(staged)), ['bundles']);
+  });
+
+  it('does not run the installer when another cli.js imports the package', (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-cli-import-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const entry = path.join(dir, 'cli.js');
+    const main = pathToFileURL(path.join(path.dirname(CLI_BIN), 'index.js'));
+    fs.writeFileSync(entry, `import(${JSON.stringify(main.href)}).then(api => console.log(typeof api.runCli))`);
+    const output = execFileSync(process.execPath, [entry, '--help'], { encoding: 'utf8' });
+    assert.equal(output.trim(), 'function');
+    if (process.platform !== 'win32') {
+      const bin = path.join(dir, 'secondnature');
+      fs.symlinkSync(CLI_BIN, bin);
+      assert.match(execFileSync(process.execPath, [bin, '--help'], { encoding: 'utf8' }), /secondnature install/);
+    }
+  });
+
   it('preserves customized Codex templates when explicitly opting out of agents on a forced upgrade', () => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-cli-preserve-'));
     const env = { HOME: home, USERPROFILE: home, PATH: path.dirname(process.execPath) };
@@ -93,7 +152,8 @@ describe('@secondnature/cli unified installer', () => {
     }
   });
 
-  it('prints PowerShell-compatible recovery commands for project folders on Windows', () => {
+  it('prints PowerShell-compatible recovery commands for project folders on Windows', async (t) => {
+    const { setupGuidance } = await import(pathToFileURL(path.join(path.dirname(packagedCli(t)), 'index.js')).href);
     const steps = setupGuidance({
       platform: 'win32',
       detectedHosts: [],
@@ -105,21 +165,22 @@ describe('@secondnature/cli unified installer', () => {
     }
   });
 
-  it('guides users with no local host to the right app and keeps maintenance actions read-only', () => {
+  it('guides users with no local host to the right app and keeps maintenance actions read-only', (t) => {
+    const bin = packagedCli(t);
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-cli-no-host-'));
     const permission = process.allowedNodeEnvironmentFlags.has('--permission') ? '--permission' : '--experimental-permission';
     const env = {
       HOME: home,
       PATH: '',
-      NODE_OPTIONS: `${permission} --allow-fs-read="${path.join(REPO_ROOT, 'packages', 'cli')}"`
+      NODE_OPTIONS: `${permission} --allow-fs-read="${path.dirname(path.dirname(bin))}"`
     };
     try {
-      const detect = runCliSubprocess(['detect', '--target-dir', home], env);
+      const detect = runCliSubprocess(['detect', '--target-dir', home], env, bin);
       assert.equal(detect.status, 0, detect.stderr);
       assert.match(detect.stdout, /doctor --host codex --scope project --target-dir/);
       assert.match(detect.stdout, /doctor --host antigravity --scope project --target-dir/);
 
-      const doctor = runCliSubprocess(['doctor'], env);
+      const doctor = runCliSubprocess(['doctor'], env, bin);
       assert.equal(doctor.status, 1, doctor.stderr);
       assert.match(doctor.stdout, /developers\.openai\.com\/codex\/quickstart/);
       assert.match(doctor.stdout, /antigravity\.google\/download/);
@@ -127,14 +188,14 @@ describe('@secondnature/cli unified installer', () => {
       assert.ok(doctor.stdout.includes(`${RUNNER} @secondnature/cli@${CLI_PKG_VERSION} doctor --host antigravity`));
       assert.doesNotMatch(doctor.stdout, /cli install|first.use|plugin add/i);
 
-      const install = runCliSubprocess(['install', '--scope', 'project', '--target-dir', home, '--json'], env);
+      const install = runCliSubprocess(['install', '--scope', 'project', '--target-dir', home, '--json'], env, bin);
       assert.equal(install.status, 1, install.stderr);
       const report: UnifiedActionReport = JSON.parse(install.stdout);
       assert.equal(report.firstUsePrompt, undefined);
       assert.ok(report.nextSteps?.some((step) => step.includes('install --host codex --scope project --target-dir')));
       assert.ok(report.nextSteps?.some((step) => step.includes('install --host antigravity --scope project --target-dir')));
 
-      const remove = runCliSubprocess(['uninstall'], env);
+      const remove = runCliSubprocess(['uninstall'], env, bin);
       assert.equal(remove.status, 1, remove.stderr);
       assert.match(remove.stdout, /scope/i);
       assert.doesNotMatch(remove.stdout, /\binstall\b|plugin add|download|quickstart|first.use/i);
@@ -144,14 +205,15 @@ describe('@secondnature/cli unified installer', () => {
     }
   });
 
-  it('reports missing installations with actionable checks and scope-preserving commands for both hosts', () => {
+  it('reports missing installations with actionable checks and scope-preserving commands for both hosts', (t) => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-cli-missing-'));
     const target = path.join(home, "Casey's tasks");
     fs.mkdirSync(target);
     try {
       const run = runCliSubprocess(
         ['doctor', '--host', 'all', '--scope', 'project', '--target-dir', target, '--marketplace-name', 'tasks', '--json'],
-        { HOME: home, PATH: '' }
+        { HOME: home, PATH: '' },
+        packagedCli(t)
       );
       assert.equal(run.status, 1, run.stderr);
       const report: UnifiedActionReport = JSON.parse(run.stdout);
@@ -176,7 +238,39 @@ describe('@secondnature/cli unified installer', () => {
     }
   });
 
-  it('keeps unfinished recovery artifacts visible and withholds activation when a post-install check fails', () => {
+  it('recovers both project installations with the same source CLI from another directory', (t) => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-cli-local-'));
+    t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+    const target = path.join(home, "Casey's tasks");
+    fs.mkdirSync(target);
+    const env = { HOME: home, USERPROFILE: home, PATH: path.dirname(process.execPath) };
+    const args = ['doctor', '--host', 'all', '--scope', 'project', '--target-dir', target, '--json'];
+    const leftover = path.join(target, '.agents', 'plugins', '.secondnature-backup-interrupted');
+    const [shell, ...flags] = process.platform === 'win32'
+      ? [path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), '-NoProfile', '-Command'] as const
+      : ['/bin/sh', '-c'] as const;
+    for (const action of ['install', 'doctor']) {
+      if (action === 'doctor') fs.mkdirSync(leftover, { recursive: true });
+      const run = runCliSubprocess(args, env);
+      assert.equal(run.status, 1, run.stderr);
+      const report: UnifiedActionReport = JSON.parse(run.stdout);
+      if (action === 'doctor') fs.rmdirSync(leftover);
+      assert.deepEqual(report.results.map((result) => result.host), ['codex', 'antigravity']);
+      for (const outcome of report.results) {
+        const command = outcome.nextSteps.find((step) => step.startsWith('node '));
+        assert.ok(command, outcome.nextSteps.join('\n'));
+        assert.ok(command.includes(` ${action} --host ${outcome.host} --scope project --target-dir `));
+        const recovered: UnifiedActionReport = JSON.parse(execFileSync(shell, [...flags, `${command} --json`], {
+          cwd: home, env, encoding: 'utf8'
+        }));
+        assert.equal(recovered.environment.targetDir, target);
+        assert.deepEqual(recovered.selectedHosts, [outcome.host]);
+        assert.equal(recovered.results[0]?.doctor?.status, 'available');
+      }
+    }
+  });
+
+  it('keeps unfinished recovery artifacts visible and withholds activation when a post-install check fails', (t) => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-cli-recovery-'));
     const project = path.join(home, 'local tasks');
     const leftover = path.join(project, '.agents', 'plugins', '.secondnature-backup-interrupted');
@@ -184,7 +278,8 @@ describe('@secondnature/cli unified installer', () => {
     try {
       const run = runCliSubprocess(
         ['install', '--host', 'all', '--scope', 'project', '--target-dir', project, '--no-agy-validate', '--json'],
-        { HOME: home, PATH: path.dirname(process.execPath) }
+        { HOME: home, PATH: path.dirname(process.execPath) },
+        packagedCli(t)
       );
       assert.equal(run.status, 1, run.stderr);
       const report: UnifiedActionReport = JSON.parse(run.stdout);

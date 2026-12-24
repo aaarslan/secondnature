@@ -9,6 +9,7 @@ import {
   CodexCompatPluginManifest,
   MARKETPLACE_DEFAULT_DISPLAY_NAME,
   MARKETPLACE_DEFAULT_NAME,
+  MCP_SERVER_ENTRY,
   MCP_SCHEMA_URL,
   MarketplaceCatalog,
   McpConfigFile,
@@ -38,17 +39,14 @@ import {
   PluginInterfaceMetadata,
   PluginManifest
 } from './types.js';
-import { atomicWriteFile, normalizeMarketplaceName, readJsonFile, validatePluginBundle } from './validation.js';
-
-const STDIO_RUNTIME_ROOT_PACKAGES = [
-  '@modelcontextprotocol/sdk',
-  'zod',
-  'zod-to-json-schema',
-  'ajv',
-  'ajv-formats'
-];
-
-const SKIPPED_DEP_DIRS = new Set(['test', 'tests', '__tests__', 'docs', '.github']);
+import { stageBundleCli as stageSharedBundleCli, stageCoreServer } from '#plugin-shared/bundle.js';
+import {
+  atomicWriteFile,
+  copyDirectoryTree,
+  measureDirectoryBytes,
+  readJsonFile
+} from '#plugin-shared/fs.js';
+import { normalizeMarketplaceName, validatePluginBundle } from './validation.js';
 
 interface PackageJsonLite {
   name?: string;
@@ -229,147 +227,6 @@ function renderRoleAgentToml(role: MethodologyRoleEntry, roleMarkdown: string): 
   return `${lines.join('\n')}\n`;
 }
 
-function resolveNodePackageDir(startDir: string, packageName: string): string {
-  let current = path.resolve(startDir);
-  for (let depth = 0; depth < 12; depth += 1) {
-    const candidate = path.join(current, 'node_modules', packageName);
-    if (fs.existsSync(path.join(candidate, 'package.json'))) {
-      return fs.realpathSync(candidate);
-    }
-    const parent = path.dirname(current);
-    if (parent === current) {
-      break;
-    }
-    current = parent;
-  }
-  throw new Error(`Unable to resolve runtime dependency "${packageName}" from ${startDir}`);
-}
-
-function copyFilteredPackage(sourceDir: string, targetDir: string, isMcpSdk: boolean): void {
-  const walk = (src: string, dst: string, relBase: string): void => {
-    fs.mkdirSync(dst, { recursive: true });
-    const entries = fs.readdirSync(src, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
-    for (const entry of entries) {
-      const srcPath = path.join(src, entry.name);
-      const dstPath = path.join(dst, entry.name);
-      const rel = relBase ? `${relBase}/${entry.name}` : entry.name;
-      if (entry.isDirectory()) {
-        if (SKIPPED_DEP_DIRS.has(entry.name)) {
-          continue;
-        }
-        if (isMcpSdk && (rel === 'dist/cjs' || rel === 'src')) {
-          continue;
-        }
-        walk(srcPath, dstPath, rel);
-      } else if (entry.isFile()) {
-        if (
-          entry.name.endsWith('.ts') ||
-          entry.name.endsWith('.d.mts') ||
-          entry.name.endsWith('.d.cts') ||
-          entry.name.endsWith('.map')
-        ) {
-          continue;
-        }
-        fs.copyFileSync(srcPath, dstPath);
-      }
-    }
-  };
-  walk(sourceDir, targetDir, '');
-}
-
-function stageCoreServer(coreDir: string, serverDir: string, version: string): string[] {
-  const coreDistDir = path.join(coreDir, 'dist');
-  const coreCliPath = path.join(coreDistDir, 'cli.js');
-  if (!fs.existsSync(coreCliPath)) {
-    throw new Error(
-      `Missing compiled secondnature-core entrypoint at ${coreCliPath}. Run "npm --workspace=@secondnature/core run build" first.`
-    );
-  }
-
-  const targetDistDir = path.join(serverDir, 'dist');
-  fs.mkdirSync(targetDistDir, { recursive: true });
-  for (const entry of fs.readdirSync(coreDistDir, { withFileTypes: true })) {
-    if (!entry.isFile() || !entry.name.endsWith('.js')) {
-      continue;
-    }
-    const src = path.join(coreDistDir, entry.name);
-    const dst = path.join(targetDistDir, entry.name);
-    fs.copyFileSync(src, dst);
-    if (entry.name === 'cli.js') {
-      fs.chmodSync(dst, 0o755);
-    }
-  }
-
-  const serverPackageJson = {
-    name: 'secondnature-core-runtime',
-    version,
-    private: true,
-    type: 'module'
-  };
-  fs.writeFileSync(
-    path.join(serverDir, 'package.json'),
-    `${JSON.stringify(serverPackageJson, null, 2)}\n`,
-    'utf8'
-  );
-
-  const queue: string[] = [...STDIO_RUNTIME_ROOT_PACKAGES];
-  const bundled = new Set<string>();
-  const targetNodeModules = path.join(serverDir, 'node_modules');
-  fs.mkdirSync(targetNodeModules, { recursive: true });
-
-  while (queue.length > 0) {
-    const pkgName = queue.shift();
-    if (!pkgName || bundled.has(pkgName)) {
-      continue;
-    }
-    const resolvedDir = resolveNodePackageDir(coreDir, pkgName);
-    bundled.add(pkgName);
-    const destDir = path.join(targetNodeModules, pkgName);
-    copyFilteredPackage(resolvedDir, destDir, pkgName === '@modelcontextprotocol/sdk');
-
-    if (pkgName !== '@modelcontextprotocol/sdk') {
-      const pkgMeta = readJsonFile<PackageJsonLite>(path.join(resolvedDir, 'package.json'));
-      for (const depName of Object.keys(pkgMeta.dependencies ?? {})) {
-        if (!bundled.has(depName)) {
-          queue.push(depName);
-        }
-      }
-    }
-  }
-
-  return [...bundled].sort();
-}
-
-function copyDirectoryTree(srcDir: string, dstDir: string): void {
-  fs.mkdirSync(dstDir, { recursive: true });
-  const entries = fs.readdirSync(srcDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
-  for (const entry of entries) {
-    const srcPath = path.join(srcDir, entry.name);
-    const dstPath = path.join(dstDir, entry.name);
-    if (entry.isDirectory()) {
-      copyDirectoryTree(srcPath, dstPath);
-    } else if (entry.isFile()) {
-      fs.copyFileSync(srcPath, dstPath);
-    }
-  }
-}
-
-function measureDirectoryBytes(rootDir: string): number {
-  let total = 0;
-  const walk = (dir: string): void => {
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      const fullPath = path.join(dir, entry.name);
-      if (entry.isDirectory()) {
-        walk(fullPath);
-      } else if (entry.isFile()) {
-        total += fs.statSync(fullPath).size;
-      }
-    }
-  };
-  walk(rootDir);
-  return total;
-}
-
 function stagePluginIcons(assetsDir: string, stagedPluginDir: string): void {
   const iconMappings: Array<{ sourceName: string; targetRelPath: string }> = [
     { sourceName: 'secondnature-icon.svg', targetRelPath: PLUGIN_COMPOSER_ICON },
@@ -453,7 +310,7 @@ function createMcpConfig(): McpConfigFile {
       [PLUGIN_NAME]: {
         type: 'stdio',
         command: 'node',
-        args: ['${PLUGIN_ROOT}/server/dist/cli.js'],
+        args: [MCP_SERVER_ENTRY],
         cwd: '${PLUGIN_ROOT}'
       }
     }
@@ -487,30 +344,15 @@ function createBundleMarketplaceCatalog(marketplaceName: string): MarketplaceCat
 }
 
 function stageBundleCli(packageRoot: string, stagedPluginDir: string, version: string): void {
-  const distDir = path.join(packageRoot, 'dist');
-  const cliTargetDir = path.join(stagedPluginDir, 'cli');
-  fs.mkdirSync(cliTargetDir, { recursive: true });
-  const requiredModules = ['cli.js', 'installer.js', 'validation.js', 'types.js', 'bundle.js', 'index.js'];
-  for (const filename of requiredModules) {
-    const src = path.join(distDir, filename);
-    if (!fs.existsSync(src) || !fs.statSync(src).isFile()) {
-      throw new Error(`Missing compiled Codex CLI module at ${src}. Run "npm --workspace=@secondnature/codex-plugin run build" first.`);
-    }
-    const dst = path.join(cliTargetDir, filename);
-    fs.copyFileSync(src, dst);
-    fs.chmodSync(dst, filename === 'cli.js' ? 0o755 : 0o644);
-  }
-  const cliPackageJson = {
-    name: 'secondnature-codex-cli',
+  stageSharedBundleCli({
+    packageRoot,
+    stagedPluginDir,
     version,
-    private: true,
-    type: 'module'
-  };
-  fs.writeFileSync(
-    path.join(cliTargetDir, 'package.json'),
-    `${JSON.stringify(cliPackageJson, null, 2)}\n`,
-    'utf8'
-  );
+    cliPackageName: 'secondnature-codex-cli',
+    workspaceName: '@secondnature/codex-plugin',
+    hostLabel: 'Codex',
+    requiredModules: ['cli.js', 'installer.js', 'doctor.js', 'layout.js', 'validation.js', 'types.js', 'bundle.js', 'index.js']
+  });
 }
 
 export function buildCodexBundle(options: BuildOptions = {}): BuildResult {

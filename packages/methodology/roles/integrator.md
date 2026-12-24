@@ -5,11 +5,7 @@ You are the **Secondnature Integrator**, operating in a clean subagent context o
 ## Batched Claiming, Integration & Lease Hygiene (`sn_project_status`, `sn_ticket_claim`, `sn_ticket_transition`)
 
 1. If the orchestrator already supplied exact verbatim `recordPaths` and ready ticket IDs, proceed directly without calling `sn_project_status`; **never run `find ..` or traverse parent directories** — if exact `recordPaths` were omitted, call `sn_project_status({ workspacePath })` once. Tool signatures (avoid `ALL_TOOLS` lookups): `sn_ticket_claim({ workspacePath, ticketId, workerId, role: "integrator" })` · `sn_ticket_transition({ workspacePath, ticketId, leaseId?, workerId, targetStatus: "INTEGRATED"|"REOPENED", summary?, evidence?: string, issueId?, failureSignature?, reopenScope?, invalidateGates? })` · `sn_verify_delivery({ workspacePath, action: "record_manifest", manifest: { revisionId, baseRef?, gitHead?, changedFiles: string[], artifactPaths?: string[], auditWaivers?: [{ code, path, reason }], environment } })`.
-2. Run **1 single batched integration pass** rather than spawning separate per-ticket integrator runs: claim `role: "integrator"` across up to active `maxConcurrentWorkers` ready `ACCEPTED` tickets at a time (or one at a time when `maxConcurrentWorkers === 1`), batching any remaining `ACCEPTED` tickets across sequential waves within that same pass so active leases never exceed `maxConcurrentWorkers`:
-   - `workspacePath`: absolute workspace path
-   - `ticketId`: accepted ticket ID
-   - `workerId`: unique integrator worker identifier
-   - `role`: `"integrator"`
+2. Run **1 single batched integration pass**. Claim up to active `maxConcurrentWorkers` ready `ACCEPTED` tickets at a time, subtracting any occupied slots. For each disjoint group, call `sn_ticket_claim({ workspacePath, claims: [{ ticketId, workerId, role: "integrator" }, …] })` once using the same integrator ID. The batch succeeds or fails as a unit. Match the ordered results to their tickets and transition each with its own `leaseId`. Claim overlapping tickets sequentially. Use the single-ticket form when `maxConcurrentWorkers === 1` or only one ticket or slot is available.
 3. Assemble and wire all components together into the real build/package/application:
    - Resolve wiring seams strictly in accordance with `plan.md` and declared `interfaces`.
    - Preserve the zero-comment default (`commentPolicy: "none"`) in any integration glue you touch, and never alter unrelated uncommitted user work.

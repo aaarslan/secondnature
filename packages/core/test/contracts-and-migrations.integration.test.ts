@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -29,9 +29,9 @@ import {
   ticketUpsert,
   verifyDelivery
 } from '../src/index.js';
+import { CLI_PATH, commitAll, initGitRepo } from './fixtures.js';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../../../..');
-const CLI_PATH = path.resolve(import.meta.dirname, '../../dist/cli.js');
 
 const EXPECTED_TOOL_ANNOTATIONS: Record<
   string,
@@ -61,18 +61,7 @@ function readVersion(relPath: string): string {
   return (JSON.parse(fs.readFileSync(path.join(REPO_ROOT, relPath), 'utf8')) as { version: string }).version;
 }
 
-function initGitRepo(dir: string): void {
-  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: dir });
-  execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: dir });
-  execFileSync('git', ['config', 'user.name', 'Test User'], { cwd: dir });
-}
-
-function commitAll(dir: string, message: string): void {
-  execFileSync('git', ['add', '-A'], { cwd: dir });
-  execFileSync('git', ['commit', '-q', '-m', message], { cwd: dir });
-}
-
-describe('stage 4 v1.0.0 GA contract freeze and historical migrations', () => {
+describe('core v1.0.0 contract freeze and historical state migrations', () => {
   it('locks all workspace versions, 18-tool annotations, 5 resources, and dual MCP protocol handshakes at the current release version', async () => {
     const expectedVersion = readVersion('package.json');
     assert.equal(expectedVersion, '1.0.0');
@@ -205,7 +194,7 @@ describe('stage 4 v1.0.0 GA contract freeze and historical migrations', () => {
       const ws = path.join(temp, 'ws');
       const dataRoot = path.join(temp, 'data');
       fs.mkdirSync(ws, { recursive: true });
-      initGitRepo(ws);
+      initGitRepo(ws, 'main');
       fs.writeFileSync(path.join(ws, 'app.mjs'), 'export const ok = true;\n');
       commitAll(ws, 'init');
 
@@ -322,7 +311,7 @@ describe('stage 4 v1.0.0 GA contract freeze and historical migrations', () => {
       const ws = path.join(temp, 'ws');
       const dataRoot = path.join(temp, 'data');
       fs.mkdirSync(ws, { recursive: true });
-      initGitRepo(ws);
+      initGitRepo(ws, 'main');
       fs.writeFileSync(path.join(ws, 'math.mjs'), 'export const add = (a, b) => a + b;\n');
       commitAll(ws, 'init');
 

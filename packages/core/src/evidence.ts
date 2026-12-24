@@ -1,6 +1,8 @@
+import path from 'node:path';
 import {
   EndOfPhaseTestEvidence,
   FinalReviewEvidence,
+  ParsedTestReceipt,
   ProjectState,
   RequirementRecord,
   ReviewTopology,
@@ -9,6 +11,40 @@ import {
   TicketQaMode,
   VisualQaEvidence
 } from './types.js';
+
+export type TestCounts = Pick<ParsedTestReceipt, 'totalTests' | 'passedTests' | 'failedTests' | 'skippedTests'>;
+
+export function consistentTestCounts(counts: TestCounts): boolean {
+  const { totalTests, passedTests, failedTests, skippedTests } = counts;
+  return [totalTests, passedTests, failedTests, skippedTests].every(n => Number.isSafeInteger(n) && n >= 0) &&
+    passedTests + failedTests + skippedTests === totalTests;
+}
+
+export function passingTestCounts(counts: TestCounts, exitCode: number): boolean {
+  return exitCode === 0 && counts.passedTests > 0 && counts.failedTests === 0 && consistentTestCounts(counts);
+}
+
+export function receiptReportsPass(receipt: ParsedTestReceipt): boolean {
+  return receipt.parsedPassed === true && passingTestCounts(receipt, receipt.exitCode);
+}
+
+export function evidenceFileKey(workspacePath: string, resolved: string): string {
+  const rel = path.relative(workspacePath, resolved).replace(/\\/g, '/');
+  return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel : resolved;
+}
+
+export function matchesParsedOutput(
+  workspacePath: string,
+  output: { outputFile?: string; outputSha256: string },
+  evidenceFileHashes: Record<string, string> | undefined
+): boolean {
+  if (output.outputFile === undefined) return true;
+  const key = evidenceFileKey(workspacePath, path.resolve(workspacePath, output.outputFile));
+  const digest = evidenceFileHashes?.[key];
+  if (typeof digest !== 'string') return false;
+  const file = /(?:^|->)file:([a-f0-9]{64})(?::exec=[01]{1,3})?$/.exec(digest);
+  return file !== null && file[1] === output.outputSha256;
+}
 
 export function effectiveReviewTopology(state: ProjectState, scope: 'build' | 'standalone'): ReviewTopology {
   return scope === 'build' && state.workflowMode === 'focused' ? 'combined_single' : 'dual_parallel';

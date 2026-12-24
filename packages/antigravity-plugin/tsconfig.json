@@ -2,7 +2,10 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "rootDir": "src",
-    "outDir": "dist"
+    "outDir": "dist",
+    "paths": {
+      "#plugin-shared/*.js": ["./dist/shared/*.d.ts", "../plugin-shared/*.ts"]
+    }
   },
   "include": ["src/**/*.ts"]
 }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
@@ -10,6 +10,8 @@ import {
   getProjectPaths,
   loadProjectState,
   planFinalize,
+  planSubmit,
+  projectControl,
   projectInit,
   projectStatus,
   proposalApprove,
@@ -19,37 +21,11 @@ import {
   ticketClaim,
   ticketTransition,
   ticketUpsert,
+  updateBrief,
   verifyDelivery,
   withProjectLock
 } from '../src/index.js';
-
-function makeTempDirs(prefix: string): { root: string; workspace: string; dataRoot: string; cleanup: () => void } {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
-  const workspace = path.join(root, 'workspace');
-  const dataRoot = path.join(root, 'data');
-  fs.mkdirSync(workspace, { recursive: true });
-  fs.mkdirSync(dataRoot, { recursive: true });
-  return {
-    root,
-    workspace,
-    dataRoot,
-    cleanup: () => fs.rmSync(root, { recursive: true, force: true })
-  };
-}
-
-function runGit(cwd: string, ...args: string[]): string {
-  return execFileSync('git', args, {
-    cwd,
-    encoding: 'utf8',
-    env: {
-      ...process.env,
-      GIT_AUTHOR_NAME: 'Test',
-      GIT_AUTHOR_EMAIL: 'test@example.com',
-      GIT_COMMITTER_NAME: 'Test',
-      GIT_COMMITTER_EMAIL: 'test@example.com'
-    }
-  }).trim();
-}
+import { assertErrorCode, makeTempDirs, PASS_RUBRIC, runGit } from './fixtures.js';
 
 function setupVerifiedFocusedRun(
   workspace: string,
@@ -231,7 +207,7 @@ function setupVerifiedFocusedRun(
   return { init, planArgs, proposalHash, manifestToken, sourcePath, previewPath };
 }
 
-describe('stage 1 stabilization regressions', () => {
+describe('core crash recovery, isolation, and criterion coverage', () => {
   it('protects live locks from age eviction, preserves successor locks, enforces stateEpoch, and rejects future schemas', () => {
     const { workspace, dataRoot, cleanup } = makeTempDirs('sn-s1-lock-');
     try {
@@ -304,6 +280,49 @@ describe('stage 1 stabilization regressions', () => {
       assert.equal(fs.readFileSync(paths.lockPath, 'utf8'), replacement);
       fs.unlinkSync(paths.lockPath);
     } finally {
+      cleanup();
+    }
+  });
+
+  it('closes lock file descriptor before unlinking when lock metadata write fails', () => {
+    const { workspace, dataRoot, cleanup } = makeTempDirs('sn-lock-init-fail-');
+    const origWriteSync = fs.writeSync;
+    const origCloseSync = fs.closeSync;
+    const origUnlinkSync = fs.unlinkSync;
+    try {
+      const paths = getProjectPaths(workspace, dataRoot);
+      fs.mkdirSync(paths.projectDir, { recursive: true });
+      const events: string[] = [];
+      let lockFd: number | undefined;
+      fs.writeSync = ((fd: number, ...rest: unknown[]) => {
+        if (lockFd === undefined) {
+          lockFd = fd;
+          throw new Error('simulated ENOSPC');
+        }
+        return (origWriteSync as (...args: unknown[]) => number)(fd, ...rest);
+      }) as typeof fs.writeSync;
+      fs.closeSync = ((fd: number) => {
+        if (fd === lockFd) {
+          events.push('close');
+        }
+        return origCloseSync(fd);
+      }) as typeof fs.closeSync;
+      fs.unlinkSync = ((target: fs.PathLike) => {
+        if (String(target) === paths.lockPath) {
+          events.push('unlink');
+        }
+        return origUnlinkSync(target);
+      }) as typeof fs.unlinkSync;
+      syncBuiltinESMExports();
+
+      assert.throws(() => withProjectLock(paths, () => 'never'), /simulated ENOSPC/);
+      assert.deepEqual(events, ['close', 'unlink']);
+      assert.equal(fs.existsSync(paths.lockPath), false);
+    } finally {
+      fs.writeSync = origWriteSync;
+      fs.closeSync = origCloseSync;
+      fs.unlinkSync = origUnlinkSync;
+      syncBuiltinESMExports();
       cleanup();
     }
   });
@@ -827,6 +846,195 @@ describe('stage 1 stabilization regressions', () => {
       };
       assert.equal(expiredStatus.activeWorkerLeases[0]?.expired, true);
       assert.ok(expiredStatus.activeWorkerLeases[0]?.recoveryAction.includes('reconcileExpiredLeases'));
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('enforces hold-state transitions, status flag conflicts, requirement reconciliation, and planning/verification guards', () => {
+    const { workspace, dataRoot, cleanup } = makeTempDirs('sn-guards-');
+    try {
+      const previewPath = path.join(dataRoot, 'previews', 'ui.html');
+      fs.mkdirSync(path.dirname(previewPath), { recursive: true });
+      fs.writeFileSync(previewPath, '<!doctype html><html><body><main>UI</main></body></html>\n');
+      fs.writeFileSync(path.join(workspace, 'app.ts'), 'export const ok = true;\n');
+
+      projectInit({
+        workspacePath: workspace,
+        dataRoot,
+        originalRequest: 'Build UI app with strict guards',
+        assignmentType: 'full_build',
+        hasUi: true,
+        initialRequirements: [{ id: 'REQ-01', text: 'Core UI', acceptanceCriteria: ['Renders'] }]
+      });
+
+      assertErrorCode(
+        () => projectControl({ workspacePath: workspace, dataRoot, pausePhase: 'PAUSED_USER', resume: true }),
+        'CONFLICTING_STATUS_OPTIONS'
+      );
+      assertErrorCode(
+        () => projectControl({ workspacePath: workspace, dataRoot, pausePhase: 'PAUSED_USER', unblockTicketId: 'T1' }),
+        'CONFLICTING_STATUS_OPTIONS'
+      );
+      assertErrorCode(
+        () => projectControl({ workspacePath: workspace, dataRoot, pausePhase: 'PAUSED_USER', reconcileExpiredLeases: true }),
+        'CONFLICTING_STATUS_OPTIONS'
+      );
+
+      projectControl({ workspacePath: workspace, dataRoot, pausePhase: 'BLOCKED_PERMISSION', humanApprovalNote: 'Timed out on MCP prompt' });
+      assertErrorCode(
+        () => projectControl({ workspacePath: workspace, dataRoot, pausePhase: 'PAUSED_USER' }),
+        'HOLD_STATE_CONFLICT'
+      );
+      assertErrorCode(
+        () => projectControl({ workspacePath: workspace, dataRoot, resume: true }),
+        'HUMAN_APPROVAL_REQUIRED'
+      );
+      projectControl({ workspacePath: workspace, dataRoot, resume: true, humanApprovalNote: 'Granted server approval' });
+
+      const paths = getProjectPaths(workspace, dataRoot);
+      const dupState = loadProjectState(paths);
+      assert.ok(dupState);
+      const nowIso = new Date().toISOString();
+      dupState.requirements.push({
+        id: 'REQ-01',
+        text: 'Duplicate legacy requirement',
+        status: 'active',
+        revision: 1,
+        source: 'original_request',
+        acceptanceCriteria: [],
+        createdAt: nowIso,
+        updatedAt: nowIso
+      });
+      saveProjectState(paths, dupState);
+      assertErrorCode(
+        () => updateBrief({ workspacePath: workspace, dataRoot, mode: 'clarify', requirements: [{ id: 'REQ-01', text: 'Updated' }] }),
+        'AMBIGUOUS_REQUIREMENT_IDS'
+      );
+      updateBrief({
+        workspacePath: workspace,
+        dataRoot,
+        mode: 'clarify',
+        reconcileDuplicateRequirementIds: [{ index: 1, newId: 'REQ-02' }]
+      });
+
+      assertErrorCode(
+        () => planSubmit({ workspacePath: workspace, dataRoot, slot: 'A', workerId: '   ', title: 'A', summary: 'A', architecture: 'A', tradeOffs: [], risks: [], dependencies: [] }),
+        'INVALID_WORKER_ID'
+      );
+      assertErrorCode(
+        () => planFinalize({ workspacePath: workspace, dataRoot, action: 'reaffirm', reviewerWorkerId: 'critic_1', rationale: 'No prior plan' }),
+        'PLAN_REVIEW_REQUIRED'
+      );
+
+      planSubmit({ workspacePath: workspace, dataRoot, slot: 'A', workerId: 'planner_a', title: 'A', summary: 'A', architecture: 'A', tradeOffs: [], risks: [], dependencies: [] });
+      assertErrorCode(
+        () => planFinalize({ workspacePath: workspace, dataRoot, action: 'unlock', reviewerWorkerId: 'critic_1' }),
+        'PLANS_INCOMPLETE'
+      );
+      planSubmit({ workspacePath: workspace, dataRoot, slot: 'B', workerId: 'planner_b', title: 'B', summary: 'B', architecture: 'B', tradeOffs: [], risks: [], dependencies: [] });
+      assertErrorCode(
+        () => planFinalize({ workspacePath: workspace, dataRoot, action: 'unlock', reviewerWorkerId: 'planner_a' }),
+        'CRITIC_NOT_INDEPENDENT'
+      );
+      assertErrorCode(
+        () => planFinalize({ workspacePath: workspace, dataRoot, action: 'record_review', reviewerWorkerId: 'critic_1', decision: 'select_A', selectedTitle: 'A', selectedArchitecture: '', rationale: 'Good' }),
+        'INCOMPLETE_PLAN_REVIEW'
+      );
+      planFinalize({
+        workspacePath: workspace,
+        dataRoot,
+        action: 'record_review',
+        reviewerWorkerId: 'critic_1',
+        decision: 'select_A',
+        selectedTitle: 'A',
+        selectedArchitecture: 'Clean UI',
+        rationale: 'Direct',
+        criteriaAssessment: { simplicity: 'high' }
+      });
+
+      assertErrorCode(
+        () => ticketUpsert({
+          workspacePath: workspace,
+          dataRoot,
+          tickets: [{ id: 'T1', title: 'Escape', description: 'Bad', discipline: 'ui', requirementIds: ['REQ-01'], ownedPaths: ['../outside.ts'], acceptanceCriteria: ['Renders'] }]
+        }),
+        'PATH_OUTSIDE_WORKSPACE'
+      );
+
+      ticketUpsert({
+        workspacePath: workspace,
+        dataRoot,
+        tickets: [{ id: 'T1', title: 'UI', description: 'Build UI', discipline: 'ui', requirementIds: ['REQ-01', 'REQ-02'], ownedPaths: ['app.ts'], acceptanceCriteria: ['Renders'] }]
+      });
+      const prop = proposalCreate({
+        workspacePath: workspace,
+        dataRoot,
+        scopeSummary: 'UI',
+        exclusions: [],
+        risks: [],
+        preview: { kind: 'interactive_ui', location: previewPath, summary: 'Preview', journeys: ['View'], simulationsLabeled: true, isolatedFromProduction: true }
+      });
+      proposalApprove({ workspacePath: workspace, dataRoot, proposalHash: prop.proposalHash as string, approved: true });
+
+      assertErrorCode(
+        () => verifyDelivery({
+          workspacePath: workspace,
+          dataRoot,
+          action: 'record_manifest',
+          manifest: { revisionId: 'r0', changedFiles: ['app.ts'], environment: 'local' }
+        }),
+        'TICKETS_NOT_INTEGRATED'
+      );
+
+      const sp = ticketClaim({ workspacePath: workspace, dataRoot, ticketId: 'T1', workerId: 'dev_1', role: 'specialist' });
+      ticketTransition({ workspacePath: workspace, dataRoot, ticketId: 'T1', leaseId: (sp.lease as { leaseId: string }).leaseId, workerId: 'dev_1', targetStatus: 'IN_QA' });
+      const ic = ticketClaim({ workspacePath: workspace, dataRoot, ticketId: 'T1', workerId: 'int_1', role: 'integrator' });
+      ticketTransition({ workspacePath: workspace, dataRoot, ticketId: 'T1', leaseId: (ic.lease as { leaseId: string }).leaseId, workerId: 'int_1', targetStatus: 'INTEGRATED' });
+
+      const mf = verifyDelivery({
+        workspacePath: workspace,
+        dataRoot,
+        action: 'record_manifest',
+        manifest: { revisionId: 'r1', changedFiles: ['app.ts'], environment: 'local' }
+      });
+      const tok = mf.manifestToken as string;
+
+      assertErrorCode(
+        () => verifyDelivery({
+          workspacePath: workspace,
+          dataRoot,
+          action: 'record_visual_qa',
+          visualQa: {
+            reviewerWorkerId: 'dev_1',
+            manifestToken: tok,
+            revisionId: 'r1',
+            surface: 'Desktop',
+            applicable: true,
+            rubric: PASS_RUBRIC,
+            findings: []
+          }
+        }),
+        'VISUAL_REVIEWER_NOT_INDEPENDENT'
+      );
+
+      assertErrorCode(
+        () => verifyDelivery({
+          workspacePath: workspace,
+          dataRoot,
+          action: 'record_visual_qa',
+          visualQa: {
+            reviewerWorkerId: 'vis_1',
+            manifestToken: tok,
+            revisionId: 'r1',
+            surface: 'N/A',
+            applicable: false,
+            rubric: PASS_RUBRIC,
+            findings: []
+          }
+        }),
+        'VISUAL_QA_REQUIRED_FOR_UI'
+      );
     } finally {
       cleanup();
     }

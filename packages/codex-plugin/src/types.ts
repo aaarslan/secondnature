@@ -31,6 +31,7 @@ export const PLUGIN_BRAND_COLOR = '#15803D';
 export const PLUGIN_COMPOSER_ICON = './assets/icon.svg';
 export const PLUGIN_LOGO = './assets/logo.png';
 export const PLUGIN_SCHEMA_URL = 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json';
+export const MCP_SERVER_ENTRY = '${PLUGIN_ROOT}/server/dist/cli.js';
 export const MCP_SCHEMA_URL = 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json';
 export const MARKETPLACE_DEFAULT_NAME = 'secondnature';
 export const MARKETPLACE_DEFAULT_DISPLAY_NAME = 'Secondnature';

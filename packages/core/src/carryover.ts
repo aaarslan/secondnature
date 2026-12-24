@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { diffGitTrees, hashWorkspacePathForDigest, pathsOverlap } from './hygiene.js';
+import { createPathOverlapCheck, diffGitTrees, hashWorkspacePathForDigest } from './hygiene.js';
 import {
   CarryoverAudit,
   DeliverySnapshot,
@@ -431,9 +431,9 @@ export function evaluateTargetedCarryover(options: {
 
   const reopenedTickets = tickets.filter((t) => targeted.reopenedTicketIds.includes(t.id));
   const reopenedOwnedPaths = reopenedTickets.flatMap((t) => t.ownedPaths);
+  const pathsOverlap = createPathOverlapCheck(workspacePath);
   const isOwnedByReopenedTicket = (candidatePath: string): boolean =>
-    reopenedOwnedPaths.length > 0 &&
-    reopenedOwnedPaths.some((owned) => pathsOverlap(candidatePath, owned, workspacePath));
+    reopenedOwnedPaths.some((owned) => pathsOverlap(candidatePath, owned));
 
   const outOfScopePaths: string[] = [...diff.outsideWorkspacePaths];
   const nonVisualChangedPaths: string[] = [];

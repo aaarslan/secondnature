@@ -32,6 +32,8 @@ On a **60s subagent prompt timeout** (`not an explicit denial`):
 
 ## Root MCP Tool Signatures (All Require `workspacePath`)
 
+Use `compact: true` on init/reset/status/control/verify/receipt (omit for full lists, e.g. `record_manifest`).
+
 - `sn_project_status` (`workspacePath`) · `sn_project_control` (`pausePhase?`, `resume?`, `unblockTicketId?`, `reconcileExpiredLeases?`, `releaseLeaseId?`, `humanApprovalNote?`)
 - `sn_project_init` (`originalRequest`, `assignmentType: "full_build"`, never "fix", `workflowMode?: "full"|"focused"`, `hasUi?`, `initialRequirements?`, `initialResearch?`, `initialDecisions?`) · `sn_project_reset` (`originalRequest`, `workflowMode?`)
 - `sn_record_research` (`topic`, `conclusion`, `sources?`, `localEvidence?`, `alternatives?`, `constraints?`, `scope?`)
@@ -39,7 +41,7 @@ On a **60s subagent prompt timeout** (`not an explicit denial`):
 - `sn_plan_submit` (`slot: "A"|"B"`, `workerId`, `title`, `summary`, `architecture`, `tradeOffs`, `risks`, `dependencies`) · `sn_plan_finalize` (`action: "unlock"|"record_review"|"reaffirm"`, `reviewerWorkerId`, `decision?`, `selectedTitle?`, `selectedArchitecture?`, `rationale?`, `criteriaAssessment?`, `expectedBriefHash?`; `selectedTitle`/`selectedArchitecture`/`rationale` required for `single_plan` & selections)
 - `sn_ticket_upsert` (`tickets: [{ id, title, description, discipline, requirementIds, ownedPaths, interfaces?, acceptanceCriteria, dependencies? }]`)
 - `sn_proposal_create` (`scopeSummary`, `exclusions`, `risks`, `preview: { kind, location, summary, journeys, simulationsLabeled, isolatedFromProduction }`) · `sn_proposal_approve` (`proposalHash`, `approved`, `approvalNote?`)
-- `sn_ticket_claim` (`ticketId`, `workerId`, `role`) · `sn_ticket_transition` (`ticketId`, `leaseId?`, `workerId`, `targetStatus`, `summary?`, `evidence?`, `issueId?`, `failureSignature?`, `reopenScope?`, `invalidateGates?`)
+- `sn_ticket_claim` (`ticketId`, `workerId`, `role`, `parentLeaseId?`, `worktreePath?` or atomic `claims: [{ ticketId, workerId, role, parentLeaseId?, worktreePath? }]`) · `sn_ticket_transition` (`ticketId`, `leaseId?`, `workerId`, `targetStatus`, `summary?`, `evidence?`, `issueId?`, `failureSignature?`, `reopenScope?`, `invalidateGates?`)
 - `sn_verify_delivery` (`action: "record_manifest"|"evaluate"`, `manifest?: { revisionId, changedFiles, environment, baseRef?, gitHead?, artifactPaths?, auditWaivers? }`, `hygieneFiles?`, `scope?`) · `sn_delivery_receipt` (`format?: "markdown"|"json"|"both"`, `scope?`)
 - `sn_record_tests` (`testerWorkerId`, `manifestToken`, `revisionId`, `summary`, `suites`, `testReceipt?`) · `sn_record_review` (`reviewType: "maintainer"|"edge_cases"|"combined"`, `reviewerWorkerId`, `manifestToken`, `revisionId`, `verdict`, `findings`, `productFidelityChecked`, `engineeringEconomyChecked`, `usabilityChecked`) · `sn_record_visual_qa` (`reviewerWorkerId`, `manifestToken`, `revisionId`, `surface`, `hostSurface?`, `browserFacts?`, `browserFactsFile?`, `applicable`, `rubric`, `findings`)
 

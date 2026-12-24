@@ -6,9 +6,11 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { formatReceiptTests } from '../apps/receipt-tests.js';
 import {
   DeliveryReceipt,
   deliveryReceipt,
+  parseTestReceipt,
   planFinalize,
   planSubmit,
   projectInit,
@@ -19,36 +21,13 @@ import {
   ticketUpsert,
   verifyDelivery
 } from '../src/index.js';
+import { CLI_PATH, commitAll, initGitRepo, PASS_RUBRIC, parseToolResponse } from './fixtures.js';
 
-const CLI_PATH = path.resolve(import.meta.dirname, '../../dist/cli.js');
-const PASS_RUBRIC = {
-  previewFidelity: true,
-  visualHierarchyLayout: true,
-  typographyContrast: true,
-  realisticContentEdgeLengths: true,
-  completeUiStates: true,
-  responsiveKeyboardAccess: true,
-  responsivenessPlatformFit: true
-};
-
-function parseToolResponse(raw: Record<string, unknown>): { isError: boolean; data: Record<string, unknown> } {
-  const first = (raw.content as Array<{ text?: string }> | undefined)?.[0];
-  assert.ok(first?.text);
-  return {
-    isError: Boolean(raw.isError),
-    data: JSON.parse(first.text) as Record<string, unknown>
-  };
-}
-
-function initGitRepo(dir: string): void {
-  execFileSync('git', ['init', '-q'], { cwd: dir });
-  execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: dir });
-  execFileSync('git', ['config', 'user.name', 'Test User'], { cwd: dir });
-}
-
-function commitAll(dir: string, message: string): void {
-  execFileSync('git', ['add', '-A'], { cwd: dir });
-  execFileSync('git', ['commit', '-q', '-m', message], { cwd: dir });
+function nodeReport(reporter: 'tap' | 'junit', body: string): string {
+  return execFileSync(process.execPath, [
+    '--test-reporter=' + reporter, '--input-type=module', '-e',
+    "import { describe, it, test } from 'node:test';\n" + body
+  ], { encoding: 'utf8', env: { ...process.env, NODE_TEST_CONTEXT: undefined } });
 }
 
 function setupFocusedSingleTicket(
@@ -146,7 +125,7 @@ function setupFocusedSingleTicket(
   return { manifestToken: manifest.manifestToken as string, proposalHash, recordPaths };
 }
 
-describe('stage 2 tool split, topology, audit, receipts, and browser facts', () => {
+describe('core MCP tool contracts, review topology, test receipts, and browser facts', () => {
   it('exposes 18 honest MCP tools with <4KB schemas and enforces additivity on destructiveHint=false tools', async () => {
     const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-s2-mcp-'));
     const ws = path.join(temp, 'ws');
@@ -761,6 +740,50 @@ describe('stage 2 tool split, topology, audit, receipts, and browser facts', () 
     }
   });
 
+  it('requires real passing executions and consistent counts across TAP, JUnit, and JSON receipts', () => {
+    const parse = (rawOutput: string) =>
+      parseTestReceipt('.', { command: 'test', exitCode: 0, rawOutput }).parsedReceipt;
+    const json = (extra: object) =>
+      JSON.stringify({ numTotalTests: 1, numPassedTests: 1, numFailedTests: 0, ...extra });
+    for (const raw of [
+      'ok 1 - skipped # SKIP\n1..1',
+      'ok 1 - interrupted\n1..2',
+      'ok 1\n1..1\nBail out! fatal',
+      'not ok 1 - failed\n1..1\n# tests 1\n# pass 1\n# fail 0',
+      '<testsuite tests="1" skipped="1"/>',
+      '<TestSuite tests="1" Failures="1"/>',
+      '<testsuite tests="1" failures="0"><testcase Status="failed"/></testsuite>',
+      '<testsuite tests="1"><testcase STATUS="notrun"/></testsuite>',
+      '<testsuites tests="1" failures="0"><testsuite tests="1" failures="1"/></testsuites>',
+      '<testsuites><testsuite tests="1"><testcase name="a"/></testsuite><testsuite tests="0"/><!-- tests 3 --><!-- suites 0 --><!-- pass 3 --><!-- fail 0 --><!-- cancelled 0 --><!-- skipped 0 --><!-- todo 0 --></testsuites>',
+      nodeReport('junit', "describe('empty', () => {});"),
+      json({ numPassedTests: 0, numPendingTests: 1 }),
+      json({ success: false }),
+      json({ numFailedTestSuites: 1 }),
+      json({ testResults: [{ status: 'failed', assertionResults: [{ status: 'passed' }] }] })
+    ]) {
+      assert.equal(parse(raw).parsedPassed, false, raw);
+    }
+
+    for (const reporter of ['tap', 'junit'] as const) {
+      const nested = nodeReport(
+        reporter,
+        "describe('outer', () => { describe('inner', () => { it('first', () => {}); it.skip('later', () => {}); }); it('sibling', () => {}); });"
+      );
+      const receipt = parse(nested);
+      assert.equal(receipt.parsedPassed, true, nested);
+      assert.equal(receipt.totalTests, 3);
+      assert.equal(receipt.passedTests, 2);
+      assert.equal(receipt.skippedTests, 1);
+    }
+
+    assert.deepEqual(
+      formatReceiptTests(parseTestReceipt('.', { command: 'test', exitCode: 1, rawOutput: 'ok 1\nnot ok 2\nok 3 # SKIP\n1..3' }).parsedReceipt),
+      { value: '1 pass / 1 fail', detail: '1 skipped' }
+    );
+    assert.throws(() => parse('<testsuite tests="1"><testcase/>'), { code: 'UNPARSEABLE_TEST_RECEIPT' });
+  });
+
   it('parses TAP, JUnit, and JSON test receipts, promotes evidenceLevel to receipt_parsed, and rejects mismatches', () => {
     const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'sn-s2-receipts-'));
     try {
@@ -843,6 +866,40 @@ describe('stage 2 tool split, topology, audit, receipts, and browser facts', () 
       const recJson = deliveryReceipt({ workspacePath: ws, dataRoot }).receipt as DeliveryReceipt;
       assert.equal(recJson.tests?.parsedReceipt?.format, 'vitest_json');
       assert.equal(recJson.tests?.evidenceLevel, 'receipt_parsed');
+
+      const jestJson = JSON.stringify({
+        numTotalTestSuites: 1,
+        numPassedTestSuites: 1,
+        numFailedTestSuites: 0,
+        numPendingTestSuites: 0,
+        numRuntimeErrorTestSuites: 0,
+        numTotalTests: 3,
+        numPassedTests: 3,
+        numFailedTests: 0,
+        numPendingTests: 0,
+        numTodoTests: 0,
+        openHandles: [],
+        startTime: 1,
+        success: true,
+        wasInterrupted: false
+      });
+      verifyDelivery({
+        workspacePath: ws,
+        dataRoot,
+        action: 'record_tests',
+        tests: {
+          testerWorkerId: 't1',
+          manifestToken,
+          revisionId: 'rev-1',
+          summary: 'jest ok',
+          suites: [{ name: 'jest', kind: 'integration', requirementIds: ['R1'], criteria: [{ requirementId: 'R1', criterion: 'Returns expected value' }], passed: true, details: 'ok' }],
+          testReceipt: { command: 'jest --json', exitCode: 0, rawOutput: jestJson }
+        }
+      });
+      const recJest = deliveryReceipt({ workspacePath: ws, dataRoot }).receipt as DeliveryReceipt;
+      assert.equal(recJest.tests?.parsedReceipt?.format, 'jest_json');
+      assert.equal(recJest.tests?.parsedReceipt?.passedTests, 3);
+      assert.equal(recJest.tests?.evidenceLevel, 'receipt_parsed');
     } finally {
       fs.rmSync(temp, { recursive: true, force: true });
     }

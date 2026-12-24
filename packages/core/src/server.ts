@@ -29,12 +29,119 @@ import {
   makeMcpAppToolMeta
 } from './mcp-apps.js';
 import { runWithGitContextCache } from './hygiene.js';
+import type { DeliveryReceipt } from './receipt.js';
 import { getProjectPaths, loadProjectState } from './storage.js';
-import { SecondnatureError } from './types.js';
+import { HARD_SAFETY_CEILINGS, SecondnatureError } from './types.js';
 
 export const SERVER_NAME = 'secondnature-core';
 export const SERVER_VERSION = '1.0.0';
 const MAX_STRUCTURED_CONTENT_BYTES = 512_000;
+const PATH_SAMPLE_SIZE = 5;
+const compactSchema = z.boolean().optional().describe('Summarize successful results. Omit for full detail.');
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function pathSummary(name: string, paths: unknown): Record<string, unknown> {
+  if (!Array.isArray(paths)) return {};
+  return {
+    [`${name}Count`]: paths.length,
+    [`${name}Sample`]: paths.slice(0, PATH_SAMPLE_SIZE)
+  };
+}
+
+function compactManifest(manifest: Record<string, unknown>): Record<string, unknown> {
+  const { snapshotDiffBase, artifactHashes, changedFiles, artifactPaths, ...identity } = manifest;
+  return {
+    ...identity,
+    ...pathSummary('changedFiles', changedFiles),
+    ...pathSummary('artifactPaths', artifactPaths)
+  };
+}
+
+function previousVerification(record: unknown): Record<string, unknown> | null {
+  if (!isRecord(record)) return null;
+  const { revisionId, verifiedAt, supersededAt, supersededReason } = record;
+  return {
+    revisionId,
+    verifiedAt,
+    ...(supersededAt ? { supersededAt } : {}),
+    ...(supersededReason ? { supersededReason } : {})
+  };
+}
+
+function projectResponse(payload: Record<string, unknown>, compact?: boolean): Record<string, unknown> {
+  if (!compact || !isRecord(payload.status)) return payload;
+  const {
+    originalRequest, deliveryManifestChangedFiles, deliveryManifestArtifactPaths,
+    recordPaths, deliveryManifest, verification, leases, ...status
+  } = payload.status;
+  if (isRecord(leases)) {
+    const { items, ...counts } = leases;
+    status.leases = counts;
+  }
+  if (isRecord(verification)) {
+    const { artifactPaths, lastVerifiedDelivery, ...live } = verification;
+    status.verification = { ...live, lastVerifiedDelivery: previousVerification(lastVerifiedDelivery) };
+  }
+  const { standaloneReview } = status;
+  if (isRecord(standaloneReview)) {
+    const manifest = standaloneReview.deliveryManifest;
+    status.standaloneReview = {
+      ...standaloneReview,
+      deliveryManifest: isRecord(manifest) ? compactManifest(manifest) : manifest
+    };
+  }
+  status.deliveryManifest = isRecord(deliveryManifest) ? compactManifest(deliveryManifest) : deliveryManifest;
+  if (!payload.recordPaths) status.recordPaths = recordPaths;
+  return { ...payload, compact: true, status };
+}
+
+function verificationResponse(payload: Record<string, unknown>, compact?: boolean): Record<string, unknown> {
+  if (!compact) return payload;
+  if (payload.recorded === 'manifest') {
+    return { ...compactManifest(payload), compact: true };
+  }
+  const { deliveryManifest, ...evaluation } = payload;
+  if (evaluation.lastVerifiedDelivery) {
+    evaluation.lastVerifiedDelivery = previousVerification(evaluation.lastVerifiedDelivery);
+  }
+  const { currentWorkspace } = evaluation;
+  if (isRecord(currentWorkspace)) {
+    const { dirtyPaths, ...live } = currentWorkspace;
+    evaluation.currentWorkspace = { ...live, ...pathSummary('dirtyPaths', dirtyPaths) };
+  }
+  return {
+    ...evaluation,
+    compact: true,
+    deliveryManifest: isRecord(deliveryManifest) ? compactManifest(deliveryManifest) : deliveryManifest,
+    nextAction: payload.currentlyVerified
+      ? 'Inspect sn_delivery_receipt.'
+      : 'Check for holds and resolve unmet conditions before proceeding.'
+  };
+}
+
+function compactReceipt(receipt: DeliveryReceipt): Record<string, unknown> {
+  return {
+    scope: receipt.scope,
+    runId: receipt.runId,
+    workflowMode: receipt.workflowMode,
+    reviewTopology: receipt.reviewTopology,
+    ticketQaMode: receipt.ticketQaMode,
+    phase: receipt.phase,
+    holdState: receipt.holdState,
+    summary: receipt.summary,
+    integrity: compactManifest(receipt.integrity),
+    checks: receipt.checks.map(({ id, status, evidenceLevel, summary }) => ({
+      id, status, evidenceLevel,
+      ...(status === 'fail' || status === 'open' ? { summary } : {})
+    })),
+    targetedReopen: receipt.targetedReopen,
+    residualRisks: receipt.residualRisks,
+    unmetConditions: receipt.unmetConditions
+  };
+}
 
 function okResult(
   payload: Record<string, unknown>,
@@ -134,6 +241,14 @@ const LOCAL_STATE_DESTRUCTIVE_IDEMPOTENT_ANNOTATIONS: ToolAnnotations = {
 };
 
 const acceptanceCriterionSchema = z.string().regex(/\S/, 'An acceptance criterion cannot be blank.');
+
+const ticketClaimItemSchema = z.object({
+  ticketId: z.string().min(1),
+  workerId: z.string().min(1),
+  role: z.enum(['specialist', 'qa', 'integrator']),
+  parentLeaseId: z.string().min(1).optional(),
+  worktreePath: z.string().min(1).optional()
+}).strict();
 
 const structuralLimitsOverrideSchema = z
   .object({
@@ -346,19 +461,15 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
           .optional(),
         initialDecisions: z.array(decisionItemSchema).optional(),
         limitOverrides: structuralLimitsOverrideSchema,
+        compact: compactSchema,
         dataRoot: z.string().optional()
       }
     },
-    async (args) =>
-      runSafely(() =>
-        projectInit(
-          withDefaultRoot({
-            ...args,
-            startNewRun: false,
-            allowDestructiveMutation: false
-          })
-        )
-      )
+    async ({ compact, ...args }) =>
+      runSafely(() => projectResponse(
+        projectInit(withDefaultRoot({ ...args, startNewRun: false, allowDestructiveMutation: false })),
+        compact
+      ))
   );
 
   server.registerTool(
@@ -381,19 +492,15 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
         sensitiveInputHandling: z.enum(['warn', 'redact', 'reject']).optional(),
         initialRequirements: z.array(initialRequirementSchema).optional(),
         limitOverrides: structuralLimitsOverrideSchema,
+        compact: compactSchema,
         dataRoot: z.string().optional()
       }
     },
-    async (args) =>
-      runSafely(() =>
-        projectInit(
-          withDefaultRoot({
-            ...args,
-            startNewRun: args.startNewRun ?? true,
-            allowDestructiveMutation: true
-          })
-        )
-      )
+    async ({ compact, ...args }) =>
+      runSafely(() => projectResponse(
+        projectInit(withDefaultRoot({ ...args, startNewRun: args.startNewRun ?? true, allowDestructiveMutation: true })),
+        compact
+      ))
   );
 
   server.registerTool(
@@ -405,12 +512,13 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
       annotations: LOCAL_STATE_READONLY_ANNOTATIONS,
       inputSchema: {
         workspacePath: z.string().min(1),
+        compact: compactSchema,
         dataRoot: z.string().optional()
       }
     },
-    async (args) =>
+    async ({ compact, ...args }) =>
       runSafely(
-        () => projectStatus(withDefaultRoot(args)),
+        () => projectResponse(projectStatus(withDefaultRoot(args)), compact),
         (payload) => ({ ok: true, ...payload })
       )
   );
@@ -430,10 +538,11 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
         resume: z.boolean().optional(),
         unblockTicketId: z.string().min(1).optional(),
         humanApprovalNote: z.string().optional(),
+        compact: compactSchema,
         dataRoot: z.string().optional()
       }
     },
-    async (args) => runSafely(() => projectControl(withDefaultRoot(args)))
+    async ({ compact, ...args }) => runSafely(() => projectResponse(projectControl(withDefaultRoot(args)), compact))
   );
 
   server.registerTool(
@@ -448,25 +557,26 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
         workspacePath: z.string().min(1),
         scope: z.enum(['build', 'standalone']).optional(),
         format: z.enum(['both', 'json', 'markdown']).optional(),
+        compact: z.boolean().optional().describe('Summarize text, default to JSON and keep full structured app data.'),
         dataRoot: z.string().optional()
       }
     },
-    async (args) =>
+    async ({ compact, ...args }) =>
       runWithGitContextCache(() => {
         try {
+          const format = args.format ?? (compact ? 'json' : 'both');
           const full = deliveryReceipt(
             withDefaultRoot({
               ...args,
-              format: args.format === 'json' ? 'json' : 'both'
+              format: format === 'json' ? 'json' : 'both'
             })
           );
           const { markdown: _unusedMarkdown, ...withoutMarkdown } = full;
-          const textPayload =
-            args.format === 'markdown'
-              ? (() => {
-                  const { receipt: _unusedReceipt, ...withoutReceipt } = full;
-                  return withoutReceipt;
-                })()
+          const { receipt, ...withoutReceipt } = full;
+          const textPayload = format === 'markdown'
+            ? withoutReceipt
+            : compact
+              ? { ...withoutReceipt, compact: true, receipt: compactReceipt(receipt as DeliveryReceipt) }
               : full;
           return okResult(textPayload, {
             ok: true,
@@ -745,21 +855,27 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
   server.registerTool(
     'sn_ticket_claim',
     {
-      title: 'Claim ticket lease with structural and ownership guards',
+      title: 'Claim one ticket or an atomic batch of ticket leases',
       description:
-        'Atomically claim a specialist, independent QA, or integrator lease after validating hold state, proposal approval, DAG readiness (single-ticket builds may claim integrator from IN_QA; multi-ticket builds require ACCEPTED), symmetric overlapping-path locks whenever either role may write, concurrency, depth, and disk bounds.',
+        'Supply ticketId, workerId and role for one lease, or claims[] for an all-or-nothing batch in one workspace. Batch results are returned in claims[] in input order. Each claim checks approval, readiness, independent QA, ownership against existing and requested leases, concurrency, depth and disk limits.',
       annotations: LOCAL_STATE_ADDITIVE_ANNOTATIONS,
       inputSchema: {
         workspacePath: z.string().min(1),
-        ticketId: z.string().min(1),
-        workerId: z.string().min(1),
-        role: z.enum(['specialist', 'qa', 'integrator']),
-        parentLeaseId: z.string().min(1).optional(),
-        worktreePath: z.string().min(1).optional(),
+        ...ticketClaimItemSchema.partial().shape,
+        claims: z.array(ticketClaimItemSchema).min(1).max(HARD_SAFETY_CEILINGS.maxConcurrentWorkers).optional(),
         dataRoot: z.string().optional()
       }
     },
-    async (args) => runSafely(() => ticketClaim(withDefaultRoot(args)))
+    async (args) => runSafely(() => {
+      const { claims, ticketId, workerId, role } = args;
+      if (claims !== undefined) {
+        return ticketClaim(withDefaultRoot({ ...args, claims }));
+      }
+      if (!ticketId || !workerId || !role) {
+        throw new SecondnatureError('INVALID_TICKET_CLAIM', 'Supply ticketId, workerId and role, or a claims array.');
+      }
+      return ticketClaim(withDefaultRoot({ ...args, ticketId, workerId, role }));
+    })
   );
 
   server.registerTool(
@@ -829,12 +945,13 @@ export function createSecondnatureServer(defaultDataRoot?: string, defaultPlugin
           })
           .optional(),
         hygieneFiles: z.array(z.string()).optional(),
+        compact: compactSchema,
         dataRoot: z.string().optional()
       }
     },
-    async (args) =>
+    async ({ compact, ...args }) =>
       runSafely(
-        () => verifyDelivery(withDefaultRoot(args)),
+        () => verificationResponse(verifyDelivery(withDefaultRoot(args)), compact),
         (payload) => (args.action === 'evaluate' ? { ok: true, ...payload } : undefined)
       )
   );

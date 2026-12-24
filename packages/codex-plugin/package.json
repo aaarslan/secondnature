@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "license": "MIT",
   "type": "module",
+  "imports": {
+    "#plugin-shared/*.js": "./dist/shared/*.js"
+  },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "bin": {
@@ -15,15 +18,15 @@
     "node": ">=22.0.0"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json && node -e \"import('node:fs').then(f=>f.chmodSync('dist/cli.js',0o755))\"",
+    "build": "tsc -p ../plugin-shared/tsconfig.json --outDir dist/shared && tsc -p tsconfig.json && node -e \"import('node:fs').then(f=>f.chmodSync('dist/cli.js',0o755))\"",
     "package": "npm run build && node dist/cli.js build",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "tsc -p tsconfig.typecheck.json --noEmit",
     "test": "npm run package && tsc -p tsconfig.test.json && node --test dist-test/test/*.test.js"
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "^1.25.0",
     "@secondnature/core": "1.0.0",
     "@types/node": "^22.10.0",
-    "typescript": "^5.8.0"
+    "typescript": "7.1.2"
   }
 }

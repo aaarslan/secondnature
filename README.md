@@ -477,6 +477,32 @@ Secondnature splits into **three lean layers** (detailed in [ARCHITECTURE.md](AR
 2. **Layer 2 — `secondnature-core` (TypeScript / Node.js >= 22 stdio MCP):** 18 focused `sn_*` tools (`2` read-only `sn_project_status` / `sn_delivery_receipt`, `7` strictly additive `destructiveHint: false`, `9` destructive `destructiveHint: true`; every `inputSchema < 4,096 B`) and 5 MCP resources (`3` `secondnature://references/*` + `2` progressive SEP-1865 MCP Apps `ui://secondnature/{proposal-review,delivery-receipt}`) managing deterministic state transitions, exact `recordPaths` (including external `receipt.md` and `visualQaDir`), default-reject credential scanning across all persisted tool inputs, file-diff-audited targeted carryover, `sn_project_reset` archiving/upgrades (`runRequestId` ring-buffer dedup), revision-bound approvals, sealed plan slots, file ownership locks, `worktreePath` isolation for Antigravity `Workspace="branch"`, parsed test receipts (`receipt_parsed`), anti-reward-hacking diff audit with `DEC-xx` waivers, `browser-facts.json` + honest `hostSurface`, opt-in `strictCriterionCoverage` (default `false`), bounded retries with human `unblockTicketId` recovery, crash recovery (`stateEpoch` + owner-token lockfile), and diff-only static comment/bloat hygiene.
 3. **Layer 3 — Engineering Methodology & Craft:** Five progressive-disclosure skills, 14 specialist role prompts, the 7-dimension Visual UX/UI Rubric + AI Slop Audit, neutral interactive preview shell, and `SECONDNATURE.md` configuration.
 
+### Claiming several tickets together
+
+In a build, a dispatcher that knows all the assignments can request several leases in one `sn_ticket_claim` call. Keep each ticket's optional `parentLeaseId` and `worktreePath` on its own entry.
+
+```json
+{
+  "workspacePath": "/path/to/project",
+  "claims": [
+    { "ticketId": "T1", "workerId": "worker_a", "role": "specialist" },
+    { "ticketId": "T2", "workerId": "worker_b", "role": "specialist" }
+  ]
+}
+```
+
+Submit distinct, ready tickets within the remaining worker capacity. The engine checks ownership against active leases and within the batch. If any entry fails validation, no ticket in the batch gets a lease. On success, `claims` contains one `{ lease, ticket, craftPolicy }` result per entry in request order. Pass each worker its own lease and transition each ticket separately. If the response is lost, check `sn_project_status` before retrying.
+
+For one ticket, keep sending `ticketId`, `workerId`, and `role` alongside `workspacePath`. The response still returns `lease`, `ticket`, and `craftPolicy` at the top level.
+
+### Compact MCP responses
+
+Add `"compact": true` to `sn_project_init`, `sn_project_reset`, `sn_project_status`, `sn_project_control`, `sn_verify_delivery`, or `sn_delivery_receipt` to reduce context use. Omitting the flag or setting it to `false` keeps the original response. The flag applies to one call. It never changes the saved project, approval rules, checks, or error responses.
+
+Compact evaluation keeps the verdict, unmet conditions, live integrity results, manifest identity, and receipt path. The engine still checks every file. Instead of returning per-file hash maps, it reports counts and up to five paths per list, such as `changedFilesCount` and `changedFilesSample`. Use the read-only `sn_project_status` or `sn_delivery_receipt` without the flag for full detail. Do not repeat a mutation to expand a result. The complete snapshot remains in the private `tasks.json` record.
+
+Compact receipts default to JSON text with gate statuses, evidence levels, and residual risks. An explicit `format` still controls Markdown inclusion. The receipt app receives full structured data within its existing size limit.
+
 ### Reading a delivery receipt
 
 Ask your assistant, **“Show me what passed, what failed, and what still needs checking.”** The receipt opens with a verdict, test results for each requirement, review approvals, and any remaining work. The engineering details name the tests, show the checks they cover, and list the files and version behind the result.

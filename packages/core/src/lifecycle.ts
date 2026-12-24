@@ -1,6 +1,8 @@
 import fs from 'node:fs';
-import { loadProjectConfig, mergeStructuralLimits } from './config.js';
-import { captureGitBaseline, runWithGitContextCache } from './hygiene.js';
+import {
+  loadProjectConfig,
+  mergeStructuralLimits } from './config.js';
+import { captureGitBaseline } from './hygiene.js';
 import {
   applySensitiveTextPolicy,
   assertNoSensitiveDataInToolInput,
@@ -11,7 +13,7 @@ import {
   archiveCurrentRun,
   computeProjectId,
   ensureProjectLayout,
-  getProjectPaths,
+  ProjectPaths,
   loadAcceptedRunRequests,
   loadProjectState,
   recordAcceptedRunRequest,
@@ -19,6 +21,7 @@ import {
   withProjectLock
 } from './storage.js';
 import {
+  InitialDecisionInput,
   ProjectControlInput,
   ProjectInitInput,
   ProjectStatusInput,
@@ -27,10 +30,7 @@ import {
 } from './engine-inputs.js';
 import {
   activeLeases,
-  assessDeliveryEligibility,
   assertNotHeld,
-  assertWorkspaceDir,
-  buildCompactStatus,
   buildRecordPaths,
   buildUniqueIncomingRequirements,
   canonicalHash,
@@ -40,22 +40,26 @@ import {
   collectProposalDriftIssues,
   computeBriefHash,
   computeConfigPolicyHash,
-  computeCurrentHygieneReport,
   computeLiveEffectiveConfig,
   demoteVerifiedTickets,
-  findAffectedTicketsTransitively,
+  findDownstreamDependentTickets,
   findDuplicateRequirementIds,
   getActiveHold,
   getLatestProposal,
   invalidateLatestProposalIfDrifted,
-  isDependencySatisfied,
   mintRunId,
   refreshReadyTickets,
   releaseAllActiveLeases,
   reloadEffectiveConfig,
   requireState,
-  setHoldState
+  setHoldState,
+  withProjectContext
 } from './engine-state.js';
+import {
+  assessDeliveryEligibility,
+  buildCompactStatus,
+  computeCurrentHygieneReport
+} from './delivery-evaluation.js';
 import {
   DecisionRecord,
   ProjectState,
@@ -67,11 +71,47 @@ import {
   WorkflowMode
 } from './types.js';
 
-function processAcceptanceCriterion(criterion: string, handling: SensitiveInputHandling) {
-  if (!criterion.trim()) {
-    throw new SecondnatureError('EMPTY_ACCEPTANCE_CRITERION', 'An acceptance criterion cannot be blank.');
+function createInputScanner(handling: SensitiveInputHandling = DEFAULT_SENSITIVE_INPUT_HANDLING) {
+  const detectedKinds = new Set<string>();
+  let redactedCount = 0;
+
+  function scanText(raw: string): string {
+    const result = applySensitiveTextPolicy(raw, handling);
+    for (const kind of result.detectedKinds) detectedKinds.add(kind);
+    redactedCount += result.redactedCount;
+    return result.text;
   }
-  return applySensitiveTextPolicy(criterion, handling);
+
+  function scanCriterion(criterion: string): string {
+    if (!criterion.trim()) {
+      throw new SecondnatureError('EMPTY_ACCEPTANCE_CRITERION', 'An acceptance criterion cannot be blank.');
+    }
+    return scanText(criterion);
+  }
+
+  function scanDecision(decision: InitialDecisionInput) {
+    return {
+      question: scanText(decision.question),
+      recommendation: scanText(decision.recommendation),
+      chosen: scanText(decision.chosen),
+      alternatives: (decision.alternatives ?? []).map(scanText),
+      consequences: scanText(decision.consequences),
+      decidedBy: decision.decidedBy
+    };
+  }
+
+  function finish(rejectionMessage: string) {
+    const kinds = [...detectedKinds].sort();
+    if (handling === 'reject' && kinds.length > 0) {
+      throw new SecondnatureError('SENSITIVE_INPUT_DETECTED', rejectionMessage, { detectedKinds: kinds });
+    }
+    return {
+      redactedCount,
+      ...(handling === 'warn' && kinds.length > 0 ? { privacyWarning: buildPrivacyWarning(kinds) } : {})
+    };
+  }
+
+  return { scanText, scanCriterion, scanDecision, finish };
 }
 
 function normalizeResearchSources(
@@ -106,58 +146,16 @@ function processSensitiveProjectInitInputs(input: ProjectInitInput, now: string)
   initialRequirements: Array<{ id?: string; text: string; acceptanceCriteria?: string[] }>;
   initialResearch?: ResearchFinding;
   initialDecisions: DecisionRecord[];
-  detectedKinds: string[];
   redactedCount: number;
   privacyWarning?: Record<string, unknown>;
 } {
-  const handling: SensitiveInputHandling = input.sensitiveInputHandling ?? DEFAULT_SENSITIVE_INPUT_HANDLING;
-  const detectedKinds = new Set<string>();
-  let redactedCount = 0;
-
-  const scanText = (raw: string): string => {
-    const res = applySensitiveTextPolicy(raw, handling);
-    for (const kind of res.detectedKinds) {
-      detectedKinds.add(kind);
-    }
-    redactedCount += res.redactedCount;
-    return res.text;
-  };
-
-  const reqResult = applySensitiveTextPolicy(input.originalRequest ?? '', handling);
-  for (const kind of reqResult.detectedKinds) {
-    detectedKinds.add(kind);
-  }
-  redactedCount += reqResult.redactedCount;
-
-  const processedReqs = (input.initialRequirements ?? []).map((item) => {
-    const idResult = item.id !== undefined ? applySensitiveTextPolicy(item.id, handling) : undefined;
-    if (idResult) {
-      for (const kind of idResult.detectedKinds) {
-        detectedKinds.add(kind);
-      }
-      redactedCount += idResult.redactedCount;
-    }
-    const textResult = applySensitiveTextPolicy(item.text, handling);
-    for (const kind of textResult.detectedKinds) {
-      detectedKinds.add(kind);
-    }
-    redactedCount += textResult.redactedCount;
-
-    const processedCriteria = item.acceptanceCriteria?.map((criterion) => {
-      const critResult = processAcceptanceCriterion(criterion, handling);
-      for (const kind of critResult.detectedKinds) {
-        detectedKinds.add(kind);
-      }
-      redactedCount += critResult.redactedCount;
-      return critResult.text;
-    });
-
-    return {
-      ...(idResult !== undefined ? { id: idResult.text } : {}),
-      text: textResult.text,
-      ...(processedCriteria !== undefined ? { acceptanceCriteria: processedCriteria } : {})
-    };
-  });
+  const { scanText, scanCriterion, scanDecision, finish } = createInputScanner(input.sensitiveInputHandling);
+  const originalRequest = scanText(input.originalRequest ?? '');
+  const initialRequirements = (input.initialRequirements ?? []).map(item => ({
+    ...(item.id !== undefined ? { id: scanText(item.id) } : {}),
+    text: scanText(item.text),
+    ...(item.acceptanceCriteria ? { acceptanceCriteria: item.acceptanceCriteria.map(scanCriterion) } : {})
+  }));
 
   let initialResearch: ResearchFinding | undefined;
   if (input.initialResearch) {
@@ -178,8 +176,8 @@ function processSensitiveProjectInitInputs(input: ProjectInitInput, now: string)
       topic: scanText(input.initialResearch.topic),
       conclusion: scanText(input.initialResearch.conclusion),
       sources,
-      alternatives: (input.initialResearch.alternatives ?? []).map((item) => scanText(item)),
-      constraints: (input.initialResearch.constraints ?? []).map((item) => scanText(item)),
+      alternatives: (input.initialResearch.alternatives ?? []).map(scanText),
+      constraints: (input.initialResearch.constraints ?? []).map(scanText),
       scope: 'brief',
       createdAt: now
     };
@@ -187,12 +185,7 @@ function processSensitiveProjectInitInputs(input: ProjectInitInput, now: string)
 
   const initialDecisions: DecisionRecord[] = (input.initialDecisions ?? []).map((dec, idx) => ({
     id: `DEC-${String(idx + 1).padStart(2, '0')}`,
-    question: scanText(dec.question),
-    recommendation: scanText(dec.recommendation),
-    chosen: scanText(dec.chosen),
-    alternatives: (dec.alternatives ?? []).map((alt) => scanText(alt)),
-    consequences: scanText(dec.consequences),
-    decidedBy: dec.decidedBy,
+    ...scanDecision(dec),
     createdAt: now
   }));
 
@@ -203,23 +196,14 @@ function processSensitiveProjectInitInputs(input: ProjectInitInput, now: string)
     'initialDecisions'
   ]);
 
-  const sortedKinds = [...detectedKinds].sort();
-  if (handling === 'reject' && sortedKinds.length > 0) {
-    throw new SecondnatureError(
-      'SENSITIVE_INPUT_DETECTED',
-      'Refused to persist input containing credential-shaped text under sensitiveInputHandling="reject". Remove sensitive values or pass sensitiveInputHandling="redact" to mask them explicitly.',
-      { detectedKinds: sortedKinds }
-    );
-  }
-
   return {
-    originalRequest: reqResult.text,
-    initialRequirements: processedReqs,
+    originalRequest,
+    initialRequirements,
     ...(initialResearch ? { initialResearch } : {}),
     initialDecisions,
-    detectedKinds: sortedKinds,
-    redactedCount,
-    ...(handling === 'warn' && sortedKinds.length > 0 ? { privacyWarning: buildPrivacyWarning(sortedKinds) } : {})
+    ...finish(
+      'Refused to persist input containing credential-shaped text under sensitiveInputHandling="reject". Remove sensitive values or pass sensitiveInputHandling="redact" to mask them explicitly.'
+    )
   };
 }
 
@@ -241,9 +225,10 @@ function isFreshUntouchedRun(state: ProjectState): boolean {
 }
 
 export function projectInit(input: ProjectInitInput): Record<string, unknown> {
-  return runWithGitContextCache(() => {
-  const workspacePath = assertWorkspaceDir(input.workspacePath);
-  const paths = getProjectPaths(workspacePath, input.dataRoot);
+  return withProjectContext(input, (paths, workspacePath) => initializeRun(input, paths, workspacePath));
+}
+
+function initializeRun(input: ProjectInitInput, paths: ProjectPaths, workspacePath: string): Record<string, unknown> {
   const initNow = new Date().toISOString();
   const processed = processSensitiveProjectInitInputs(input, initNow);
   const allowDestructiveMutation = input.allowDestructiveMutation !== false;
@@ -259,6 +244,7 @@ export function projectInit(input: ProjectInitInput): Record<string, unknown> {
     const now = initNow;
     const existing = loadProjectState(paths);
     let archivedPreviousRunPath: string | undefined;
+    let validatedRequirements: ProjectState['requirements'] | undefined;
     const startNewRunFingerprint = canonicalHash({
       originalRequest: processed.originalRequest,
       assignmentType: input.assignmentType ?? 'full_build',
@@ -273,7 +259,7 @@ export function projectInit(input: ProjectInitInput): Record<string, unknown> {
       if (!processed.originalRequest || processed.originalRequest.trim().length === 0) {
         throw new SecondnatureError('EMPTY_REQUEST', 'originalRequest must be a non-empty string.');
       }
-      buildUniqueIncomingRequirements([], processed.initialRequirements, now, false);
+      validatedRequirements = buildUniqueIncomingRequirements([], processed.initialRequirements, now, false);
 
       const acceptedRequests = loadAcceptedRunRequests(paths);
       const historicalMatch = input.runRequestId
@@ -559,7 +545,7 @@ export function projectInit(input: ProjectInitInput): Record<string, unknown> {
       throw new SecondnatureError('EMPTY_REQUEST', 'originalRequest must be a non-empty string.');
     }
 
-    const requirements = buildUniqueIncomingRequirements([], processed.initialRequirements, now, false);
+    const requirements = validatedRequirements ?? buildUniqueIncomingRequirements([], processed.initialRequirements, now, false);
     ensureProjectLayout(paths);
 
     const workflowMode: WorkflowMode = input.workflowMode ?? 'full';
@@ -629,35 +615,20 @@ export function projectInit(input: ProjectInitInput): Record<string, unknown> {
       recordPaths: buildRecordPaths(paths)
     };
   });
-  });
 }
 
 export function projectStatus(input: ProjectStatusInput): Record<string, unknown> {
-  return runWithGitContextCache(() => {
-  const workspacePath = assertWorkspaceDir(input.workspacePath);
-  const paths = getProjectPaths(workspacePath, input.dataRoot);
-
-  if (!fs.existsSync(paths.tasksPath)) {
-    throw new SecondnatureError(
-      'PROJECT_NOT_INITIALIZED',
-      'No Secondnature project found for this workspace. Call sn_project_init first.',
-      { tasksPath: paths.tasksPath }
-    );
-  }
-
-  const state = requireState(paths);
-  return {
+  return withProjectContext(input, paths => ({
     releasedLeases: [],
-    status: buildCompactStatus(state, paths)
-  };
-  });
+    status: buildCompactStatus(requireState(paths), paths)
+  }));
 }
 
 export function projectControl(input: ProjectControlInput): Record<string, unknown> {
-  return runWithGitContextCache(() => {
-  const workspacePath = assertWorkspaceDir(input.workspacePath);
-  const paths = getProjectPaths(workspacePath, input.dataRoot);
+  return withProjectContext(input, (paths, workspacePath) => applyProjectControl(input, paths, workspacePath));
+}
 
+function applyProjectControl(input: ProjectControlInput, paths: ProjectPaths, workspacePath: string): Record<string, unknown> {
   if (!fs.existsSync(paths.tasksPath)) {
     throw new SecondnatureError(
       'PROJECT_NOT_INITIALIZED',
@@ -822,7 +793,7 @@ export function projectControl(input: ProjectControlInput): Record<string, unkno
         }
         const latest = getLatestProposal(state);
         if (latest && !latest.invalidatedReason) {
-          const driftIssues = collectProposalDriftIssues(workspacePath, state, latest, true, state.config);
+          const driftIssues = collectProposalDriftIssues(workspacePath, state, latest, state.config);
           if (driftIssues.length > 0) {
             const driftResult = invalidateLatestProposalIfDrifted(
               state,
@@ -936,27 +907,14 @@ export function projectControl(input: ProjectControlInput): Record<string, unkno
       status: buildCompactStatus(state, paths)
     };
   });
-  });
 }
 
 export function recordResearch(input: RecordResearchInput): Record<string, unknown> {
-  return runWithGitContextCache(() => {
-  const workspacePath = assertWorkspaceDir(input.workspacePath);
-  const paths = getProjectPaths(workspacePath, input.dataRoot);
+  return withProjectContext(input, (paths) => storeResearchFinding(input, paths));
+}
 
-  const handling: SensitiveInputHandling = input.sensitiveInputHandling ?? DEFAULT_SENSITIVE_INPUT_HANDLING;
-  const detectedKinds = new Set<string>();
-  let redactedCount = 0;
-
-  const scanText = (raw: string): string => {
-    const res = applySensitiveTextPolicy(raw, handling);
-    for (const kind of res.detectedKinds) {
-      detectedKinds.add(kind);
-    }
-    redactedCount += res.redactedCount;
-    return res.text;
-  };
-
+function storeResearchFinding(input: RecordResearchInput, paths: ProjectPaths): Record<string, unknown> {
+  const { scanText, finish } = createInputScanner(input.sensitiveInputHandling);
   const now = new Date().toISOString();
   const sources = normalizeResearchSources(input.sources, input.localEvidence, now, scanText);
   if (sources.length === 0) {
@@ -965,8 +923,8 @@ export function recordResearch(input: RecordResearchInput): Record<string, unkno
 
   const processedTopic = scanText(input.topic);
   const processedConclusion = scanText(input.conclusion);
-  const processedAlternatives = (input.alternatives ?? []).map((item) => scanText(item));
-  const processedConstraints = (input.constraints ?? []).map((item) => scanText(item));
+  const processedAlternatives = (input.alternatives ?? []).map(scanText);
+  const processedConstraints = (input.constraints ?? []).map(scanText);
   assertNoSensitiveDataInToolInput(input, 'research metadata', [
     'topic',
     'conclusion',
@@ -976,14 +934,9 @@ export function recordResearch(input: RecordResearchInput): Record<string, unkno
     'localEvidence'
   ]);
 
-  const sortedKinds = [...detectedKinds].sort();
-  if (handling === 'reject' && sortedKinds.length > 0) {
-    throw new SecondnatureError(
-      'SENSITIVE_INPUT_DETECTED',
-      'Refused to persist research finding containing credential-shaped text under sensitiveInputHandling="reject".',
-      { detectedKinds: sortedKinds }
-    );
-  }
+  const { redactedCount, privacyWarning } = finish(
+    'Refused to persist research finding containing credential-shaped text under sensitiveInputHandling="reject".'
+  );
 
   return withProjectLock(paths, () => {
     const state = requireState(paths);
@@ -1053,99 +1006,30 @@ export function recordResearch(input: RecordResearchInput): Record<string, unkno
       proposalInvalidated,
       phase: state.phase,
       briefHash: nextBriefHash,
-      ...(handling === 'warn' && sortedKinds.length > 0 ? { privacyWarning: buildPrivacyWarning(sortedKinds) } : {})
+      ...(privacyWarning ? { privacyWarning } : {})
     };
-  });
   });
 }
 
 export function updateBrief(input: UpdateBriefInput): Record<string, unknown> {
-  return runWithGitContextCache(() => {
-  const workspacePath = assertWorkspaceDir(input.workspacePath);
-  const paths = getProjectPaths(workspacePath, input.dataRoot);
+  return withProjectContext(input, (paths) => applyBriefUpdate(input, paths));
+}
 
-  const handling: SensitiveInputHandling = input.sensitiveInputHandling ?? DEFAULT_SENSITIVE_INPUT_HANDLING;
-  const detectedKinds = new Set<string>();
-  let redactedCount = 0;
-
-  const processedReqs = input.requirements?.map((req) => {
-    const idRes = applySensitiveTextPolicy(req.id, handling);
-    const textRes = req.text !== undefined ? applySensitiveTextPolicy(req.text, handling) : undefined;
-    for (const kind of [...idRes.detectedKinds, ...(textRes?.detectedKinds ?? [])]) {
-      detectedKinds.add(kind);
-    }
-    redactedCount += idRes.redactedCount + (textRes?.redactedCount ?? 0);
-    const criteria = req.acceptanceCriteria?.map((criterion) => {
-      const critRes = processAcceptanceCriterion(criterion, handling);
-      for (const kind of critRes.detectedKinds) {
-        detectedKinds.add(kind);
-      }
-      redactedCount += critRes.redactedCount;
-      return critRes.text;
-    });
-    return {
-      ...req,
-      id: idRes.text.trim(),
-      ...(textRes !== undefined ? { text: textRes.text } : {}),
-      ...(criteria !== undefined ? { acceptanceCriteria: criteria } : {})
-    };
-  });
-
-  let processedAmendment = input.amendment;
-  if (input.amendment) {
-    const summaryRes = applySensitiveTextPolicy(input.amendment.summary, handling);
-    const verbatimRes = applySensitiveTextPolicy(input.amendment.verbatimText, handling);
-    for (const kind of [...summaryRes.detectedKinds, ...verbatimRes.detectedKinds]) {
-      detectedKinds.add(kind);
-    }
-    redactedCount += summaryRes.redactedCount + verbatimRes.redactedCount;
-    processedAmendment = {
-      ...input.amendment,
-      summary: summaryRes.text,
-      verbatimText: verbatimRes.text
-    };
-  }
-
-  const processedDecisions = input.decisions?.map((dec) => {
-    const qRes = applySensitiveTextPolicy(dec.question, handling);
-    const rRes = applySensitiveTextPolicy(dec.recommendation, handling);
-    const cRes = applySensitiveTextPolicy(dec.chosen, handling);
-    const consRes = applySensitiveTextPolicy(dec.consequences, handling);
-    for (const kind of [
-      ...qRes.detectedKinds,
-      ...rRes.detectedKinds,
-      ...cRes.detectedKinds,
-      ...consRes.detectedKinds
-    ]) {
-      detectedKinds.add(kind);
-    }
-    redactedCount += qRes.redactedCount + rRes.redactedCount + cRes.redactedCount + consRes.redactedCount;
-    const alts = dec.alternatives?.map((alt) => {
-      const altRes = applySensitiveTextPolicy(alt, handling);
-      for (const kind of altRes.detectedKinds) {
-        detectedKinds.add(kind);
-      }
-      redactedCount += altRes.redactedCount;
-      return altRes.text;
-    });
-    return {
-      ...dec,
-      question: qRes.text,
-      recommendation: rRes.text,
-      chosen: cRes.text,
-      consequences: consRes.text,
-      ...(alts !== undefined ? { alternatives: alts } : {})
-    };
-  });
-
-  const processedOpenQuestions = input.openQuestions?.map((q) => {
-    const qRes = applySensitiveTextPolicy(q, handling);
-    for (const kind of qRes.detectedKinds) {
-      detectedKinds.add(kind);
-    }
-    redactedCount += qRes.redactedCount;
-    return qRes.text;
-  });
+function applyBriefUpdate(input: UpdateBriefInput, paths: ProjectPaths): Record<string, unknown> {
+  const { scanText, scanCriterion, scanDecision, finish } = createInputScanner(input.sensitiveInputHandling);
+  const processedReqs = input.requirements?.map(req => ({
+    ...req,
+    id: scanText(req.id).trim(),
+    ...(req.text !== undefined ? { text: scanText(req.text) } : {}),
+    ...(req.acceptanceCriteria ? { acceptanceCriteria: req.acceptanceCriteria.map(scanCriterion) } : {})
+  }));
+  const processedAmendment = input.amendment && {
+    ...input.amendment,
+    summary: scanText(input.amendment.summary),
+    verbatimText: scanText(input.amendment.verbatimText)
+  };
+  const processedDecisions = input.decisions?.map(scanDecision);
+  const processedOpenQuestions = input.openQuestions?.map(scanText);
 
   assertNoSensitiveDataInToolInput(input, 'brief update metadata', [
     'requirements',
@@ -1154,14 +1038,9 @@ export function updateBrief(input: UpdateBriefInput): Record<string, unknown> {
     'openQuestions'
   ]);
 
-  const sortedKinds = [...detectedKinds].sort();
-  if (handling === 'reject' && sortedKinds.length > 0) {
-    throw new SecondnatureError(
-      'SENSITIVE_INPUT_DETECTED',
-      'Refused to persist brief update containing credential-shaped text under sensitiveInputHandling="reject".',
-      { detectedKinds: sortedKinds }
-    );
-  }
+  const { redactedCount, privacyWarning } = finish(
+    'Refused to persist brief update containing credential-shaped text under sensitiveInputHandling="reject".'
+  );
 
   return withProjectLock(paths, () => {
     const state = requireState(paths);
@@ -1344,7 +1223,7 @@ export function updateBrief(input: UpdateBriefInput): Record<string, unknown> {
           question: dec.question,
           recommendation: dec.recommendation,
           chosen: dec.chosen,
-          alternatives: dec.alternatives ?? [],
+          alternatives: dec.alternatives,
           consequences: dec.consequences,
           decidedBy: dec.decidedBy,
           createdAt: now
@@ -1381,13 +1260,14 @@ export function updateBrief(input: UpdateBriefInput): Record<string, unknown> {
     };
 
     const reopenTicketsForChangedReqs = (reqIds: Set<string>): string[] => {
-      const affectedTickets = findAffectedTicketsTransitively(state.tickets, reqIds);
       const directlyAffected = new Set<string>();
       for (const ticket of state.tickets) {
         if (ticket.status !== 'WITHDRAWN' && ticket.requirementIds.some((id) => reqIds.has(id))) {
           directlyAffected.add(ticket.id);
         }
       }
+      const downstream = findDownstreamDependentTickets(state.tickets, directlyAffected);
+      const affectedTickets = new Set([...directlyAffected, ...downstream]);
       for (const ticket of state.tickets) {
         if (affectedTickets.has(ticket.id)) {
           ticket.revisionInvalidated = true;
@@ -1404,20 +1284,7 @@ export function updateBrief(input: UpdateBriefInput): Record<string, unknown> {
           ticket.updatedAt = now;
         }
       }
-      const ticketById = new Map(state.tickets.map((t) => [t.id, t]));
-      for (const ticket of state.tickets) {
-        if (ticket.status === 'REOPENED' || ticket.status === 'READY') {
-          const depsSatisfied = ticket.dependencies.every((depId) => {
-            const dep = ticketById.get(depId);
-            return dep !== undefined && isDependencySatisfied(dep.status);
-          });
-          if (!depsSatisfied) {
-            ticket.status = 'PENDING';
-            ticket.updatedAt = now;
-          }
-        }
-      }
-      refreshReadyTickets(state);
+      refreshReadyTickets(state, { invalidatedAt: now });
       return [...affectedTickets];
     };
 
@@ -1480,9 +1347,8 @@ export function updateBrief(input: UpdateBriefInput): Record<string, unknown> {
       invalidatedProposalRevision,
       ...(reconciledRenames.length > 0 ? { reconciledRequirements: reconciledRenames } : {}),
       duplicateRequirementIds: findDuplicateRequirementIds(state.requirements),
-      ...(handling === 'warn' && sortedKinds.length > 0 ? { privacyWarning: buildPrivacyWarning(sortedKinds) } : {})
+      ...(privacyWarning ? { privacyWarning } : {})
     };
-  });
   });
 }
 

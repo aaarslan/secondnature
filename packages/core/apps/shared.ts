@@ -589,7 +589,7 @@ export function badge(label: string, tone: BadgeTone = 'neutral'): HTMLSpanEleme
   return el('span', cls, label);
 }
 
-export function applyHostContext(ctx: McpUiHostContext | undefined): void {
+function applyHostContext(ctx: McpUiHostContext | undefined): void {
   if (!ctx) {
     return;
   }
