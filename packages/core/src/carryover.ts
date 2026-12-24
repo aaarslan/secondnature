@@ -394,13 +394,23 @@ export function evaluateTargetedCarryover(options: {
       };
     }
 
+    const cumulativeChangedWorkspacePaths = [
+      ...new Set([
+        ...(targeted.carryoverAudit?.changedWorkspacePaths ?? []),
+        ...incremental.changedWorkspacePaths
+      ])
+    ].sort();
+    const cumulativeChangedArtifactPaths = [
+      ...new Set(targeted.carryoverAudit?.changedArtifactPaths ?? [])
+    ].sort();
+
     return {
       keepCarryover: allApplicableGates.some((g) => !invalidatedSet.has(g)),
       invalidatedGates: orderedGates.filter((g) => invalidatedSet.has(g)),
       autoInvalidatedGates: [],
       audit: {
-        changedWorkspacePaths: incremental.changedWorkspacePaths,
-        changedArtifactPaths: [],
+        changedWorkspacePaths: cumulativeChangedWorkspacePaths,
+        changedArtifactPaths: cumulativeChangedArtifactPaths,
         outOfScopePaths: [],
         nonVisualChangedPaths: [],
         autoInvalidatedGates: [],

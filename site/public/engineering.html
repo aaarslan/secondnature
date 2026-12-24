@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="light dark">
   <script>try{const s=localStorage.getItem('color-scheme');if(s==='light'||s==='dark')document.querySelector('meta[name="color-scheme"]').content=s;}catch{}</script>
   <title>Engineering and evidence — Secondnature</title>
-  <meta name="description" content="See what Secondnature v1.0.0 verifies in Codex and Google Antigravity. Explore approval, test evidence and the delivery receipt.">
+  <meta name="description" content="See what Secondnature v1.1.0 verifies in Codex and Google Antigravity. Explore approval, test evidence and the delivery receipt.">
   <link rel="canonical" href="https://secondnature.dev/engineering">
   <link rel="icon" type="image/svg+xml" href="/assets/icon.svg">
   <link rel="apple-touch-icon" href="/assets/icon.png">
@@ -67,13 +67,14 @@
           <p><a href="#demo">Explore the receipt</a> · <a href="#guardrails">Safeguards</a> · <a href="#customize">Configure your workflow</a> · <a href="#boundaries">Responsibilities</a></p>
         </div>
         <aside class="release-checks" aria-labelledby="release-heading">
-          <h2 id="release-heading"><a href="https://github.com/aaarslan/secondnature/releases/tag/v1.0.0" target="_blank" rel="noopener noreferrer">v1.0.0</a> release checks</h2>
+          <h2 id="release-heading"><a href="https://github.com/aaarslan/secondnature/releases/tag/v1.1.0" target="_blank" rel="noopener noreferrer">v1.1.0</a> release checks</h2>
           <dl>
-            <div><dt>Codex ZIP</dt><dd>13/13 passed</dd></div>
-            <div><dt>Google Antigravity ZIP</dt><dd>16/16 passed</dd></div>
+            <div><dt>Automated test suite</dt><dd>138/138 passed</dd></div>
+            <div><dt>Codex ZIP (1.19 MiB)</dt><dd>13/13 passed</dd></div>
+            <div><dt>Antigravity ZIP (1.18 MiB)</dt><dd>16/16 passed</dd></div>
           </dl>
-          <p>Both v1.0.0 plugins passed local smoke tests on macOS. Each started with 18 MCP tools and 5 resources, then rejected stale test results in the example below.</p>
-          <p>In earlier trials with the release candidate, both desktop apps delivered verified task boards. <a href="https://github.com/aaarslan/secondnature/blob/v1.0.0/evaluation/qualification-matrix.md" target="_blank" rel="noopener noreferrer">See the host tests and their limits</a>.</p>
+          <p>Both v1.1.0 bundles passed local smoke tests on macOS with 18 MCP tools, 5 resources, zero circular imports, zero stray comments, and full 1.0 backwards compatibility.</p>
+          <p>On isolated Codex paired trials, the full UI task board dropped from 761 s to 558 s (19 to 11 MCP calls, 29 to 18 collab calls, 0 unexpected MCP errors, one-pass VERIFIED; ~200 s came from avoiding a contrast reopen alongside faster Visual QA). Antigravity smoke trials ran with 0 unexpected errors (<code>notes</code> VERIFIED; <code>tasks</code> passed 7/7 CDP and 3/3 holdouts). <a href="https://github.com/aaarslan/secondnature/blob/v1.1.0/CHANGELOG.md" target="_blank" rel="noopener noreferrer">v1.1.0 changelog</a> · <a href="https://github.com/aaarslan/secondnature/blob/v1.1.0/evaluation/qualification-matrix.md" target="_blank" rel="noopener noreferrer">Earlier host matrix</a>.</p>
         </aside>
       </div>
     </section>
@@ -85,7 +86,7 @@
           <p>A saved task should keep its title and checkmark when you reload it. See how the receipt changes when a one-line edit clears the checkmark.</p>
         </div>
         <p class="demo-disclosure">
-          <strong>Local v1.0.0 run</strong> · We tested a sample Node.js module in Focused mode. Both plugins’ local engines returned the results shown in these excerpts. A script simulated approval, worker identities and review. No AI models or desktop apps took part.
+          <strong>Local v1.1.0 run</strong> · We tested a sample Node.js module in Focused mode. Both plugins’ local engines returned the results shown in these excerpts. A script simulated approval, worker identities and review. No AI models or desktop apps took part.
         </p>
 
         <div class="tabs-shell" data-tabs="demo">
@@ -330,7 +331,7 @@ sn_delivery_receipt({ format: "json" })
         <div class="section-head">
           <h2 id="guardrails-heading">What the local engine checks</h2>
           <p>
-            Codex and Google Antigravity share the same local engine. In v1.0.0, supported apps can display the proposal and delivery receipt as interactive cards. In a terminal, you can review the same information in text.
+            Codex and Google Antigravity share the same modular local engine. In v1.1.0, supported apps render proposal and delivery-receipt cards alongside CLI text fallback, while atomic multi-ticket claims and <code>compact: true</code> responses cut MCP payload sizes 45–89% on 40-file builds.
           </p>
         </div>
 
@@ -345,14 +346,14 @@ sn_delivery_receipt({ format: "json" })
           <article class="feature-card">
             <h3>When a review still counts</h3>
             <p>
-              A targeted fix to a stylesheet or image can keep earlier code reviews if the change stays within the reopened ticket. Change executable code or a file outside that scope and the engine requires fresh reviews.
+              A targeted fix to a stylesheet or image can keep earlier code reviews inside the reopened ticket without false drift on carried-over pure-visual evidence files. Symlinks, deletions, external tampering, executable edits, or out-of-scope changes still require fresh reviews.
             </p>
           </article>
 
           <article class="feature-card">
             <h3>Test results and coverage</h3>
             <p>
-              Once a test names an acceptance criterion, every criterion for that requirement needs a passing result. A test linked only to the requirement leaves individual criteria unverified. The engine can also check saved test logs and screenshots for changes.
+              Once a test names an acceptance criterion, every criterion for that requirement needs a passing result. The engine parses TAP, Vitest/Jest JSON, and <code>saxes</code>-backed JUnit XML receipts directly and verifies saved test logs and screenshots against tampering.
             </p>
           </article>
 
@@ -364,16 +365,16 @@ sn_delivery_receipt({ format: "json" })
           </article>
 
           <article class="feature-card">
-            <h3>Read-only checks and pause controls</h3>
+            <h3>Read-only checks, batching, and durability</h3>
             <p>
-              <code>sn_project_status</code> and <code>sn_delivery_receipt</code> are lock-free <code>readOnlyHint: true</code> queries separated from mutating <code>sn_project_control</code>. Pause, permission, limit, and change-review holds survive restarts under one write guard.
+              <code>sn_project_status</code> and <code>sn_delivery_receipt</code> stay lock-free <code>readOnlyHint: true</code> queries separated from <code>sn_project_control</code>. Atomic multi-ticket <code>sn_ticket_claim({ claims })</code>, <code>compact: true</code> responses, durable writes, and ordered lock cleanup cut overhead across restarts.
             </p>
           </article>
 
           <article class="feature-card">
             <h3>Installation diagnostics</h3>
             <p>
-              <code>@secondnature/cli</code> auto-detects Local Codex and Google Antigravity, runs preflighted rollback installs preserving unrelated plugins and configs, verifies every compiled core module plus an isolated 18-tool MCP startup probe, and separates local installation health from Codex runtime MCP tool approval settings.
+              <code>@secondnature/cli</code> and the shared v2 bundle installer auto-detect Local Codex and Google Antigravity, recognize existing 1.0 installs, run rollback swaps preserving unrelated plugins and configs, and verify every compiled module with an isolated 18-tool MCP startup probe.
             </p>
           </article>
         </div>

@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.1.0 (2026-12-24)
+
+### Core Engine, Durability & Modular Architecture
+- Modularized `packages/core/src` into focused modules (`comment-scanner.ts`, `delivery-evaluation.ts`, `git-workspace.ts`, `preview.ts`, `snapshot.ts`) and extracted shared plugin packaging/CLI/installer/probe utilities into `packages/plugin-shared/` (`v2` standalone CLI bundle layout) with zero circular imports and full `v1.0.0` runtime, state, and export backwards compatibility.
+- Added atomic multi-ticket `sn_ticket_claim({ claims })` and `compact: true` MCP tool responses (cutting payload sizes 45–89% on 40-file builds) while keeping MCP App receipt KPI cards aligned with server state.
+- Upgraded JUnit XML receipt parsing to `saxes` with stricter TAP/JSON validation, hardened durable `storage.ts` writes and lock cleanup ordering, and fixed a carried-over evidence-file drift false positive on targeted pure-visual reopens (`delivery-evaluation.ts` + cumulative `carryover.ts` tracking — exempting only validated, still-present regular workspace visual/test files while strictly rejecting symlinks, deletions, external tampering, and non-visual edits).
+
+### Workflow Latency, Schema Ergonomics & Visual Craft
+- Added exact `initialRequirements?: [{ id, text, acceptanceCriteria? }]` and `REOPENED` (`summary` + `evidence`) schema hints in `SKILL.md` (keeping staged Codex `12,761 B` and Antigravity `12,810 B` strictly under `13,000 B`), exact inline `browserFacts` schema + workspace CDP helper reuse in `visual-ux-inspector.md`, root direct single-ticket upsert alongside `preview-designer`, generous Codex `wait_agent` timeouts (`>= 120000 ms`), and proportionality / standalone runtime-probe discipline across role files.
+- Neutralized `preview-shell.html` to true achromatic zinc chrome and updated `planner-a.md`, `planner-b.md`, `preview-designer.md`, and `visual-ux-rubric.md` to guide domain-tailored visual art direction (moving off generic cool-slate + indigo SaaS defaults) and verify WCAG 2.2 AA contrast (`>= 4.5:1`) upfront on text and tinted status/count pills.
+
+### Live Cross-Host Verification Notes
+- Isolated Codex paired trials (`notes`, `tasks`): `0` unexpected MCP errors across both fixtures (`notes` `14 → 12` MCP calls, `VERIFIED`; `tasks` `761 s → 558 s`, `19 → 11` MCP calls, `29 → 18` collab calls, one-pass `VERIFIED` with `7/7` CDP + `3/3` holdouts PASS and a non-indigo warm-ivory/charcoal palette; ~`200 s` of the `tasks` speedup reflected avoiding a contrast reopen alongside `-25.6 s` Visual QA savings and `0` premature `wait_agent` timeouts).
+- Live Antigravity smoke trials (`notes`, `tasks`): `notes` reached `VERIFIED` (`11` MCP calls, `0` unexpected MCP errors); `tasks` passed `7/7` CDP + `3/3` holdouts with `0` unexpected MCP errors, `0` comments, and a warm-cream/obsidian + terracotta UI, while Turn 2 hit the `900 s` eval-runner turn cap at `FINAL_REVIEW` due to a compound `node` probe and oversized draft outputs (addressed in role proportionality and standalone probe guidance).
+
 ## 1.0.0 (2026-12-20)
 
 - The stable release supports Codex and Google Antigravity through the unified installer and standalone ZIPs. Both hosts share 18 MCP tools, five resources and the same local verification engine.

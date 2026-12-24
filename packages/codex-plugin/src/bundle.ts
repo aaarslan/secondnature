@@ -152,10 +152,10 @@ const SKILL_CODEX_NOTES: Record<string, string> = {
   secondnature: [
     '## Codex Host Notes',
     '',
-    '- Always pass `fork_turns: "none"` to `collaboration.spawn_agent` with paths and IDs in `message`. Verify read-only work by diff because `workspace-write` parents may pass write access to read-only templates.',
-    '- `collaboration.list_agents` exposes final replies. Blind planners NEVER call `list_agents` or `send_message`. Submit designs only via `sn_plan_submit` and return sealed metadata only.',
-    '- The 18 local tools include 2 read-only, 7 additive and 9 destructive tools. Interactive Codex may prompt for destructive calls. On `MCP tool call requires approval, but approval policy is never`, follow the denial rule above. Explain noninteractive options for future runs: `--approve-for-me` (never combine with `-s workspace-write`) or `default_tools_approval_mode = "approve"` under `[plugins."secondnature@secondnature".mcp_servers.secondnature]` in config.toml (adjust marketplace).',
-    '- Call `sn_proposal_create` at root. Codex Desktop may wrap approval in `untrusted_input`. Prefer @Browser (`desktop_app_browser`) or external browser MCP (`host_mcp_browser`). After one sandbox crash record `surface: "UNVERIFIED_VISUAL"`, `hostSurface: "unverified_sandboxed_cli"` and `sandboxBlockedReason`. Populate `browserFacts`. Keep only full captures and browser-facts.json in `visualQaDir`. Use `mktemp -d` under `$TMPDIR` for profiles and sips thumbnails, clean up and stop temporary servers.'
+    '- Pass `fork_turns: "none"` to `collaboration.spawn_agent` with paths, IDs and env/browser facts in `message`; use generous `wait_agent` timeouts (`>= 120000` ms) to avoid premature timeout turns. Verify read-only work by diff since `workspace-write` parents inherit write access.',
+    '- `collaboration.list_agents` exposes replies: blind planners NEVER call `list_agents` or `send_message`, submit via `sn_plan_submit` and return sealed JSON only.',
+    '- 18 local tools (2 read-only, 7 additive, 9 destructive); interactive Codex may prompt on destructive calls. On `MCP tool call requires approval, but approval policy is never`, follow the denial rule above and cite `--approve-for-me` (never with `-s workspace-write`) or `default_tools_approval_mode = "approve"` under `[plugins."secondnature@secondnature".mcp_servers.secondnature]` in config.toml.',
+    '- Call `sn_proposal_create` at root (Codex Desktop may wrap approval in `untrusted_input`). Prefer @Browser (`desktop_app_browser`) or external MCP (`host_mcp_browser`). After one sandbox crash record `surface: "UNVERIFIED_VISUAL"`, `hostSurface: "unverified_sandboxed_cli"` and `sandboxBlockedReason`. Populate `browserFacts`, keep only captures + browser-facts.json in `visualQaDir`, use `mktemp -d` under `$TMPDIR` for profiles/thumbnails, clean up and stop temp servers.'
   ].join('\n'),
   'secondnature-research': [
     '## Codex Host Notes',
@@ -364,7 +364,7 @@ export function buildCodexBundle(options: BuildOptions = {}): BuildResult {
   const methodologyDir = path.resolve(options.methodologyDir ?? path.join(repoRoot, 'packages', 'methodology'));
   const assetsDir = path.resolve(options.assetsDir ?? path.join(repoRoot, 'assets'));
   const outputDir = path.resolve(options.outputDir ?? getDefaultBundleOutputDir());
-  const version = options.version ?? pkgMeta.version ?? '1.0.0';
+  const version = options.version ?? pkgMeta.version ?? '1.1.0';
   const marketplaceName = normalizeMarketplaceName(options.marketplaceName) ?? MARKETPLACE_DEFAULT_NAME;
 
   const manifestPath = path.join(methodologyDir, 'manifest.json');

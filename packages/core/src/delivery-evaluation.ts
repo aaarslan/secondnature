@@ -1,4 +1,7 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { evaluateBrowserFactFailures, isUnverifiedHostSurfaceValue, runAntiRewardHackingAudit } from './audit.js';
+import { isPureTestPath, isPureVisualAssetPath } from './carryover.js';
 import {
   assessRequirementCoverage,
   assessWorkerIndependence,
@@ -15,7 +18,9 @@ import {
 } from './evidence.js';
 import {
   captureDeliverySnapshot,
+  isPathInsideDir,
   measureWorkspaceFootprint,
+  resolveRealOrNormalized,
   runHygieneScan,
   runStandaloneDiffHygieneScan,
   runWithGitContextCache,
@@ -181,6 +186,126 @@ export function assertWorkspaceMatchesManifest(workspacePath: string, manifest: 
     );
   }
   return liveSnapshot;
+}
+
+function normalizeRelativeWorkspacePath(rawPath: string): string | null {
+  const trimmed = rawPath.trim();
+  const replaced = trimmed.replace(/\\/g, '/');
+  if (!replaced || path.isAbsolute(trimmed) || path.posix.isAbsolute(replaced) || /^[a-zA-Z]:\//.test(replaced)) {
+    return null;
+  }
+  const normalized = path.posix.normalize(replaced).replace(/^\.\//, '');
+  if (
+    !normalized ||
+    normalized === '.' ||
+    normalized === '..' ||
+    normalized.startsWith('../') ||
+    path.posix.isAbsolute(normalized)
+  ) {
+    return null;
+  }
+  return normalized;
+}
+
+function getCarryoverExemptWorkspacePaths(
+  state: ProjectState,
+  manifest: DeliveryManifest,
+  gate: VerificationGate,
+  evidence: Pick<FinalReviewEvidence | VisualQaEvidence, 'manifestToken' | 'revisionId' | 'workspaceDigest'>,
+  workspaceMatchesManifest: boolean | null
+): Set<string> | undefined {
+  if (workspaceMatchesManifest !== true || !manifest.manifestToken || evidence.manifestToken === manifest.manifestToken) {
+    return undefined;
+  }
+  const targeted = state.targetedReopen;
+  const audit = targeted?.carryoverAudit;
+  if (
+    !targeted ||
+    !audit ||
+    !targeted.priorManifestToken ||
+    evidence.manifestToken !== targeted.priorManifestToken ||
+    evidence.revisionId !== targeted.priorRevisionId ||
+    evidence.workspaceDigest !== targeted.priorWorkspaceDigest ||
+    targeted.targetManifestToken !== manifest.manifestToken ||
+    targeted.targetRevisionId !== manifest.revisionId ||
+    targeted.targetWorkspaceDigest !== manifest.workspaceDigest ||
+    targeted.invalidatedGates.includes(gate) ||
+    audit.carryoverRevoked ||
+    audit.nonVisualChangedPaths.length > 0 ||
+    audit.outOfScopePaths.length > 0
+  ) {
+    return undefined;
+  }
+  const exempt = new Set<string>();
+  for (const relPath of audit.changedWorkspacePaths) {
+    const normalized = normalizeRelativeWorkspacePath(relPath);
+    if (!normalized) {
+      continue;
+    }
+    if (gate === 'visual_qa' ? isPureTestPath(normalized) : isPureVisualAssetPath(normalized) || isPureTestPath(normalized)) {
+      exempt.add(normalized);
+    }
+  }
+  if (gate !== 'visual_qa') {
+    for (const artPath of audit.changedArtifactPaths) {
+      const normalized = normalizeRelativeWorkspacePath(artPath);
+      if (normalized && isPureVisualAssetPath(normalized)) {
+        exempt.add(normalized);
+      }
+    }
+  }
+  return exempt.size > 0 ? exempt : undefined;
+}
+
+function findDriftedCarriedOverEvidenceFiles(
+  workspacePath: string,
+  state: ProjectState,
+  manifest: DeliveryManifest,
+  gate: VerificationGate,
+  evidence: Pick<
+    FinalReviewEvidence | VisualQaEvidence,
+    'manifestToken' | 'revisionId' | 'workspaceDigest' | 'evidenceFileHashes'
+  >,
+  workspaceMatchesManifest: boolean | null
+): string[] {
+  const drifted = findDriftedEvidenceFiles(workspacePath, evidence.evidenceFileHashes);
+  if (drifted.length === 0) {
+    return drifted;
+  }
+  const exemptPaths = getCarryoverExemptWorkspacePaths(state, manifest, gate, evidence, workspaceMatchesManifest);
+  if (!exemptPaths) {
+    return drifted;
+  }
+  const realWorkspace = resolveRealOrNormalized(workspacePath);
+  return drifted.filter((key) => {
+    let resolved: string;
+    if (path.isAbsolute(key)) {
+      resolved = path.resolve(key);
+    } else {
+      const normalized = normalizeRelativeWorkspacePath(key);
+      if (!normalized || !exemptPaths.has(normalized)) {
+        return true;
+      }
+      resolved = path.resolve(workspacePath, normalized);
+    }
+    try {
+      const lstat = fs.lstatSync(resolved);
+      if (!lstat.isFile()) {
+        return true;
+      }
+      const realTarget = resolveRealOrNormalized(resolved);
+      if (!isPathInsideDir(realTarget, realWorkspace)) {
+        return true;
+      }
+      const relFromReal = normalizeRelativeWorkspacePath(path.relative(realWorkspace, realTarget));
+      if (!relFromReal || !exemptPaths.has(relFromReal)) {
+        return true;
+      }
+      return false;
+    } catch {
+      return true;
+    }
+  });
 }
 
 export function isUnverifiedVisualSurface(surface: string): boolean {
@@ -473,7 +598,14 @@ export function assessDeliveryEligibility(
             `Independent final review (${reviewKey}) did not complete fidelity/economy/usability checks.`
           );
         }
-        const driftedReviewEvidence = findDriftedEvidenceFiles(workspacePath, review.evidenceFileHashes);
+        const driftedReviewEvidence = findDriftedCarriedOverEvidenceFiles(
+          workspacePath,
+          state,
+          manifest,
+          reviewKey,
+          review,
+          workspaceMatchesManifest
+        );
         if (review.evidenceFileHashes && options?.evidenceValidCache) {
           options.evidenceValidCache.set(review.evidenceFileHashes, driftedReviewEvidence.length === 0);
         }
@@ -524,7 +656,14 @@ export function assessDeliveryEligibility(
     }
 
     if (acceptedVisual && (state.hasUi || acceptedVisual.applicable)) {
-      const driftedVisualEvidence = findDriftedEvidenceFiles(workspacePath, acceptedVisual.evidenceFileHashes);
+      const driftedVisualEvidence = findDriftedCarriedOverEvidenceFiles(
+        workspacePath,
+        state,
+        manifest,
+        'visual_qa',
+        acceptedVisual,
+        workspaceMatchesManifest
+      );
       if (acceptedVisual.evidenceFileHashes && options?.evidenceValidCache) {
         options.evidenceValidCache.set(acceptedVisual.evidenceFileHashes, driftedVisualEvidence.length === 0);
       }

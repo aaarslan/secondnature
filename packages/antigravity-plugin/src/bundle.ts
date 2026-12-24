@@ -177,11 +177,11 @@ const SKILL_ANTIGRAVITY_NOTES: Record<string, string> = {
   secondnature: [
     '## Antigravity Host Notes',
     '',
-    '- Use `invoke_subagent` with bundled roles (flash for researcher, ticket-planner, integrator and ticket-qa, inherit otherwise). MCP tools for `secondnature_secondnature` are dynamic via `inheritMcp: true`. Recommend `mcp(secondnature_secondnature/*)` via `/permissions` upfront. Prefix read-only Git commands with `GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1`.',
-    '- Blind planners have no shell. Never inspect sibling transcripts or sealed tasks.json. Submit only via `sn_plan_submit` and return sealed JSON via `send_message` to parent only. Discovery, review and QA use `read_resource` and no file edits.',
-    '- For previews and live QA only the main orchestrator can launch browser capture. Use `run_command(IsDaemon: true)`, one `invoke_subagent(TypeName="browser", Model="flash")`, then `manage_task(Action="kill")`. Cover desktop ≥1280, tablet 768–834 and mobile ~390, all themes, populated/empty/loading/error/recovery, open/closed controls, keyboard, console and 404s. Pass `BROWSER_HOST_FACTS` and visualQaDir captures to inspector (`hostSurface: "host_browser_subagent"`, `sn_record_visual_qa`). `webview_browser` blocks `page.evaluate`. Test corrupt storage and quota with automated tests and preview simulations.',
-    '- Use `ask_question` for product choices. Root calls `sn_proposal_create` with or after `update_steps`. Keep text alongside proposal and receipt cards.',
-    '- For parallel Git specialists use `Workspace="branch"` within worker limits. Pass canonical `workspacePath` and branch `worktreePath` on claims/transitions. Verify `ownedPaths` and merge into canonical workspace before QA, integration or killing workers. Use `Workspace="inherit"` for read-only, single-ticket or non-Git work.'
+    '- Use `invoke_subagent` with bundled roles (flash: researcher, ticket-planner, integrator, ticket-qa; inherit: others). `secondnature_secondnature` MCP tools inherit via `inheritMcp: true`; recommend `mcp(secondnature_secondnature/*)` via `/permissions`. Prefix read-only Git with `GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1`.',
+    '- Blind planners are shell-free: never read sibling transcripts or sealed tasks.json; submit via `sn_plan_submit` and return sealed JSON via `send_message` to parent only. Discovery/review/QA use `read_resource` with no file edits.',
+    '- Only the main orchestrator captures browsers: `run_command(IsDaemon: true)`, one `invoke_subagent(TypeName="browser", Model="flash")`, then `manage_task(Action="kill")`. Cover desktop >=1280, tablet 768-834, mobile ~390, all themes, populated/empty/loading/error/recovery, open/closed controls, keyboard, console and 404s. Pass `BROWSER_HOST_FACTS` + `visualQaDir` captures to inspector (`hostSurface: "host_browser_subagent"`, `sn_record_visual_qa`). `webview_browser` blocks `page.evaluate`; test corrupt storage/quota via tests and preview.',
+    '- Use `ask_question` for product choices. Root calls `sn_proposal_create` with/after `update_steps`; keep text alongside cards.',
+    '- Parallel Git specialists may use `Workspace="branch"` within `maxConcurrentWorkers` (canonical `workspacePath` + branch `worktreePath`); verify `ownedPaths` and merge before QA, integration or killing workers. Use `Workspace="inherit"` otherwise.'
   ].join('\n'),
   'secondnature-research': [
     '## Antigravity Host Notes',
@@ -522,7 +522,7 @@ export function buildAntigravityBundle(options: BuildOptions = {}): BuildResult 
   const methodologyDir = path.resolve(options.methodologyDir ?? path.join(repoRoot, 'packages', 'methodology'));
   const assetsDir = path.resolve(options.assetsDir ?? path.join(repoRoot, 'assets'));
   const outputDir = path.resolve(options.outputDir ?? getDefaultBundleOutputDir());
-  const version = options.version ?? pkgMeta.version ?? '1.0.0';
+  const version = options.version ?? pkgMeta.version ?? '1.1.0';
 
   const manifestPath = path.join(methodologyDir, 'manifest.json');
   if (!fs.existsSync(manifestPath)) {

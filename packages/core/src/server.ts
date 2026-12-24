@@ -34,7 +34,7 @@ import { getProjectPaths, loadProjectState } from './storage.js';
 import { HARD_SAFETY_CEILINGS, SecondnatureError } from './types.js';
 
 export const SERVER_NAME = 'secondnature-core';
-export const SERVER_VERSION = '1.0.0';
+export const SERVER_VERSION = '1.1.0';
 const MAX_STRUCTURED_CONTENT_BYTES = 512_000;
 const PATH_SAMPLE_SIZE = 5;
 const compactSchema = z.boolean().optional().describe('Summarize successful results. Omit for full detail.');

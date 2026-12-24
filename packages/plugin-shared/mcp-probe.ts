@@ -90,7 +90,7 @@ export function probeBundledMcpServer(
         params: {
           protocolVersion: '2025-11-25',
           capabilities: {},
-          clientInfo: { name: options.clientName, version: '1.0.0' }
+          clientInfo: { name: options.clientName, version: '1.1.0' }
         }
       }),
       JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),

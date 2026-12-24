@@ -202,7 +202,7 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
     const temp = makeTempRoot('sn-bundle-test-');
     try {
       const result = buildCodexBundle({ outputDir: temp.dir });
-      assert.equal(result.version, '1.0.0');
+      assert.equal(result.version, '1.1.0');
       assert.deepEqual(result.skills, EXPECTED_SKILLS);
       assert.equal(result.stagedReferences.roles.length, 15);
       assert.equal(result.stagedReferences.rubrics.length, 1);
@@ -577,7 +577,7 @@ describe('secondnature codex-plugin integration & end-of-phase verification', ()
         targetDir: personalHome,
         bundleDir: built.pluginDir
       });
-      assert.equal(personalInstall.version, '1.0.0');
+      assert.equal(personalInstall.version, '1.1.0');
       assert.deepEqual(personalInstall.installedAgents, []);
       for (const skill of EXPECTED_SKILLS.filter((name) => name !== 'secondnature-setup')) {
         const skillDir = path.join(personalInstall.pluginDir, 'skills', skill);

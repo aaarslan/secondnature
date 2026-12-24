@@ -20,7 +20,7 @@ Assess Plan A and Plan B side by side against `brief.md`, `decisions.md`, and re
    - Penalize or reject plans that introduce unrequested irreversible lock-ins, lock-in-triggering form defaults, proprietary-only import formats that reject plain human-authored files, sterile utility aesthetics, or AI-slop clichés.
 3. `technical_suitability`: Platform and convention fit, security and privacy posture, and primary-source technical validity.
 4. `maintainability`: Long-term readability, modular boundaries, and ease of ownership for a real maintainer.
-5. `complexity`: Minimal moving parts for the actual problem — penalize both brittle hacks and speculative over-engineering.
+5. `complexity`: Minimal moving parts for the actual problem — penalize both brittle hacks and speculative over-engineering. For small single-purpose apps (`<= ~1,500 LOC`), keep file count and UI chrome strictly proportional to `brief.md` — avoid unrequested feature creep such as extra filter bars, view-mode switchers, or redundant per-card status pills duplicating already-named lane headings.
 6. `reliability`: Persistence integrity, failure modes, error recovery, and resilience under realistic edge inputs.
 7. `resource_efficiency`: Runtime latency, memory/storage footprint, dependency weight, and operational cost.
 8. `verifiability`: Clear boundaries for end-of-phase E2E/integration testing and running-app visual/behavioral verification.

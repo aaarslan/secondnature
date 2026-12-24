@@ -8,6 +8,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import {
   captureGitBaseline,
+  deliveryReceipt,
   getProjectPaths,
   loadProjectState,
   parseSecondnatureMarkdown,
@@ -2645,6 +2646,1374 @@ describe('secondnature-core verification, hygiene, drift, and storage boundaries
       assert.match(fs.readFileSync(paths.standaloneReceiptPath, 'utf8'), /sa-1/);
     } finally {
       cleanup();
+    }
+  });
+
+  it('exempts validated pure-visual carryover workspace files from carried-over review evidence drift while rejecting external tamper, missing files, post-manifest tamper, and non-visual edits', () => {
+    const setupCarriedOverUiProject = (prefix: string) => {
+      const env = makeTempDirs(prefix);
+      const { workspace, dataRoot } = env;
+      initGitRepo(workspace, 'main');
+      fs.mkdirSync(path.join(workspace, 'src'), { recursive: true });
+      fs.mkdirSync(path.join(workspace, 'test'), { recursive: true });
+      fs.writeFileSync(path.join(workspace, 'src', 'app.ts'), 'export const renderApp = () => "ok";\n');
+      fs.writeFileSync(path.join(workspace, 'src', 'styles.css'), ':root { --fg: #666666; }\n');
+      fs.writeFileSync(path.join(workspace, 'src', 'other.css'), ':root { --bg: #ffffff; }\n');
+      fs.writeFileSync(path.join(workspace, 'test', 'app.test.ts'), 'export const ok = true;\n');
+      commitAll(workspace, 'initial');
+
+      const externalNotesDir = fs.mkdtempSync(path.join(os.tmpdir(), `${prefix}ext-`));
+      const externalEvidenceFile = path.join(externalNotesDir, 'review-audit.txt');
+      fs.writeFileSync(externalEvidenceFile, 'initial audit snapshot\n');
+
+      const init = projectInit({
+        workspacePath: workspace,
+        originalRequest: 'Build a clean accessible UI app',
+        assignmentType: 'full_build',
+        workflowMode: 'full',
+        hasUi: true,
+        initialRequirements: [
+          { id: 'REQ-01', text: 'Render core UI', acceptanceCriteria: ['App renders cleanly'] },
+          { id: 'REQ-02', text: 'Meet AA contrast', acceptanceCriteria: ['Text contrast >= 4.5:1'] }
+        ],
+        dataRoot
+      });
+      const recordPaths = init.recordPaths as { previewsDir: string };
+      const previewFile = path.join(recordPaths.previewsDir, 'ui-preview.html');
+      fs.writeFileSync(previewFile, '<!doctype html><html><body>Isolated Preview — Simulated Data</body></html>\n');
+
+      planSubmit({
+        workspacePath: workspace,
+        slot: 'A',
+        workerId: 'pa_ev',
+        title: 'Direct CSS tokens',
+        summary: 'Tokenized CSS and small TS renderer',
+        architecture: 'src/app.ts + src/styles.css',
+        tradeOffs: ['Simple static tokens'],
+        risks: ['None'],
+        dependencies: [],
+        dataRoot
+      });
+      planSubmit({
+        workspacePath: workspace,
+        slot: 'B',
+        workerId: 'pb_ev',
+        title: 'Layered theme sheet',
+        summary: 'Theme variables with explicit contrast roles',
+        architecture: 'src/app.ts + src/styles.css',
+        tradeOffs: ['Extra token indirection'],
+        risks: ['None'],
+        dependencies: [],
+        dataRoot
+      });
+      planFinalize({
+        workspacePath: workspace,
+        action: 'record_review',
+        reviewerWorkerId: 'critic_ev',
+        decision: 'select_A',
+        selectedTitle: 'Direct CSS tokens',
+        selectedArchitecture: 'src/app.ts + src/styles.css',
+        rationale: 'Clear and direct',
+        criteriaAssessment: { simplicity: 'high' },
+        dataRoot
+      });
+      ticketUpsert({
+        workspacePath: workspace,
+        tickets: [
+          {
+            id: 'T-1',
+            title: 'App renderer',
+            description: 'Implement renderer',
+            discipline: 'frontend',
+            requirementIds: ['REQ-01'],
+            ownedPaths: ['src/app.ts', 'src/other.css'],
+            acceptanceCriteria: ['App renders cleanly']
+          },
+          {
+            id: 'T-2',
+            title: 'Stylesheet contrast',
+            description: 'Implement theme CSS',
+            discipline: 'frontend',
+            requirementIds: ['REQ-02'],
+            dependencies: ['T-1'],
+            ownedPaths: ['src/styles.css'],
+            acceptanceCriteria: ['Text contrast >= 4.5:1']
+          }
+        ],
+        dataRoot
+      });
+      const prop = proposalCreate({
+        workspacePath: workspace,
+        scopeSummary: 'Accessible UI app',
+        exclusions: [],
+        risks: [],
+        preview: {
+          kind: 'interactive_ui',
+          location: previewFile,
+          summary: 'Interactive UI preview',
+          journeys: ['Render app', 'Check contrast'],
+          simulationsLabeled: true,
+          isolatedFromProduction: true
+        },
+        dataRoot
+      });
+      proposalApprove({
+        workspacePath: workspace,
+        proposalHash: prop.proposalHash as string,
+        approved: true,
+        dataRoot
+      });
+
+      const completeTicket = (ticketId: string, suffix: string) => {
+        const sp = ticketClaim({ workspacePath: workspace, ticketId, workerId: `spec_${suffix}`, role: 'specialist', dataRoot });
+        ticketTransition({ workspacePath: workspace, ticketId, leaseId: (sp.lease as { leaseId: string }).leaseId, workerId: `spec_${suffix}`, targetStatus: 'IN_QA', dataRoot });
+        const qa = ticketClaim({ workspacePath: workspace, ticketId, workerId: `qa_${suffix}`, role: 'qa', dataRoot });
+        ticketTransition({ workspacePath: workspace, ticketId, leaseId: (qa.lease as { leaseId: string }).leaseId, workerId: `qa_${suffix}`, targetStatus: 'ACCEPTED', dataRoot });
+        const ic = ticketClaim({ workspacePath: workspace, ticketId, workerId: `int_${suffix}`, role: 'integrator', dataRoot });
+        ticketTransition({ workspacePath: workspace, ticketId, leaseId: (ic.lease as { leaseId: string }).leaseId, workerId: `int_${suffix}`, targetStatus: 'INTEGRATED', dataRoot });
+      };
+
+      completeTicket('T-1', '1');
+      completeTicket('T-2', '2');
+
+      const mf1 = verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_manifest',
+        manifest: {
+          revisionId: 'rev-ev-1',
+          changedFiles: ['src/app.ts', 'src/styles.css', 'test/app.test.ts'],
+          environment: 'local'
+        },
+        dataRoot
+      });
+      const tok1 = mf1.manifestToken as string;
+      verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_tests',
+        tests: {
+          testerWorkerId: 'tester_ev_1',
+          manifestToken: tok1,
+          revisionId: 'rev-ev-1',
+          summary: 'Initial suite passed',
+          suites: [{ name: 'UI E2E', kind: 'e2e', requirementIds: ['REQ-01', 'REQ-02'], passed: true, details: 'ok' }]
+        },
+        dataRoot
+      });
+      verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_review',
+        review: {
+          reviewType: 'maintainer',
+          reviewerWorkerId: 'rev_maint_ev',
+          manifestToken: tok1,
+          revisionId: 'rev-ev-1',
+          verdict: 'approve',
+          productFidelityChecked: true,
+          engineeringEconomyChecked: true,
+          usabilityChecked: true,
+          findings: [],
+          evidenceFiles: ['src/app.ts', 'src/styles.css', 'test/app.test.ts', externalEvidenceFile]
+        },
+        dataRoot
+      });
+      verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_review',
+        review: {
+          reviewType: 'edge_cases',
+          reviewerWorkerId: 'rev_edge_ev',
+          manifestToken: tok1,
+          revisionId: 'rev-ev-1',
+          verdict: 'approve',
+          productFidelityChecked: true,
+          engineeringEconomyChecked: true,
+          usabilityChecked: true,
+          findings: [],
+          evidenceFiles: ['src/styles.css', 'src/other.css']
+        },
+        dataRoot
+      });
+      verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_visual_qa',
+        visualQa: {
+          reviewerWorkerId: 'vis_ev_1',
+          manifestToken: tok1,
+          revisionId: 'rev-ev-1',
+          surface: 'Desktop browser',
+          applicable: true,
+          rubric: { ...PASS_RUBRIC, typographyContrast: false },
+          findings: ['Low contrast on --fg token']
+        },
+        dataRoot
+      });
+      ticketTransition({
+        workspacePath: workspace,
+        ticketId: 'T-2',
+        workerId: 'vis_ev_1',
+        targetStatus: 'REOPENED',
+        summary: 'Raise --fg contrast to AA',
+        evidence: 'Measured 3.1:1 contrast on light surface',
+        issueId: 'contrast-fg',
+        failureSignature: 'fg_contrast_low',
+        reopenScope: 'targeted',
+        invalidateGates: ['visual_qa'],
+        dataRoot
+      });
+
+      return {
+        workspace,
+        dataRoot,
+        externalEvidenceFile,
+        completeTicket,
+        cleanup: () => {
+          fs.rmSync(externalNotesDir, { recursive: true, force: true });
+          env.cleanup();
+        }
+      };
+    };
+
+    const passCase = setupCarriedOverUiProject('sn-carry-ev-pass-');
+    try {
+      const { workspace, dataRoot, externalEvidenceFile, completeTicket } = passCase;
+      fs.writeFileSync(path.join(workspace, 'src', 'styles.css'), ':root { --fg: #18181b; }\n');
+      completeTicket('T-2', '3');
+
+      const mf2 = verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_manifest',
+        manifest: {
+          revisionId: 'rev-ev-2',
+          changedFiles: ['src/styles.css'],
+          environment: 'local'
+        },
+        dataRoot
+      });
+      const mf2Audit = mf2.carryoverAudit as {
+        changedWorkspacePaths: string[];
+        nonVisualChangedPaths: string[];
+        outOfScopePaths: string[];
+        carryoverRevoked: boolean;
+      };
+      assert.equal(mf2Audit.carryoverRevoked, false);
+      assert.deepEqual(mf2Audit.changedWorkspacePaths, ['src/styles.css']);
+      assert.deepEqual(mf2Audit.nonVisualChangedPaths, []);
+      assert.deepEqual(mf2Audit.outOfScopePaths, []);
+
+      fs.writeFileSync(path.join(workspace, 'test', 'app.test.ts'), 'export const ok = true;\nexport const contrast = 17.7;\n');
+      const mf2Refresh = verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_manifest',
+        manifest: {
+          revisionId: 'rev-ev-2',
+          changedFiles: ['src/styles.css', 'test/app.test.ts'],
+          environment: 'local'
+        },
+        dataRoot
+      });
+      const tok2 = mf2Refresh.manifestToken as string;
+      const refreshAudit = mf2Refresh.carryoverAudit as {
+        changedWorkspacePaths: string[];
+        carryoverRevoked: boolean;
+      };
+      assert.equal(refreshAudit.carryoverRevoked, false);
+      assert.deepEqual(refreshAudit.changedWorkspacePaths, ['src/styles.css', 'test/app.test.ts']);
+
+      verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_tests',
+        tests: {
+          testerWorkerId: 'tester_ev_2',
+          manifestToken: tok2,
+          revisionId: 'rev-ev-2',
+          summary: 'Contrast regression suite passed',
+          suites: [{ name: 'UI E2E', kind: 'e2e', requirementIds: ['REQ-01', 'REQ-02'], passed: true, details: 'ok' }]
+        },
+        dataRoot
+      });
+      verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_visual_qa',
+        visualQa: {
+          reviewerWorkerId: 'vis_ev_2',
+          manifestToken: tok2,
+          revisionId: 'rev-ev-2',
+          surface: 'Desktop browser',
+          applicable: true,
+          rubric: PASS_RUBRIC,
+          findings: []
+        },
+        dataRoot
+      });
+
+      const verified = verifyDelivery({ workspacePath: workspace, action: 'evaluate', dataRoot });
+      assert.equal(verified.verdict, 'VERIFIED');
+      assert.deepEqual(verified.unmetConditions, []);
+      const status = projectStatus({ workspacePath: workspace, dataRoot }).status as {
+        verification: { maintainerReviewRecorded: boolean; edgeCasesReviewRecorded: boolean; currentlyVerified: boolean };
+      };
+      assert.equal(status.verification.currentlyVerified, true);
+      assert.equal(status.verification.maintainerReviewRecorded, true);
+      assert.equal(status.verification.edgeCasesReviewRecorded, true);
+
+      const receiptRes = deliveryReceipt({ workspacePath: workspace, format: 'json', dataRoot }) as {
+        receipt: { checks: Array<{ id: string; status: string; summary: string }> };
+      };
+      const maintCheck = receiptRes.receipt.checks.find((c) => c.id === 'maintainer_review');
+      const edgeCheck = receiptRes.receipt.checks.find((c) => c.id === 'edge_cases_review');
+      assert.equal(maintCheck?.status, 'pass');
+      assert.equal(edgeCheck?.status, 'pass');
+      assert.match(maintCheck?.summary ?? '', /carried over across pure visual diff/);
+      assert.match(edgeCheck?.summary ?? '', /carried over across pure visual diff/);
+
+      fs.writeFileSync(externalEvidenceFile, 'tampered external audit\n');
+      const extTamperEval = verifyDelivery({ workspacePath: workspace, action: 'evaluate', dataRoot });
+      assert.equal(extTamperEval.verdict, 'OPEN');
+      assert.ok(
+        (extTamperEval.unmetConditions as string[]).some((c) =>
+          c.includes('Referenced maintainer review evidence file(s) changed or are missing')
+        )
+      );
+      fs.writeFileSync(externalEvidenceFile, 'initial audit snapshot\n');
+
+      fs.writeFileSync(path.join(workspace, 'src', 'styles.css'), ':root { --fg: #999999; }\n');
+      const postManifestTamper = verifyDelivery({ workspacePath: workspace, action: 'evaluate', dataRoot });
+      assert.equal(postManifestTamper.verdict, 'OPEN');
+      const postTamperConditions = postManifestTamper.unmetConditions as string[];
+      assert.ok(postTamperConditions.some((c) => c.includes('Workspace content digest no longer matches')));
+      assert.ok(
+        postTamperConditions.some((c) =>
+          c.includes('Referenced maintainer review evidence file(s) changed or are missing: src/styles.css')
+        )
+      );
+      assert.ok(
+        postTamperConditions.some((c) =>
+          c.includes('Referenced edge_cases review evidence file(s) changed or are missing: src/styles.css')
+        )
+      );
+    } finally {
+      passCase.cleanup();
+    }
+
+    const deletedCase = setupCarriedOverUiProject('sn-carry-ev-del-');
+    try {
+      const { workspace, dataRoot, completeTicket } = deletedCase;
+      fs.unlinkSync(path.join(workspace, 'src', 'styles.css'));
+      completeTicket('T-2', '3');
+
+      const mf2 = verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_manifest',
+        manifest: {
+          revisionId: 'rev-ev-del-2',
+          changedFiles: ['src/styles.css'],
+          environment: 'local'
+        },
+        dataRoot
+      });
+      const tok2 = mf2.manifestToken as string;
+      verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_tests',
+        tests: {
+          testerWorkerId: 'tester_ev_2',
+          manifestToken: tok2,
+          revisionId: 'rev-ev-del-2',
+          summary: 'ok',
+          suites: [{ name: 'UI E2E', kind: 'e2e', requirementIds: ['REQ-01', 'REQ-02'], passed: true, details: 'ok' }]
+        },
+        dataRoot
+      });
+      verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_visual_qa',
+        visualQa: {
+          reviewerWorkerId: 'vis_ev_2',
+          manifestToken: tok2,
+          revisionId: 'rev-ev-del-2',
+          surface: 'Desktop browser',
+          applicable: true,
+          rubric: PASS_RUBRIC,
+          findings: []
+        },
+        dataRoot
+      });
+
+      const deletedEval = verifyDelivery({ workspacePath: workspace, action: 'evaluate', dataRoot });
+      assert.equal(deletedEval.verdict, 'OPEN');
+      const deletedConditions = deletedEval.unmetConditions as string[];
+      assert.ok(
+        deletedConditions.some((c) =>
+          c.includes('Referenced maintainer review evidence file(s) changed or are missing: src/styles.css')
+        )
+      );
+      assert.ok(
+        deletedConditions.some((c) =>
+          c.includes('Referenced edge_cases review evidence file(s) changed or are missing: src/styles.css')
+        )
+      );
+    } finally {
+      deletedCase.cleanup();
+    }
+
+    const nonVisualCase = setupCarriedOverUiProject('sn-carry-ev-nonvis-');
+    try {
+      const { workspace, dataRoot, completeTicket } = nonVisualCase;
+      fs.writeFileSync(path.join(workspace, 'src', 'styles.css'), ':root { --fg: #18181b; }\n');
+      fs.writeFileSync(path.join(workspace, 'src', 'app.ts'), 'export const renderApp = () => "changed";\n');
+      completeTicket('T-2', '3');
+
+      const mf2 = verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_manifest',
+        manifest: {
+          revisionId: 'rev-ev-nonvis-2',
+          changedFiles: ['src/styles.css', 'src/app.ts'],
+          environment: 'local'
+        },
+        dataRoot
+      });
+      const audit = mf2.carryoverAudit as {
+        carryoverRevoked: boolean;
+        nonVisualChangedPaths: string[];
+        outOfScopePaths: string[];
+      };
+      assert.equal(audit.carryoverRevoked, true);
+      assert.ok(audit.nonVisualChangedPaths.includes('src/app.ts'));
+      assert.ok(audit.outOfScopePaths.includes('src/app.ts'));
+
+      const revokedEval = verifyDelivery({ workspacePath: workspace, action: 'evaluate', dataRoot });
+      assert.equal(revokedEval.verdict, 'OPEN');
+      const unmet = (revokedEval.unmetConditions as string[]).join(' ');
+      assert.match(unmet, /maintainer/i);
+      assert.match(unmet, /edge_cases/i);
+    } finally {
+      nonVisualCase.cleanup();
+    }
+  });
+
+  it('rejects symlink and directory replacement of carried-over evidence files while handling symlinked workspace aliases and non-Git focused combined carryover', () => {
+    const setupSingleTicketUi = (options: {
+      prefix: string;
+      git: boolean;
+      workflowMode: 'full' | 'focused';
+      evidenceFilesFn: (ctx: { workspace: string; aliasWorkspace: string; externalDir: string }) => string[];
+    }) => {
+      const env = makeTempDirs(options.prefix);
+      const { workspace, dataRoot } = env;
+      const aliasRoot = fs.mkdtempSync(path.join(os.tmpdir(), `${options.prefix}alias-`));
+      const aliasWorkspace = path.join(aliasRoot, 'ws-link');
+      fs.symlinkSync(workspace, aliasWorkspace);
+      const externalDir = fs.mkdtempSync(path.join(os.tmpdir(), `${options.prefix}ext-`));
+
+      if (options.git) {
+        initGitRepo(workspace, 'main');
+      }
+      fs.mkdirSync(path.join(workspace, 'src'), { recursive: true });
+      fs.mkdirSync(path.join(workspace, 'test'), { recursive: true });
+      fs.writeFileSync(path.join(workspace, 'src', 'app.js'), 'export const render = () => "ok";\n');
+      fs.writeFileSync(path.join(workspace, 'src', 'styles.css'), ':root { --fg: #767676; }\n');
+      fs.writeFileSync(path.join(workspace, 'test', 'app.test.js'), 'export const ok = true;\n');
+      if (options.git) {
+        commitAll(workspace, 'initial');
+      }
+
+      const init = projectInit({
+        workspacePath: aliasWorkspace,
+        originalRequest: 'Polish UI contrast',
+        assignmentType: 'full_build',
+        workflowMode: options.workflowMode,
+        hasUi: true,
+        initialRequirements: [{ id: 'REQ-01', text: 'Accessible UI', acceptanceCriteria: ['Contrast >= 4.5:1'] }],
+        dataRoot
+      });
+      const recordPaths = init.recordPaths as { previewsDir: string };
+      let previewLocation = 'inline://chat';
+      let previewKind: 'interactive_ui' | 'nonvisual_demo' = 'nonvisual_demo';
+      if (options.workflowMode === 'full') {
+        previewLocation = path.join(recordPaths.previewsDir, 'preview.html');
+        previewKind = 'interactive_ui';
+        fs.writeFileSync(previewLocation, '<!doctype html><html><body>Isolated Preview — Simulated Data</body></html>\n');
+        planSubmit({
+          workspacePath: workspace,
+          slot: 'A',
+          workerId: 'pa_sym',
+          title: 'Token sheet',
+          summary: 'Direct CSS tokens',
+          architecture: 'src/app.js + src/styles.css',
+          tradeOffs: ['Simple'],
+          risks: ['None'],
+          dependencies: [],
+          dataRoot
+        });
+        planSubmit({
+          workspacePath: workspace,
+          slot: 'B',
+          workerId: 'pb_sym',
+          title: 'Layered sheet',
+          summary: 'Layered tokens',
+          architecture: 'src/app.js + src/styles.css',
+          tradeOffs: ['Layered'],
+          risks: ['None'],
+          dependencies: [],
+          dataRoot
+        });
+        planFinalize({
+          workspacePath: workspace,
+          action: 'record_review',
+          reviewerWorkerId: 'critic_sym',
+          decision: 'select_A',
+          selectedTitle: 'Token sheet',
+          selectedArchitecture: 'src/app.js + src/styles.css',
+          rationale: 'Direct',
+          criteriaAssessment: { simplicity: 'high' },
+          dataRoot
+        });
+      } else {
+        planFinalize({
+          workspacePath: workspace,
+          action: 'record_review',
+          reviewerWorkerId: 'orchestrator',
+          decision: 'single_plan',
+          selectedTitle: 'Contrast fix',
+          selectedArchitecture: 'src/styles.css',
+          rationale: 'Focused fix',
+          dataRoot
+        });
+      }
+      ticketUpsert({
+        workspacePath: workspace,
+        tickets: [
+          {
+            id: 'T-1',
+            title: 'UI module',
+            description: 'Build UI and CSS',
+            discipline: 'frontend',
+            requirementIds: ['REQ-01'],
+            ownedPaths: ['src/app.js', 'src/styles.css'],
+            acceptanceCriteria: ['Contrast >= 4.5:1']
+          }
+        ],
+        dataRoot
+      });
+      const prop = proposalCreate({
+        workspacePath: workspace,
+        scopeSummary: 'UI module',
+        exclusions: [],
+        risks: [],
+        preview: {
+          kind: previewKind,
+          location: previewLocation,
+          summary: 'Preview',
+          journeys: ['Inspect UI'],
+          simulationsLabeled: true,
+          isolatedFromProduction: true
+        },
+        dataRoot
+      });
+      proposalApprove({ workspacePath: workspace, proposalHash: prop.proposalHash as string, approved: true, dataRoot });
+
+      const finishOneTicket = (suffix: string) => {
+        const sp = ticketClaim({ workspacePath: workspace, ticketId: 'T-1', workerId: `sp_${suffix}`, role: 'specialist', dataRoot });
+        ticketTransition({ workspacePath: workspace, ticketId: 'T-1', leaseId: (sp.lease as { leaseId: string }).leaseId, workerId: `sp_${suffix}`, targetStatus: 'IN_QA', dataRoot });
+        const ic = ticketClaim({ workspacePath: workspace, ticketId: 'T-1', workerId: `int_${suffix}`, role: 'integrator', dataRoot });
+        ticketTransition({ workspacePath: workspace, ticketId: 'T-1', leaseId: (ic.lease as { leaseId: string }).leaseId, workerId: `int_${suffix}`, targetStatus: 'INTEGRATED', dataRoot });
+      };
+
+      finishOneTicket('1');
+      const mf1 = verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_manifest',
+        manifest: { revisionId: 'rev-1', changedFiles: ['src/app.js', 'src/styles.css'], environment: 'local' },
+        dataRoot
+      });
+      const tok1 = mf1.manifestToken as string;
+      verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_tests',
+        tests: {
+          testerWorkerId: 'tester_1',
+          manifestToken: tok1,
+          revisionId: 'rev-1',
+          summary: 'ok',
+          suites: [{ name: 'UI E2E', kind: 'e2e', requirementIds: ['REQ-01'], passed: true, details: 'ok' }]
+        },
+        dataRoot
+      });
+      const evidenceFiles = options.evidenceFilesFn({ workspace, aliasWorkspace, externalDir });
+      if (options.workflowMode === 'focused') {
+        verifyDelivery({
+          workspacePath: aliasWorkspace,
+          action: 'record_review',
+          review: {
+            reviewType: 'combined',
+            reviewerWorkerId: 'rev_comb_1',
+            manifestToken: tok1,
+            revisionId: 'rev-1',
+            verdict: 'approve',
+            productFidelityChecked: true,
+            engineeringEconomyChecked: true,
+            usabilityChecked: true,
+            findings: [],
+            evidenceFiles
+          },
+          dataRoot
+        });
+      } else {
+        verifyDelivery({
+          workspacePath: aliasWorkspace,
+          action: 'record_review',
+          review: {
+            reviewType: 'maintainer',
+            reviewerWorkerId: 'rev_maint_1',
+            manifestToken: tok1,
+            revisionId: 'rev-1',
+            verdict: 'approve',
+            productFidelityChecked: true,
+            engineeringEconomyChecked: true,
+            usabilityChecked: true,
+            findings: [],
+            evidenceFiles
+          },
+          dataRoot
+        });
+        verifyDelivery({
+          workspacePath: aliasWorkspace,
+          action: 'record_review',
+          review: {
+            reviewType: 'edge_cases',
+            reviewerWorkerId: 'rev_edge_1',
+            manifestToken: tok1,
+            revisionId: 'rev-1',
+            verdict: 'approve',
+            productFidelityChecked: true,
+            engineeringEconomyChecked: true,
+            usabilityChecked: true,
+            findings: [],
+            evidenceFiles
+          },
+          dataRoot
+        });
+      }
+      verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_visual_qa',
+        visualQa: {
+          reviewerWorkerId: 'vis_1',
+          manifestToken: tok1,
+          revisionId: 'rev-1',
+          surface: 'Desktop browser',
+          applicable: true,
+          rubric: { ...PASS_RUBRIC, typographyContrast: false },
+          findings: ['Contrast too low']
+        },
+        dataRoot
+      });
+      ticketTransition({
+        workspacePath: workspace,
+        ticketId: 'T-1',
+        workerId: 'vis_1',
+        targetStatus: 'REOPENED',
+        summary: 'Raise contrast',
+        evidence: 'Measured 3.2:1',
+        issueId: 'contrast',
+        failureSignature: 'contrast_low',
+        reopenScope: 'targeted',
+        invalidateGates: ['visual_qa'],
+        dataRoot
+      });
+
+      return {
+        workspace,
+        aliasWorkspace,
+        externalDir,
+        dataRoot,
+        finishOneTicket,
+        cleanup: () => {
+          fs.rmSync(aliasRoot, { recursive: true, force: true });
+          fs.rmSync(externalDir, { recursive: true, force: true });
+          env.cleanup();
+        }
+      };
+    };
+
+    const completeSecondWave = (workspace: string, dataRoot: string, finishOneTicket: (suffix: string) => void) => {
+      finishOneTicket('2');
+      const mf2 = verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_manifest',
+        manifest: { revisionId: 'rev-2', changedFiles: ['src/styles.css'], environment: 'local' },
+        dataRoot
+      });
+      const tok2 = mf2.manifestToken as string;
+      verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_tests',
+        tests: {
+          testerWorkerId: 'tester_2',
+          manifestToken: tok2,
+          revisionId: 'rev-2',
+          summary: 'ok',
+          suites: [{ name: 'UI E2E', kind: 'e2e', requirementIds: ['REQ-01'], passed: true, details: 'ok' }]
+        },
+        dataRoot
+      });
+      verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_visual_qa',
+        visualQa: {
+          reviewerWorkerId: 'vis_2',
+          manifestToken: tok2,
+          revisionId: 'rev-2',
+          surface: 'Desktop browser',
+          applicable: true,
+          rubric: PASS_RUBRIC,
+          findings: []
+        },
+        dataRoot
+      });
+      return verifyDelivery({ workspacePath: workspace, action: 'evaluate', dataRoot });
+    };
+
+    const internalSymlinkCase = setupSingleTicketUi({
+      prefix: 'sn-carry-intsym-',
+      git: true,
+      workflowMode: 'full',
+      evidenceFilesFn: () => ['src/styles.css']
+    });
+    try {
+      const { workspace, dataRoot, finishOneTicket } = internalSymlinkCase;
+      fs.unlinkSync(path.join(workspace, 'src', 'styles.css'));
+      fs.symlinkSync('app.js', path.join(workspace, 'src', 'styles.css'));
+      const evalRes = completeSecondWave(workspace, dataRoot, finishOneTicket);
+      assert.equal(evalRes.verdict, 'OPEN');
+      const unmet = evalRes.unmetConditions as string[];
+      assert.ok(unmet.some((c) => c.includes('Referenced maintainer review evidence file(s) changed or are missing: src/styles.css')));
+      assert.ok(unmet.some((c) => c.includes('Referenced edge_cases review evidence file(s) changed or are missing: src/styles.css')));
+    } finally {
+      internalSymlinkCase.cleanup();
+    }
+
+    const escapingSymlinkCase = setupSingleTicketUi({
+      prefix: 'sn-carry-extsym-',
+      git: true,
+      workflowMode: 'full',
+      evidenceFilesFn: () => ['src/styles.css']
+    });
+    try {
+      const { workspace, externalDir, dataRoot, finishOneTicket } = escapingSymlinkCase;
+      const extCss = path.join(externalDir, 'outside.css');
+      fs.writeFileSync(extCss, ':root { --fg: #18181b; }\n');
+      fs.unlinkSync(path.join(workspace, 'src', 'styles.css'));
+      fs.symlinkSync(extCss, path.join(workspace, 'src', 'styles.css'));
+      const evalRes = completeSecondWave(workspace, dataRoot, finishOneTicket);
+      assert.equal(evalRes.verdict, 'OPEN');
+      assert.ok(
+        (evalRes.unmetConditions as string[]).some((c) =>
+          c.includes('Referenced maintainer review evidence file(s) changed or are missing: src/styles.css')
+        )
+      );
+    } finally {
+      escapingSymlinkCase.cleanup();
+    }
+
+    const dirReplaceCase = setupSingleTicketUi({
+      prefix: 'sn-carry-dirrep-',
+      git: true,
+      workflowMode: 'full',
+      evidenceFilesFn: () => ['src/styles.css']
+    });
+    try {
+      const { workspace, dataRoot, finishOneTicket } = dirReplaceCase;
+      fs.unlinkSync(path.join(workspace, 'src', 'styles.css'));
+      fs.mkdirSync(path.join(workspace, 'src', 'styles.css'));
+      fs.writeFileSync(path.join(workspace, 'src', 'styles.css', 'nested.css'), 'body {}\n');
+      const evalRes = completeSecondWave(workspace, dataRoot, finishOneTicket);
+      assert.equal(evalRes.verdict, 'OPEN');
+      assert.ok(
+        (evalRes.unmetConditions as string[]).some((c) =>
+          c.includes('Referenced maintainer review evidence file(s) changed or are missing: src/styles.css')
+        )
+      );
+    } finally {
+      dirReplaceCase.cleanup();
+    }
+
+    const aliasPathCase = setupSingleTicketUi({
+      prefix: 'sn-carry-alias-',
+      git: true,
+      workflowMode: 'full',
+      evidenceFilesFn: ({ aliasWorkspace }) => [path.join(aliasWorkspace, 'src', 'styles.css')]
+    });
+    try {
+      const { workspace, aliasWorkspace, dataRoot, finishOneTicket } = aliasPathCase;
+      fs.writeFileSync(path.join(workspace, 'src', 'styles.css'), ':root { --fg: #18181b; }\n');
+      const evalRes = completeSecondWave(aliasWorkspace, dataRoot, finishOneTicket);
+      assert.equal(evalRes.verdict, 'VERIFIED');
+      assert.deepEqual(evalRes.unmetConditions, []);
+    } finally {
+      aliasPathCase.cleanup();
+    }
+
+    const externalFileSymlinkCase = setupSingleTicketUi({
+      prefix: 'sn-carry-extlink-',
+      git: true,
+      workflowMode: 'full',
+      evidenceFilesFn: ({ workspace, externalDir }) => {
+        const extLink = path.join(externalDir, 'styles-link.css');
+        fs.symlinkSync(path.join(workspace, 'src', 'styles.css'), extLink);
+        return [extLink];
+      }
+    });
+    try {
+      const { workspace, dataRoot, finishOneTicket } = externalFileSymlinkCase;
+      fs.writeFileSync(path.join(workspace, 'src', 'styles.css'), ':root { --fg: #18181b; }\n');
+      const evalRes = completeSecondWave(workspace, dataRoot, finishOneTicket);
+      assert.equal(evalRes.verdict, 'OPEN');
+      assert.ok(
+        (evalRes.unmetConditions as string[]).some((c) =>
+          c.includes('Referenced maintainer review evidence file(s) changed or are missing')
+        )
+      );
+    } finally {
+      externalFileSymlinkCase.cleanup();
+    }
+
+    const nonGitFocusedCase = setupSingleTicketUi({
+      prefix: 'sn-carry-nongit-',
+      git: false,
+      workflowMode: 'focused',
+      evidenceFilesFn: () => ['./src/styles.css', 'src/../src/app.js']
+    });
+    try {
+      const { workspace, dataRoot, finishOneTicket } = nonGitFocusedCase;
+      fs.writeFileSync(path.join(workspace, 'src', 'styles.css'), ':root { --fg: #18181b; }\n');
+      finishOneTicket('2');
+      verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_manifest',
+        manifest: { revisionId: 'rev-2', changedFiles: ['src/styles.css'], environment: 'local' },
+        dataRoot
+      });
+      fs.writeFileSync(path.join(workspace, 'test', 'app.test.js'), 'export const ok = true;\nexport const checked = 2;\n');
+      const mf2Refresh = verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_manifest',
+        manifest: { revisionId: 'rev-2', changedFiles: ['src/styles.css', 'test/app.test.js'], environment: 'local' },
+        dataRoot
+      });
+      const tok2 = mf2Refresh.manifestToken as string;
+      verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_tests',
+        tests: {
+          testerWorkerId: 'tester_2',
+          manifestToken: tok2,
+          revisionId: 'rev-2',
+          summary: 'ok',
+          suites: [{ name: 'UI E2E', kind: 'e2e', requirementIds: ['REQ-01'], passed: true, details: 'ok' }]
+        },
+        dataRoot
+      });
+      verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_visual_qa',
+        visualQa: {
+          reviewerWorkerId: 'vis_2',
+          manifestToken: tok2,
+          revisionId: 'rev-2',
+          surface: 'Desktop browser',
+          applicable: true,
+          rubric: PASS_RUBRIC,
+          findings: []
+        },
+        dataRoot
+      });
+
+      const evalRes = verifyDelivery({ workspacePath: workspace, action: 'evaluate', dataRoot });
+      assert.equal(evalRes.verdict, 'VERIFIED');
+      assert.deepEqual(evalRes.unmetConditions, []);
+
+      const statusAfterVerify = projectStatus({ workspacePath: workspace, dataRoot }).status as {
+        verification: { maintainerReviewRecorded: boolean; edgeCasesReviewRecorded: boolean; currentlyVerified: boolean };
+      };
+      assert.equal(statusAfterVerify.verification.currentlyVerified, true);
+      assert.equal(statusAfterVerify.verification.maintainerReviewRecorded, true);
+      assert.equal(statusAfterVerify.verification.edgeCasesReviewRecorded, true);
+
+      fs.writeFileSync(path.join(workspace, 'src', 'app.js'), 'export const render = () => "tampered";\n');
+      const statusAfterTamper = projectStatus({ workspacePath: workspace, dataRoot }).status as {
+        verification: { maintainerReviewRecorded: boolean; edgeCasesReviewRecorded: boolean; currentlyVerified: boolean };
+      };
+      assert.equal(statusAfterTamper.verification.currentlyVerified, false);
+      assert.equal(statusAfterTamper.verification.maintainerReviewRecorded, false);
+      assert.equal(statusAfterTamper.verification.edgeCasesReviewRecorded, false);
+    } finally {
+      nonGitFocusedCase.cleanup();
+    }
+  });
+
+  it('exempts validated gitignored pure-visual artifacts for carried-over reviews and pure test files for carried-over visual QA while still rejecting artifact/screenshot tampering', () => {
+    const artifactCase = makeTempDirs('sn-carry-art-ev-');
+    try {
+      const { workspace, dataRoot } = artifactCase;
+      initGitRepo(workspace, 'main');
+      fs.mkdirSync(path.join(workspace, 'src'), { recursive: true });
+      fs.mkdirSync(path.join(workspace, 'dist'), { recursive: true });
+      fs.mkdirSync(path.join(workspace, 'test'), { recursive: true });
+      fs.writeFileSync(path.join(workspace, '.gitignore'), 'dist/\n');
+      fs.writeFileSync(path.join(workspace, 'src', 'app.ts'), 'export const render = () => "ok";\n');
+      fs.writeFileSync(path.join(workspace, 'src', 'styles.css'), ':root { --fg: #666666; }\n');
+      fs.writeFileSync(path.join(workspace, 'dist', 'styles.css'), ':root { --fg: #666666; }\n');
+      fs.writeFileSync(path.join(workspace, 'test', 'app.test.ts'), 'export const ok = true;\n');
+      commitAll(workspace, 'initial');
+
+      projectInit({
+        workspacePath: workspace,
+        originalRequest: 'Polish stylesheet contrast',
+        assignmentType: 'full_build',
+        workflowMode: 'focused',
+        hasUi: true,
+        initialRequirements: [{ id: 'REQ-01', text: 'Meet AA contrast', acceptanceCriteria: ['Contrast >= 4.5:1'] }],
+        dataRoot
+      });
+      planFinalize({
+        workspacePath: workspace,
+        action: 'record_review',
+        reviewerWorkerId: 'orchestrator',
+        decision: 'single_plan',
+        selectedTitle: 'Contrast tokens',
+        selectedArchitecture: 'src/styles.css -> dist/styles.css',
+        rationale: 'Direct',
+        dataRoot
+      });
+      ticketUpsert({
+        workspacePath: workspace,
+        tickets: [
+          {
+            id: 'T-1',
+            title: 'UI theme styles',
+            description: 'Update theme stylesheet and compiled CSS artifact',
+            discipline: 'frontend',
+            requirementIds: ['REQ-01'],
+            ownedPaths: ['src/app.ts', 'src/styles.css', 'dist/styles.css'],
+            acceptanceCriteria: ['Contrast >= 4.5:1']
+          }
+        ],
+        dataRoot
+      });
+      const prop = proposalCreate({
+        workspacePath: workspace,
+        scopeSummary: 'Theme contrast update',
+        exclusions: [],
+        risks: [],
+        preview: {
+          kind: 'nonvisual_demo',
+          location: 'inline://chat',
+          summary: 'Contrast check',
+          journeys: ['Inspect contrast'],
+          simulationsLabeled: true,
+          isolatedFromProduction: true
+        },
+        dataRoot
+      });
+      proposalApprove({ workspacePath: workspace, proposalHash: prop.proposalHash as string, approved: true, dataRoot });
+
+      const finish = (suffix: string) => {
+        const sp = ticketClaim({ workspacePath: workspace, ticketId: 'T-1', workerId: `sp_${suffix}`, role: 'specialist', dataRoot });
+        ticketTransition({ workspacePath: workspace, ticketId: 'T-1', leaseId: (sp.lease as { leaseId: string }).leaseId, workerId: `sp_${suffix}`, targetStatus: 'IN_QA', dataRoot });
+        const ic = ticketClaim({ workspacePath: workspace, ticketId: 'T-1', workerId: `int_${suffix}`, role: 'integrator', dataRoot });
+        ticketTransition({ workspacePath: workspace, ticketId: 'T-1', leaseId: (ic.lease as { leaseId: string }).leaseId, workerId: `int_${suffix}`, targetStatus: 'INTEGRATED', dataRoot });
+      };
+
+      finish('1');
+      const mf1 = verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_manifest',
+        manifest: {
+          revisionId: 'rev-art-1',
+          changedFiles: ['src/app.ts', 'src/styles.css'],
+          artifactPaths: ['dist/styles.css'],
+          environment: 'local'
+        },
+        dataRoot
+      });
+      const tok1 = mf1.manifestToken as string;
+      verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_tests',
+        tests: {
+          testerWorkerId: 'tester_art_1',
+          manifestToken: tok1,
+          revisionId: 'rev-art-1',
+          summary: 'ok',
+          suites: [{ name: 'UI E2E', kind: 'e2e', requirementIds: ['REQ-01'], passed: true, details: 'ok' }]
+        },
+        dataRoot
+      });
+      verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_review',
+        review: {
+          reviewType: 'combined',
+          reviewerWorkerId: 'rev_art_1',
+          manifestToken: tok1,
+          revisionId: 'rev-art-1',
+          verdict: 'approve',
+          productFidelityChecked: true,
+          engineeringEconomyChecked: true,
+          usabilityChecked: true,
+          findings: [],
+          evidenceFiles: ['src/app.ts', 'dist/styles.css']
+        },
+        dataRoot
+      });
+      verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_visual_qa',
+        visualQa: {
+          reviewerWorkerId: 'vis_art_1',
+          manifestToken: tok1,
+          revisionId: 'rev-art-1',
+          surface: 'Desktop browser',
+          applicable: true,
+          rubric: { ...PASS_RUBRIC, typographyContrast: false },
+          findings: ['Low contrast']
+        },
+        dataRoot
+      });
+      ticketTransition({
+        workspacePath: workspace,
+        ticketId: 'T-1',
+        workerId: 'vis_art_1',
+        targetStatus: 'REOPENED',
+        summary: 'Raise contrast in CSS artifact',
+        evidence: 'Measured 3.1:1',
+        issueId: 'art-contrast',
+        failureSignature: 'art_contrast_low',
+        reopenScope: 'targeted',
+        invalidateGates: ['visual_qa'],
+        dataRoot
+      });
+
+      fs.writeFileSync(path.join(workspace, 'src', 'styles.css'), ':root { --fg: #18181b; }\n');
+      fs.writeFileSync(path.join(workspace, 'dist', 'styles.css'), ':root { --fg: #18181b; }\n');
+      finish('2');
+      const mf2 = verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_manifest',
+        manifest: {
+          revisionId: 'rev-art-2',
+          changedFiles: ['src/styles.css'],
+          environment: 'local'
+        },
+        dataRoot
+      });
+      const mf2Audit = mf2.carryoverAudit as {
+        changedWorkspacePaths: string[];
+        changedArtifactPaths: string[];
+        carryoverRevoked: boolean;
+      };
+      assert.equal(mf2Audit.carryoverRevoked, false);
+      assert.deepEqual(mf2Audit.changedWorkspacePaths, ['src/styles.css']);
+      assert.deepEqual(mf2Audit.changedArtifactPaths, ['dist/styles.css']);
+
+      fs.writeFileSync(path.join(workspace, 'test', 'app.test.ts'), 'export const ok = true;\nexport const checked = 2;\n');
+      const mf2Refresh = verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_manifest',
+        manifest: {
+          revisionId: 'rev-art-2',
+          changedFiles: ['src/styles.css', 'test/app.test.ts'],
+          environment: 'local'
+        },
+        dataRoot
+      });
+      const tok2 = mf2Refresh.manifestToken as string;
+      const refreshAudit = mf2Refresh.carryoverAudit as {
+        changedWorkspacePaths: string[];
+        changedArtifactPaths: string[];
+        carryoverRevoked: boolean;
+      };
+      assert.equal(refreshAudit.carryoverRevoked, false);
+      assert.deepEqual(refreshAudit.changedArtifactPaths, ['dist/styles.css']);
+
+      verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_tests',
+        tests: {
+          testerWorkerId: 'tester_art_2',
+          manifestToken: tok2,
+          revisionId: 'rev-art-2',
+          summary: 'ok',
+          suites: [{ name: 'UI E2E', kind: 'e2e', requirementIds: ['REQ-01'], passed: true, details: 'ok' }]
+        },
+        dataRoot
+      });
+      verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_visual_qa',
+        visualQa: {
+          reviewerWorkerId: 'vis_art_2',
+          manifestToken: tok2,
+          revisionId: 'rev-art-2',
+          surface: 'Desktop browser',
+          applicable: true,
+          rubric: PASS_RUBRIC,
+          findings: []
+        },
+        dataRoot
+      });
+
+      const verified = verifyDelivery({ workspacePath: workspace, action: 'evaluate', dataRoot });
+      assert.equal(verified.verdict, 'VERIFIED');
+      assert.deepEqual(verified.unmetConditions, []);
+
+      fs.writeFileSync(path.join(workspace, 'dist', 'styles.css'), ':root { --fg: #999999; }\n');
+      const tampered = verifyDelivery({ workspacePath: workspace, action: 'evaluate', dataRoot });
+      assert.equal(tampered.verdict, 'OPEN');
+      assert.ok(
+        (tampered.unmetConditions as string[]).some((c) =>
+          c.includes('Referenced maintainer review evidence file(s) changed or are missing: dist/styles.css')
+        )
+      );
+    } finally {
+      artifactCase.cleanup();
+    }
+
+    const visualCarryCase = makeTempDirs('sn-carry-vis-ev-');
+    try {
+      const { workspace, dataRoot } = visualCarryCase;
+      initGitRepo(workspace, 'main');
+      fs.mkdirSync(path.join(workspace, 'src'), { recursive: true });
+      fs.mkdirSync(path.join(workspace, 'test'), { recursive: true });
+      fs.writeFileSync(path.join(workspace, 'src', 'app.ts'), 'export const render = () => "ok";\n');
+      fs.writeFileSync(path.join(workspace, 'test', 'app.test.ts'), 'export const ok = true;\n');
+      commitAll(workspace, 'initial');
+
+      const init = projectInit({
+        workspacePath: workspace,
+        originalRequest: 'Build UI with test-only targeted reopen',
+        assignmentType: 'full_build',
+        workflowMode: 'full',
+        hasUi: true,
+        initialRequirements: [{ id: 'REQ-01', text: 'Render UI', acceptanceCriteria: ['App renders cleanly'] }],
+        dataRoot
+      });
+      const recordPaths = init.recordPaths as { previewsDir: string; visualQaDir: string };
+      const previewFile = path.join(recordPaths.previewsDir, 'preview.html');
+      fs.writeFileSync(previewFile, '<!doctype html><html><body>Isolated Preview — Simulated Data</body></html>\n');
+      const screenshotFile = path.join(recordPaths.visualQaDir, 'desktop.png');
+      fs.writeFileSync(screenshotFile, 'png-bytes-v1');
+
+      planSubmit({
+        workspacePath: workspace,
+        slot: 'A',
+        workerId: 'pa_visc',
+        title: 'Direct renderer',
+        summary: 'Single module UI',
+        architecture: 'src/app.ts',
+        tradeOffs: ['Simple'],
+        risks: ['None'],
+        dependencies: [],
+        dataRoot
+      });
+      planSubmit({
+        workspacePath: workspace,
+        slot: 'B',
+        workerId: 'pb_visc',
+        title: 'Layered renderer',
+        summary: 'Layered UI',
+        architecture: 'src/app.ts',
+        tradeOffs: ['Layered'],
+        risks: ['None'],
+        dependencies: [],
+        dataRoot
+      });
+      planFinalize({
+        workspacePath: workspace,
+        action: 'record_review',
+        reviewerWorkerId: 'critic_visc',
+        decision: 'select_A',
+        selectedTitle: 'Direct renderer',
+        selectedArchitecture: 'src/app.ts',
+        rationale: 'Direct',
+        criteriaAssessment: { simplicity: 'high' },
+        dataRoot
+      });
+      ticketUpsert({
+        workspacePath: workspace,
+        tickets: [
+          {
+            id: 'T-1',
+            title: 'App UI',
+            description: 'Render UI',
+            discipline: 'frontend',
+            requirementIds: ['REQ-01'],
+            ownedPaths: ['src/app.ts'],
+            acceptanceCriteria: ['App renders cleanly']
+          }
+        ],
+        dataRoot
+      });
+      const prop = proposalCreate({
+        workspacePath: workspace,
+        scopeSummary: 'App UI',
+        exclusions: [],
+        risks: [],
+        preview: {
+          kind: 'interactive_ui',
+          location: previewFile,
+          summary: 'UI preview',
+          journeys: ['Render UI'],
+          simulationsLabeled: true,
+          isolatedFromProduction: true
+        },
+        dataRoot
+      });
+      proposalApprove({ workspacePath: workspace, proposalHash: prop.proposalHash as string, approved: true, dataRoot });
+
+      const finish = (suffix: string) => {
+        const sp = ticketClaim({ workspacePath: workspace, ticketId: 'T-1', workerId: `sp_${suffix}`, role: 'specialist', dataRoot });
+        ticketTransition({ workspacePath: workspace, ticketId: 'T-1', leaseId: (sp.lease as { leaseId: string }).leaseId, workerId: `sp_${suffix}`, targetStatus: 'IN_QA', dataRoot });
+        const ic = ticketClaim({ workspacePath: workspace, ticketId: 'T-1', workerId: `int_${suffix}`, role: 'integrator', dataRoot });
+        ticketTransition({ workspacePath: workspace, ticketId: 'T-1', leaseId: (ic.lease as { leaseId: string }).leaseId, workerId: `int_${suffix}`, targetStatus: 'INTEGRATED', dataRoot });
+      };
+
+      finish('1');
+      const mf1 = verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_manifest',
+        manifest: { revisionId: 'rev-vc-1', changedFiles: ['src/app.ts', 'test/app.test.ts'], environment: 'local' },
+        dataRoot
+      });
+      const tok1 = mf1.manifestToken as string;
+      verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_tests',
+        tests: {
+          testerWorkerId: 'tester_vc_1',
+          manifestToken: tok1,
+          revisionId: 'rev-vc-1',
+          summary: 'ok',
+          suites: [{ name: 'UI E2E', kind: 'e2e', requirementIds: ['REQ-01'], passed: true, details: 'ok' }]
+        },
+        dataRoot
+      });
+      verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_review',
+        review: {
+          reviewType: 'maintainer',
+          reviewerWorkerId: 'rev_maint_vc_1',
+          manifestToken: tok1,
+          revisionId: 'rev-vc-1',
+          verdict: 'block',
+          productFidelityChecked: true,
+          engineeringEconomyChecked: true,
+          usabilityChecked: true,
+          findings: [{ severity: 'blocking', summary: 'Strengthen regression test', evidence: 'Add assertions in test/app.test.ts', resolved: false }]
+        },
+        dataRoot
+      });
+      verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_review',
+        review: {
+          reviewType: 'edge_cases',
+          reviewerWorkerId: 'rev_edge_vc_1',
+          manifestToken: tok1,
+          revisionId: 'rev-vc-1',
+          verdict: 'approve',
+          productFidelityChecked: true,
+          engineeringEconomyChecked: true,
+          usabilityChecked: true,
+          findings: [],
+          evidenceFiles: ['test/app.test.ts']
+        },
+        dataRoot
+      });
+      verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_visual_qa',
+        visualQa: {
+          reviewerWorkerId: 'vis_vc_1',
+          manifestToken: tok1,
+          revisionId: 'rev-vc-1',
+          surface: 'Desktop browser',
+          applicable: true,
+          rubric: PASS_RUBRIC,
+          findings: [],
+          evidenceFiles: [screenshotFile, 'test/app.test.ts']
+        },
+        dataRoot
+      });
+      ticketTransition({
+        workspacePath: workspace,
+        ticketId: 'T-1',
+        workerId: 'rev_maint_vc_1',
+        targetStatus: 'REOPENED',
+        summary: 'Add stronger regression test',
+        evidence: 'Missing edge-case assertion in test/app.test.ts',
+        issueId: 'test-strength',
+        failureSignature: 'test_strength',
+        reopenScope: 'targeted',
+        invalidateGates: ['maintainer'],
+        dataRoot
+      });
+
+      fs.writeFileSync(path.join(workspace, 'test', 'app.test.ts'), 'export const ok = true;\nexport const strong = true;\n');
+      finish('2');
+      const mf2 = verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_manifest',
+        manifest: { revisionId: 'rev-vc-2', changedFiles: ['test/app.test.ts'], environment: 'local' },
+        dataRoot
+      });
+      const tok2 = mf2.manifestToken as string;
+      verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_tests',
+        tests: {
+          testerWorkerId: 'tester_vc_2',
+          manifestToken: tok2,
+          revisionId: 'rev-vc-2',
+          summary: 'ok',
+          suites: [{ name: 'UI E2E', kind: 'e2e', requirementIds: ['REQ-01'], passed: true, details: 'ok' }]
+        },
+        dataRoot
+      });
+      verifyDelivery({
+        workspacePath: workspace,
+        action: 'record_review',
+        review: {
+          reviewType: 'maintainer',
+          reviewerWorkerId: 'rev_maint_vc_2',
+          manifestToken: tok2,
+          revisionId: 'rev-vc-2',
+          verdict: 'approve',
+          productFidelityChecked: true,
+          engineeringEconomyChecked: true,
+          usabilityChecked: true,
+          findings: []
+        },
+        dataRoot
+      });
+
+      const verified = verifyDelivery({ workspacePath: workspace, action: 'evaluate', dataRoot });
+      assert.equal(verified.verdict, 'VERIFIED');
+      assert.deepEqual(verified.unmetConditions, []);
+
+      fs.writeFileSync(screenshotFile, 'tampered-png-bytes');
+      const shotTamper = verifyDelivery({ workspacePath: workspace, action: 'evaluate', dataRoot });
+      assert.equal(shotTamper.verdict, 'OPEN');
+      assert.ok(
+        (shotTamper.unmetConditions as string[]).some((c) =>
+          c.includes('Referenced visual QA evidence file(s) changed or are missing')
+        )
+      );
+    } finally {
+      visualCarryCase.cleanup();
     }
   });
 });

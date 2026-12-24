@@ -72,7 +72,7 @@
           <ul>
             <li><strong>Bug reports &amp; installation help:</strong> <a href="https://github.com/aaarslan/secondnature/issues" target="_blank" rel="noopener noreferrer">GitHub Issues</a> — include your OS, Node.js version (<code>node -v</code>), host version (Codex or Antigravity), installation route (release archive vs. source checkout), and redacted <code>doctor</code> output.</li>
             <li><strong>Security reports:</strong> <a href="https://github.com/aaarslan/secondnature/security" target="_blank" rel="noopener noreferrer">GitHub Security Advisories</a> — report security vulnerabilities privately before public disclosure.</li>
-            <li><strong>Documentation &amp; releases:</strong> <a href="https://github.com/aaarslan/secondnature/blob/main/README.md" target="_blank" rel="noopener noreferrer">README</a>, <a href="https://github.com/aaarslan/secondnature/blob/main/ARCHITECTURE.md" target="_blank" rel="noopener noreferrer">ARCHITECTURE.md</a>, and <a href="https://github.com/aaarslan/secondnature/releases/tag/v1.0.0" target="_blank" rel="noopener noreferrer">Secondnature v1.0.0 stable release</a>.</li>
+            <li><strong>Documentation &amp; releases:</strong> <a href="https://github.com/aaarslan/secondnature/blob/main/README.md" target="_blank" rel="noopener noreferrer">README</a>, <a href="https://github.com/aaarslan/secondnature/blob/main/ARCHITECTURE.md" target="_blank" rel="noopener noreferrer">ARCHITECTURE.md</a>, and <a href="https://github.com/aaarslan/secondnature/releases/tag/v1.1.0" target="_blank" rel="noopener noreferrer">Secondnature v1.1.0 stable release</a>.</li>
           </ul>
           <p>
             <strong>Before posting logs:</strong> Redact local usernames/home paths (for example, replace <code>/Users/&lt;name&gt;/</code> or <code>C:\Users\&lt;name&gt;\</code> with <code>~/</code>), private repository names, proprietary code snippets, environment variables, and any tokens or credentials. Never attach raw <code>brief.md</code> or <code>tasks.json</code> files from confidential repositories without reviewing and scrubbing them first.
@@ -82,7 +82,7 @@
         <section class="doc-card">
           <h2 id="diagnostics-heading">2. Quick local health checks</h2>
           <p>
-            With Node.js 22 or newer on <code>PATH</code>, run <code>doctor</code> for your app. For v1.0.0, look for <code>available</code> and a startup check showing 18 tools and 5 resources. Your app handles tool permissions separately.
+            With Node.js 22 or newer on <code>PATH</code>, run <code>doctor</code> for your app. For v1.1.0, look for <code>available</code> and a startup check showing 18 tools and 5 resources. Your app handles tool permissions separately.
           </p>
 
           <div class="install-step">
@@ -125,7 +125,7 @@
 
           <p>
             For a project install, replace <code>/path/to/your-repo</code> with your project folder and run
-            <code>npx @secondnature/cli@1.0.0 doctor --host codex --scope project --target-dir /path/to/your-repo</code>.
+            <code>npx @secondnature/cli@1.1.0 doctor --host codex --scope project --target-dir /path/to/your-repo</code>.
             For Antigravity, use <code>--host antigravity</code>. If an interrupted install left the plugin folder missing, the same command checks for recovery files.
           </p>
         </section>
@@ -135,7 +135,7 @@
           <div class="faq-list">
             <details name="support-faq">
               <summary>Why didn’t Antigravity start Secondnature?</summary>
-              <p>Secondnature v1.0.0 waits for an explicit request in Antigravity. Enable the plugin, open a project and start your message with “Use Secondnature”. You can also copy a <a href="/install?host=antigravity#first-run">starter prompt</a>.</p>
+              <p>Secondnature v1.1.0 waits for an explicit request in Antigravity. Enable the plugin, open a project and start your message with “Use Secondnature”. You can also copy a <a href="/install?host=antigravity#first-run">starter prompt</a>.</p>
             </details>
 
             <details name="support-faq">
@@ -176,7 +176,7 @@ default_tools_approval_mode = "approve"</code></pre>
             <details name="support-faq">
               <summary>Why did live status switch to UNVERIFIED and evaluate return OPEN after an edit?</summary>
               <p>
-                A verified receipt applies to the files and evidence the team checked. If a file changes, the next status check flags the mismatch. Ask Secondnature to inspect the change, record the updated revision and rerun the required checks. <a href="/engineering#demo">See what happens when a saved task loses its checkmark</a>.
+                A verified receipt applies to the files and evidence the team checked. If a file changes, the next status check flags the mismatch. Ask Secondnature to inspect the change, record the updated revision and rerun the required checks. On targeted pure-visual reopens in v1.1.0, valid carried-over visual evidence files no longer trigger false drift, while symlinks, deletions, external tampering, or non-visual edits still invalidate verification. <a href="/engineering#demo">See what happens when a saved task loses its checkmark</a>.
               </p>
             </details>
 
@@ -190,7 +190,7 @@ default_tools_approval_mode = "approve"</code></pre>
             <details name="support-faq">
               <summary>How do I recover from a collision warning or remove local project records safely?</summary>
               <p>
-                Both installers validate CLI flags strictly, verify directory and marketplace ownership before mutating, track managed agent templates by path and SHA-256 hash, and execute swaps under a rollback transaction. Run <code>doctor</code> to inspect missing runtime modules, isolated MCP startup health, or nearby <code>.secondnature-staging-*</code> / <code>.secondnature-backup-*</code> recovery paths (reported even if the target directory is absent). Uninstalling preserves private records by design; to erase one workspace’s records safely, delete only the confirmed project-specific folder at <code>status.storage.recordsDir</code> returned by <code>sn_project_status</code> — never delete a shared root (such as <code>~/.local/share/secondnature</code>) blindly if other projects store state there.
+                Both installers validate CLI flags strictly, verify directory and marketplace ownership before mutating, track managed agent templates by path and SHA-256 hash, and execute swaps under a rollback transaction. The v1.1.0 installers also recognize existing 1.0 bundle layouts cleanly during <code>doctor</code>, <code>upgrade</code>, and <code>uninstall</code>. Run <code>doctor</code> to inspect missing runtime modules, isolated MCP startup health, or nearby <code>.secondnature-staging-*</code> / <code>.secondnature-backup-*</code> recovery paths (reported even if the target directory is absent). Uninstalling preserves private records by design; to erase one workspace’s records safely, delete only the confirmed project-specific folder at <code>status.storage.recordsDir</code> returned by <code>sn_project_status</code> — never delete a shared root (such as <code>~/.local/share/secondnature</code>) blindly if other projects store state there.
               </p>
             </details>
           </div>

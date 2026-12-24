@@ -64,7 +64,7 @@ function readVersion(relPath: string): string {
 describe('core v1.0.0 contract freeze and historical state migrations', () => {
   it('locks all workspace versions, 18-tool annotations, 5 resources, and dual MCP protocol handshakes at the current release version', async () => {
     const expectedVersion = readVersion('package.json');
-    assert.equal(expectedVersion, '1.0.0');
+    assert.equal(expectedVersion, '1.1.0');
     const versionFiles = [
       'package.json',
       'packages/core/package.json',
