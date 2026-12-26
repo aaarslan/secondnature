@@ -510,6 +510,16 @@ export function validateAntigravityBundle(
         if (svgContent.includes('<!--')) {
           iconErrors.push(`logo SVG at ${logoRel} must not contain XML comments`);
         }
+        const vbMatch = svgContent.match(/\bviewBox="\s*(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)\s*"/);
+        if (!vbMatch) {
+          iconErrors.push(`logo SVG at ${logoRel} must declare a numeric 1:1 square viewBox`);
+        } else {
+          const vbWidth = Number(vbMatch[3]);
+          const vbHeight = Number(vbMatch[4]);
+          if (!(vbWidth > 0 && vbHeight > 0 && vbWidth === vbHeight)) {
+            iconErrors.push(`logo SVG at ${logoRel} viewBox must be a 1:1 square (found ${vbMatch[3]}x${vbMatch[4]})`);
+          }
+        }
       }
     }
   }

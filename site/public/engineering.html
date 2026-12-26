@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="light dark">
   <script>try{const s=localStorage.getItem('color-scheme');if(s==='light'||s==='dark')document.querySelector('meta[name="color-scheme"]').content=s;}catch{}</script>
   <title>Engineering and evidence — Secondnature</title>
-  <meta name="description" content="See what Secondnature v1.1.0 verifies in Codex and Google Antigravity. Explore approval, test evidence and the delivery receipt.">
+  <meta name="description" content="See what Secondnature v1.1.1 verifies in Codex and Google Antigravity. Explore approval, test evidence and the delivery receipt.">
   <link rel="canonical" href="https://secondnature.dev/engineering">
   <link rel="icon" type="image/svg+xml" href="/assets/icon.svg">
   <link rel="apple-touch-icon" href="/assets/icon.png">
@@ -67,14 +67,14 @@
           <p><a href="#demo">Explore the receipt</a> · <a href="#guardrails">Safeguards</a> · <a href="#customize">Configure your workflow</a> · <a href="#boundaries">Responsibilities</a></p>
         </div>
         <aside class="release-checks" aria-labelledby="release-heading">
-          <h2 id="release-heading"><a href="https://github.com/aaarslan/secondnature/releases/tag/v1.1.0" target="_blank" rel="noopener noreferrer">v1.1.0</a> release checks</h2>
+          <h2 id="release-heading"><a href="https://github.com/aaarslan/secondnature/releases/tag/v1.1.1" target="_blank" rel="noopener noreferrer">v1.1.1</a> release checks</h2>
           <dl>
-            <div><dt>Automated test suite</dt><dd>138/138 passed</dd></div>
+            <div><dt>Automated test suite</dt><dd>139/139 passed</dd></div>
             <div><dt>Codex ZIP (1.19 MiB)</dt><dd>13/13 passed</dd></div>
             <div><dt>Antigravity ZIP (1.18 MiB)</dt><dd>16/16 passed</dd></div>
           </dl>
-          <p>Both v1.1.0 bundles passed local smoke tests on macOS with 18 MCP tools, 5 resources, zero circular imports, zero stray comments, and full 1.0 backwards compatibility.</p>
-          <p>On isolated Codex paired trials, the full UI task board dropped from 761 s to 558 s (19 to 11 MCP calls, 29 to 18 collab calls, 0 unexpected MCP errors, one-pass VERIFIED; ~200 s came from avoiding a contrast reopen alongside faster Visual QA). Antigravity smoke trials ran with 0 unexpected errors (<code>notes</code> VERIFIED; <code>tasks</code> passed 7/7 CDP and 3/3 holdouts). <a href="https://github.com/aaarslan/secondnature/blob/v1.1.0/CHANGELOG.md" target="_blank" rel="noopener noreferrer">v1.1.0 changelog</a> · <a href="https://github.com/aaarslan/secondnature/blob/v1.1.0/evaluation/qualification-matrix.md" target="_blank" rel="noopener noreferrer">Earlier host matrix</a>.</p>
+          <p>Both v1.1.1 bundles passed local smoke tests on macOS with 18 MCP tools, 5 resources, strict <code>agy plugin validate --strict</code> verification (0 errors, 0 warnings), zero circular imports, zero stray comments, and full 1.0 backwards compatibility.</p>
+          <p>On earlier isolated 1.1 Codex paired trials, the full UI task board dropped from 761 s to 558 s (19 to 11 MCP calls, 29 to 18 collab calls, 0 unexpected MCP errors, one-pass VERIFIED; ~200 s came from avoiding a contrast reopen alongside faster Visual QA). Earlier 1.1 Antigravity smoke trials ran with 0 unexpected errors (<code>notes</code> VERIFIED; <code>tasks</code> passed 7/7 CDP and 3/3 holdouts). <a href="https://github.com/aaarslan/secondnature/blob/v1.1.1/CHANGELOG.md" target="_blank" rel="noopener noreferrer">v1.1.1 changelog</a> · <a href="https://github.com/aaarslan/secondnature/blob/v1.1.1/evaluation/qualification-matrix.md" target="_blank" rel="noopener noreferrer">Earlier host matrix</a>.</p>
         </aside>
       </div>
     </section>
@@ -86,7 +86,7 @@
           <p>A saved task should keep its title and checkmark when you reload it. See how the receipt changes when a one-line edit clears the checkmark.</p>
         </div>
         <p class="demo-disclosure">
-          <strong>Local v1.1.0 run</strong> · We tested a sample Node.js module in Focused mode. Both plugins’ local engines returned the results shown in these excerpts. A script simulated approval, worker identities and review. No AI models or desktop apps took part.
+          <strong>Local 1.1 engine run</strong> · We tested a sample Node.js module in Focused mode. Both plugins’ local engines returned the results shown in these excerpts. A script simulated approval, worker identities and review. No AI models or desktop apps took part.
         </p>
 
         <div class="tabs-shell" data-tabs="demo">
@@ -331,7 +331,7 @@ sn_delivery_receipt({ format: "json" })
         <div class="section-head">
           <h2 id="guardrails-heading">What the local engine checks</h2>
           <p>
-            Codex and Google Antigravity share the same modular local engine. In v1.1.0, supported apps render proposal and delivery-receipt cards alongside CLI text fallback, while atomic multi-ticket claims and <code>compact: true</code> responses cut MCP payload sizes 45–89% on 40-file builds.
+            Codex and Google Antigravity share the same modular local engine. In v1.1.1, supported apps render proposal and delivery-receipt cards alongside CLI text fallback, while atomic multi-ticket claims and <code>compact: true</code> responses cut MCP payload sizes 45–89% on 40-file builds.
           </p>
         </div>
 

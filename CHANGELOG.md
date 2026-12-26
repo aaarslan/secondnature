@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.1 (2026-12-26)
+
+### Google Antigravity Marketplace Readiness & Site Polish
+- Padded the staged Google Antigravity bundle `assets/logo.svg` to `160×160` (`viewBox="-8 -8 80 80"`, exact 10% transparent outer margin, `>= 128×128` Marketplace spec) while preserving the shared source icon and adding a 1:1 square `viewBox` guard in `packages/antigravity-plugin/src/validation.ts`.
+- Aligned the Antigravity `plugin.json` description (`Preview the experience, approve the plan...`) with Codex, expanded the bundled Antigravity pre-install `README.md` with Support, Privacy Policy, Terms of Use, Repository links, and local-only stdio disclosures, and normalized staged `LICENSE` permissions to `0644`.
+- Fixed horizontal code-block overflow across `secondnature.dev` pages and updated site release commands, archive links, and metadata to `v1.1.1` (`139/139` tests, `agy plugin validate --strict` `0` errors / `0` warnings).
+
 ## 1.1.0 (2026-12-24)
 
 ### Core Engine, Durability & Modular Architecture

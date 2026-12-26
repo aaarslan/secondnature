@@ -217,7 +217,7 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
     const temp = makeTempRoot('sn-agy-bundle-');
     try {
       const result = buildAntigravityBundle({ outputDir: temp.dir });
-      assert.equal(result.version, '1.1.0');
+      assert.equal(result.version, '1.1.1');
       assert.deepEqual(result.skills, [...EXPECTED_SKILL_NAMES]);
       assert.deepEqual(result.agents, EXPECTED_AGENTS);
       assert.equal(result.agents.length, 14);
@@ -236,17 +236,28 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
       assert.equal(pluginJson.$schema, PLUGIN_SCHEMA_URL);
       assert.equal(pluginJson.name, PLUGIN_NAME);
       assert.equal(pluginJson.displayName, 'Secondnature');
-      assert.equal(pluginJson.version, '1.1.0');
+      assert.equal(pluginJson.version, '1.1.1');
+      assert.equal(
+        pluginJson.description,
+        'Turn an idea into software. Preview the experience, approve the plan and see what independent tests and reviews found.'
+      );
       assert.equal(pluginJson.logo, PLUGIN_LOGO);
       assert.equal(pluginJson.license, 'MIT');
       assert.equal(pluginJson.homepage, 'https://secondnature.dev');
+      assert.equal(pluginJson.repository, 'https://github.com/aaarslan/secondnature');
+      assert.deepEqual(pluginJson.author, { name: 'Secondnature', url: 'https://secondnature.dev' });
       assert.ok(Array.isArray(pluginJson.suggestedPrompts) && pluginJson.suggestedPrompts.length === 3);
       assert.equal(pluginJson.suggestedPrompts[0], 'Use Secondnature to build a personal task board. Let me add tasks, mark them done and keep them after I refresh. Show me a preview before you write project code.');
 
       const stagedLogoPath = path.join(result.pluginDir, PLUGIN_LOGO);
-      const sourceLogoBytes = fs.readFileSync(path.join(REPO_ROOT, 'assets', 'secondnature-icon.svg'));
+      const sourceLogoText = fs.readFileSync(path.join(REPO_ROOT, 'assets', 'secondnature-icon.svg'), 'utf8');
       assert.equal(fs.existsSync(stagedLogoPath), true);
-      assert.deepEqual(fs.readFileSync(stagedLogoPath), sourceLogoBytes);
+      const stagedLogoText = fs.readFileSync(stagedLogoPath, 'utf8');
+      assert.ok(stagedLogoText.includes('width="160" height="160" viewBox="-8 -8 80 80"'));
+      assert.equal(
+        stagedLogoText.slice(stagedLogoText.indexOf('>') + 1),
+        sourceLogoText.slice(sourceLogoText.indexOf('>') + 1)
+      );
 
       const mcpConfig = JSON.parse(
         fs.readFileSync(path.join(result.pluginDir, 'mcp_config.json'), 'utf8')
@@ -285,6 +296,10 @@ describe('secondnature antigravity-plugin integration & end-of-phase verificatio
       assert.ok(skillRaw.includes('mcp(secondnature_secondnature/*)'));
       const readmeRaw = fs.readFileSync(path.join(result.pluginDir, 'README.md'), 'utf8');
       assert.ok(readmeRaw.includes('mcp(secondnature_secondnature/*)'));
+      assert.ok(readmeRaw.includes('https://secondnature.dev/support'));
+      assert.ok(readmeRaw.includes('https://secondnature.dev/privacy'));
+      assert.ok(readmeRaw.includes('https://secondnature.dev/terms'));
+      assert.ok(readmeRaw.includes('https://github.com/aaarslan/secondnature'));
       assert.ok(FLASH_MODEL_ROLES.includes('researcher'));
       assert.ok(rulesRaw.includes('maxConcurrentWorkers'));
       assert.ok(rulesRaw.includes('in parallel when `maxConcurrentWorkers >= 2`, or sequentially when capped at `1`'));

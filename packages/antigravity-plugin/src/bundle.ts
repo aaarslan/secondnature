@@ -20,9 +20,12 @@ import {
   PLUGIN_LICENSE,
   PLUGIN_LOGO,
   PLUGIN_NAME,
+  PLUGIN_PRIVACY_POLICY_URL,
   PLUGIN_REPOSITORY,
   PLUGIN_SCHEMA_URL,
   PLUGIN_SUGGESTED_PROMPTS,
+  PLUGIN_SUPPORT_URL,
+  PLUGIN_TERMS_OF_SERVICE_URL,
   SubagentRoleId
 } from './types.js';
 import { stageBundleCli as stageSharedBundleCli, stageCoreServer } from '#plugin-shared/bundle.js';
@@ -450,13 +453,39 @@ function renderPluginReadme(version: string): string {
     '## Requirements',
     '',
     '- Node.js >= 22.0.0 on `PATH`.',
-    '- MIT-licensed local runtime; no external Secondnature service or API keys required (standard host model usage applies).',
+    '- MIT-licensed local runtime; runs strictly locally over stdio with zero Secondnature telemetry, zero external network egress, and no Secondnature account or API keys required (standard host model usage applies).',
     '',
     '## Documentation',
     '',
-    '- Homepage: https://secondnature.dev',
-    '- License: MIT'
+    `- Homepage: ${PLUGIN_HOMEPAGE}`,
+    `- Repository: ${PLUGIN_REPOSITORY}`,
+    `- Support: ${PLUGIN_SUPPORT_URL} (support@secondnature.dev)`,
+    `- Privacy Policy: ${PLUGIN_PRIVACY_POLICY_URL}`,
+    `- Terms of Use: ${PLUGIN_TERMS_OF_SERVICE_URL}`,
+    `- License: ${PLUGIN_LICENSE}`
   ].join('\n') + '\n';
+}
+
+function formatMarketplaceSvgLogo(svgContent: string): string {
+  const match = svgContent.match(
+    /^<svg\b([^>]*?)\bwidth="(\d+)"\s+height="(\d+)"\s+viewBox="0 0 (\d+) (\d+)"([^>]*)>/
+  );
+  if (!match) {
+    return svgContent;
+  }
+  const [, before, rawW, rawH, vbW, vbH, after] = match;
+  if (rawW !== rawH || vbW !== vbH) {
+    return svgContent;
+  }
+  const size = Number.parseInt(vbW!, 10);
+  if (!Number.isFinite(size) || size <= 0) {
+    return svgContent;
+  }
+  const margin = size / 8;
+  const paddedSize = size + margin * 2;
+  const outputDim = Math.max(128, Math.round(paddedSize * 2));
+  const nextOpeningTag = `<svg${before}width="${outputDim}" height="${outputDim}" viewBox="${-margin} ${-margin} ${paddedSize} ${paddedSize}"${after}>`;
+  return `${nextOpeningTag}${svgContent.slice(match[0].length)}`;
 }
 
 function stagePluginLogo(assetsDir: string, stagedPluginDir: string): void {
@@ -469,7 +498,8 @@ function stagePluginLogo(assetsDir: string, stagedPluginDir: string): void {
   }
   const dstPath = path.resolve(stagedPluginDir, PLUGIN_LOGO);
   fs.mkdirSync(path.dirname(dstPath), { recursive: true });
-  fs.copyFileSync(srcPath, dstPath);
+  const sourceSvg = fs.readFileSync(srcPath, 'utf8');
+  fs.writeFileSync(dstPath, formatMarketplaceSvgLogo(sourceSvg), 'utf8');
 }
 
 function createAntigravityManifest(version: string): AntigravityPluginManifest {
@@ -522,7 +552,7 @@ export function buildAntigravityBundle(options: BuildOptions = {}): BuildResult 
   const methodologyDir = path.resolve(options.methodologyDir ?? path.join(repoRoot, 'packages', 'methodology'));
   const assetsDir = path.resolve(options.assetsDir ?? path.join(repoRoot, 'assets'));
   const outputDir = path.resolve(options.outputDir ?? getDefaultBundleOutputDir());
-  const version = options.version ?? pkgMeta.version ?? '1.1.0';
+  const version = options.version ?? pkgMeta.version ?? '1.1.1';
 
   const manifestPath = path.join(methodologyDir, 'manifest.json');
   if (!fs.existsSync(manifestPath)) {
@@ -557,7 +587,9 @@ export function buildAntigravityBundle(options: BuildOptions = {}): BuildResult 
 
     const licenseSrc = path.join(repoRoot, 'LICENSE');
     if (fs.existsSync(licenseSrc)) {
-      fs.copyFileSync(licenseSrc, path.join(stagedPluginDir, 'LICENSE'));
+      const licenseDst = path.join(stagedPluginDir, 'LICENSE');
+      fs.copyFileSync(licenseSrc, licenseDst);
+      fs.chmodSync(licenseDst, 0o644);
     }
 
     stagePluginLogo(assetsDir, stagedPluginDir);

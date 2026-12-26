@@ -1,10 +1,13 @@
 export const PLUGIN_NAME = 'secondnature';
 export const PLUGIN_DISPLAY_NAME = 'Secondnature';
 export const PLUGIN_DESCRIPTION =
-  'Turn an idea into software. Approve the plan, preview the experience and see what independent tests and reviews found.';
+  'Turn an idea into software. Preview the experience, approve the plan and see what independent tests and reviews found.';
 export const PLUGIN_SCHEMA_URL = 'https://antigravity.google/schemas/v1/plugin.json';
 export const PLUGIN_LOGO = 'assets/logo.svg';
 export const PLUGIN_HOMEPAGE = 'https://secondnature.dev';
+export const PLUGIN_SUPPORT_URL = 'https://secondnature.dev/support';
+export const PLUGIN_PRIVACY_POLICY_URL = 'https://secondnature.dev/privacy';
+export const PLUGIN_TERMS_OF_SERVICE_URL = 'https://secondnature.dev/terms';
 export const PLUGIN_REPOSITORY = 'https://github.com/aaarslan/secondnature';
 export const PLUGIN_LICENSE = 'MIT';
 export const PLUGIN_AUTHOR = {
