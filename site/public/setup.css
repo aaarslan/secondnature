@@ -145,6 +145,8 @@
 }
 
 .setup-path {
+  min-width: 0;
+  max-width: 100%;
   padding: clamp(1.25rem, 3vw, 2.65rem);
   border: 1px solid var(--border);
   border-radius: 24px;
@@ -226,6 +228,8 @@
   display: flex;
   gap: 0.5rem;
   align-items: center;
+  min-width: 0;
+  max-width: 100%;
   background: var(--code-bg);
   border: 1px solid var(--code-border);
   border-radius: var(--radius-md);
@@ -268,6 +272,11 @@
   letter-spacing: -0.055em;
 }
 
+.starter-example {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .starter-prompt {
   margin-block-start: 1.4rem;
   align-items: start;
@@ -280,6 +289,7 @@
 
 .starter-prompt p {
   flex: 1;
+  min-inline-size: 0;
   margin: 0;
   font-size: clamp(1.08rem, 1.6vw, 1.3rem);
   line-height: 1.55;
@@ -297,6 +307,8 @@
 }
 
 .setup-reference > details {
+  min-width: 0;
+  max-width: 100%;
   border-block-start: 1px solid var(--border-strong);
 }
 
@@ -316,6 +328,8 @@
 }
 
 .setup-reference > details > div {
+  min-width: 0;
+  max-width: 100%;
   margin-block: 0 2rem;
 }
 
@@ -329,6 +343,11 @@
 .setup-reference pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.setup-reference pre > code {
+  inline-size: auto;
+  max-inline-size: 100%;
 }
 
 .setup-reference .install-step-head {

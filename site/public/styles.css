@@ -41,6 +41,9 @@
   --code-ink: #e7f4ec;
   --code-border-light: rgba(13, 36, 23, 0.16);
   --code-border-dark: rgba(237, 245, 240, 0.12);
+  --code-scroll-thumb: #6f8a7a;
+  --code-scroll-track: transparent;
+  --code-scroll-hint: rgba(171, 235, 134, 0.22);
   --shadow-light: 0 10px 30px rgba(13, 36, 23, 0.08);
   --shadow-dark: 0 12px 34px rgba(0, 0, 0, 0.42);
   --header-bg-light: rgba(249,252,248,.94);
@@ -553,7 +556,8 @@ li {
 .install-card,
 .install-step,
 .doc-article,
-.doc-card {
+.doc-card,
+.faq-list details {
   min-width: 0;
   max-width: 100%;
 }
@@ -681,6 +685,11 @@ li {
   overflow-wrap: anywhere;
 }
 
+.demo-col pre > code {
+  inline-size: auto;
+  max-inline-size: 100%;
+}
+
 .demo-kv dd.demo-val-bad code {
   background: var(--warn-soft);
   color: var(--warn-ink);
@@ -709,6 +718,7 @@ li {
 
 .demo-col {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
   min-width: 0;
 }
@@ -939,6 +949,7 @@ li {
 }
 
 .install-step-head h3 {
+  min-width: 0;
   font-size: 1rem;
   font-weight: 700;
   line-height: 1.35;
@@ -947,21 +958,54 @@ li {
 
 pre {
   margin: 0;
-  padding: 16px 18px;
+  padding: 0;
+  max-inline-size: 100%;
   border-radius: var(--radius-sm);
-  background: var(--code-bg);
+  background:
+    linear-gradient(to right, var(--code-bg) 60%, transparent) left center / 28px 100% no-repeat local,
+    linear-gradient(to left, var(--code-bg) 60%, transparent) right center / 28px 100% no-repeat local,
+    radial-gradient(farthest-side at 0 50%, var(--code-scroll-hint), transparent) left center / 14px 100% no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, var(--code-scroll-hint), transparent) right center / 14px 100% no-repeat scroll,
+    var(--code-bg);
   color: var(--code-ink);
   border: 1px solid var(--code-border);
   overflow-x: auto;
-  font-size: 0.88rem;
+  overscroll-behavior-x: contain;
+  scroll-padding-inline: 18px;
+  font-size: 0.86rem;
   line-height: 1.65;
   color-scheme: dark;
+  scrollbar-width: thin;
+  scrollbar-color: var(--code-scroll-thumb) var(--code-scroll-track);
 }
 
-pre code {
+@supports not (scrollbar-color: auto) {
+  pre {
+    scrollbar-width: auto;
+  }
+
+  pre::-webkit-scrollbar {
+    height: 8px;
+    width: 8px;
+  }
+
+  pre::-webkit-scrollbar-thumb {
+    background: var(--code-scroll-thumb);
+    border-radius: 999px;
+  }
+
+  pre::-webkit-scrollbar-track {
+    background: var(--code-scroll-track);
+  }
+}
+
+pre > code {
+  display: block;
+  inline-size: max-content;
+  min-inline-size: 100%;
+  padding: 16px 18px;
   background: transparent;
   color: inherit;
-  padding: 0;
   font-size: inherit;
 }
 
@@ -1362,8 +1406,9 @@ pre code {
 
 .doc-article {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 20px;
-  max-inline-size: 780px;
+  max-inline-size: 840px;
 }
 
 .doc-card {
@@ -1392,6 +1437,7 @@ pre code {
   margin: 12px 0 0;
   padding-inline-start: 20px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
 
@@ -1412,6 +1458,7 @@ pre code {
 
 .faq-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   margin-block-start: 14px;
 }
@@ -1421,6 +1468,10 @@ pre code {
   border-radius: var(--radius-sm);
   background: var(--surface-alt);
   padding: 12px 16px;
+}
+
+.faq-list details pre {
+  margin-block-start: 12px;
 }
 
 .faq-list summary {
@@ -1595,7 +1646,8 @@ pre code {
   .panel-card,
   .spec-panel,
   .boundary-card,
-  .maintenance-card {
+  .maintenance-card,
+  .doc-card {
     padding: 18px;
   }
 

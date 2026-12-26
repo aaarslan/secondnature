@@ -162,7 +162,7 @@
               <p>
                 Nine mutating <code>sn_*</code> tools (<code>sn_project_reset</code>, <code>sn_project_control</code>, <code>sn_update_brief</code>, <code>sn_plan_finalize</code>, <code>sn_ticket_upsert</code>, <code>sn_proposal_create</code>, <code>sn_proposal_approve</code>, <code>sn_ticket_transition</code>, and <code>sn_verify_delivery</code>) declare <code>destructiveHint: true</code> so hosts can prompt before archiving, amending, or updating workflow state. Two read-only and seven strictly additive tools (including <code>sn_project_init</code>) declare <code>destructiveHint: false</code> and auto-approve under Codex <code>mode = "auto"</code>. Interactive Codex prompts on destructive tools. Under non-interactive <code>codex exec</code> with <code>approval_policy="never"</code>, either pass <code>--approve-for-me</code> (without <code>-s workspace-write</code>) or add an explicit server approval block in your Codex <code>config.toml</code> (replace <code>@secondnature</code> if using a custom marketplace name):
               </p>
-              <pre><code>[plugins."secondnature@secondnature".mcp_servers.secondnature]
+              <pre role="region" aria-label="Codex config.toml MCP approval block" tabindex="0"><code>[plugins."secondnature@secondnature".mcp_servers.secondnature]
 default_tools_approval_mode = "approve"</code></pre>
             </details>
 

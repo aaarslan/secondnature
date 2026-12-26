@@ -153,3 +153,26 @@ test('local images support partial reads, suffix reads and out-of-range requests
     }
   }
 });
+
+test('homepage copy uses lowercase full workflow and code block containers guard horizontal overflow', () => {
+  const home = readFileSync(new URL('index.html', publicRoot), 'utf8');
+  assert.match(home, /Follow a sample task board through the full workflow, from the first request to the final checks\./);
+  assert.doesNotMatch(home, /through the Full workflow/);
+
+  const support = readFileSync(new URL('support.html', publicRoot), 'utf8');
+  for (const [preTag] of support.matchAll(/<pre\b[^>]*>/g)) {
+    assert.match(preTag, /\brole="region"/);
+    assert.match(preTag, /\btabindex="0"/);
+  }
+  const supportIds = new Set(Array.from(support.matchAll(/\sid="([^"]+)"/g), ([, id]) => id));
+  for (const [, target] of support.matchAll(/commandfor="([^"]+)"/g)) {
+    assert.ok(supportIds.has(target), target);
+  }
+
+  const styles = readFileSync(new URL('styles.css', publicRoot), 'utf8');
+  assert.match(styles, /pre\s*\{[^}]*overflow-x:\s*auto;/s);
+  assert.match(styles, /pre\s*>\s*code\s*\{[^}]*inline-size:\s*max-content;[^}]*padding:\s*16px 18px;/s);
+  assert.match(styles, /\.doc-article\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/s);
+  assert.match(styles, /\.faq-list\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/s);
+  assert.match(styles, /\.faq-list details\s*\{[^}]*min-width:\s*0;/s);
+});
